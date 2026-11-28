@@ -373,6 +373,24 @@
         "cross_site_request"
       ],
       "why": "the CSRF middleware must be active on main.app"
+    },
+    {
+      "id": "harness-image-copy-silenced-by-override",
+      "file": "tools/harness/ledger.py",
+      "find": "    if here == IMAGE_DEFAULT:\n        return False",
+      "replace": "    if False:\n        return False",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tools/harness/test_ledger.py",
+        "-k",
+        "test_image_copy_override_never_silences_the_image_copy"
+      ],
+      "why": "AI_SUBS_HARNESS_IMAGE_COPY must never make the image's own harness copy skip the gate"
     }
   ]
 }
