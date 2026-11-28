@@ -12,6 +12,12 @@ import { deleteJobPermanent, getJobs } from '../services/api';
 
 const JOBS_PER_PAGE = 10;
 
+// Poll every 30 s while a job is active. After a failed request, wait twice as
+// long each time, up to 5 minutes, so an outage isn't hammered by every open tab.
+const POLL_MS = 30_000;
+const MAX_POLL_MS = 5 * 60_000;
+export const pollDelay = (failures: number) => Math.min(POLL_MS * 2 ** failures, MAX_POLL_MS);
+
 const pagesFor = (count: number) => Math.max(1, Math.ceil(count / JOBS_PER_PAGE));
 
 // result_json: null marks a row whose transcript must be fetched before opening.
@@ -31,6 +37,8 @@ export const useJobTracker = () => {
   const [isLoading, setIsLoading] = useState(jobs.length === 0);
   const [isFresh, setIsFresh] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
+  // Consecutive failed fetches; drives the polling backoff.
+  const [failures, setFailures] = useState(0);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(pagesFor(jobs.length));
   const [total, setTotal] = useState(jobs.length);
@@ -69,6 +77,7 @@ export const useJobTracker = () => {
       }));
 
       setJobs(jobsWithTokens);
+      setFailures(0);
       pageOnScreenRef.current = page;
       setTotal(response.total);
       setTotalPages(pagesFor(response.total));
@@ -97,6 +106,7 @@ export const useJobTracker = () => {
       console.error('Failed to fetch jobs:', error);
 
       setIsOffline(true);
+      setFailures(n => n + 1);
       const cachedJobs = readCachedFirstPage();
       if (cachedJobs.length > 0) {
         setJobs(cachedJobs);
@@ -193,28 +203,27 @@ export const useJobTracker = () => {
   }, [fetchJobs]);
 
   /**
-   * Poll jobs while work or final persistence is active.
-   * Provides fallback when Supabase real-time fails
+   * Poll jobs while work or final persistence is active, as a fallback for
+   * when the Supabase real-time subscription fails.
    *
    * Polling interval rationale:
    * - Backend progress updates happen at major milestones (5%, 10%, 15%, etc.)
    * - Backend heartbeat interval is 30 seconds
-   * - Each processing stage (transcription, diarization) takes 30+ seconds
    * - Real-time subscription is the primary update mechanism (instant)
-   * - Polling is just a fallback for when WebSocket fails
-   * - 4 minutes = reduced to prevent server overload on Cloud Run
+   * - Each fetch updates `jobs` or `failures`, which re-arms this timer; after
+   *   a failure the delay doubles (see pollDelay), and a success resets it.
    */
   useEffect(() => {
     const hasActiveJobs = jobs.some(j => isActiveJobStatus(j.status));
 
     if (!hasActiveJobs) return;
 
-    const intervalId = setInterval(() => {
+    const timeoutId = setTimeout(() => {
       fetchJobs();
-    }, 30000); // Poll every 30s to keep Cloud Run instance alive during processing
+    }, pollDelay(failures));
 
-    return () => clearInterval(intervalId);
-  }, [jobs, fetchJobs]);
+    return () => clearTimeout(timeoutId);
+  }, [jobs, failures, fetchJobs]);
 
   /**
    * Refetch jobs manually (useful after submission)
