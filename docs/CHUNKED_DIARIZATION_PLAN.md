@@ -376,3 +376,11 @@ No new dependencies required.
 | Worker integration | Low |
 | Testing | Medium |
 | **Total** | ~1-2 days |
+
+## Worker maintenance follow-up
+
+Revisit when the next feature changes how diarization resumes. Extract the diarization stage from `BackgroundWorker.process_job` so one function handles cached results, resumes partial work, and starts fresh runs. Clear chunk checkpoints only after the final result is saved successfully. Keep screenshot extraction running alongside diarization.
+
+Verify recovery by interrupting a long recording midway through diarization and resuming it. Confirm completed chunks are reused and compare speaker turns with an uninterrupted run, allowing for equivalent speaker labels.
+
+If the goal is a shorter processing time, measure transcription, diarization, and indexing separately on the same recording before tuning.
