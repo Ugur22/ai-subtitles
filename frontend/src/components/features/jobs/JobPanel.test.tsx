@@ -50,6 +50,7 @@ function renderPanel(tracker: JobTracker) {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe("JobPanel", () => {

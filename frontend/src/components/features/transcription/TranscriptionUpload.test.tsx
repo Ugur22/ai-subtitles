@@ -135,6 +135,7 @@ describe("TranscriptionUpload", () => {
 
     expect(h.panelTrackers.length).toBeGreaterThan(0);
     expect(h.panelTrackers.every((tracker) => tracker === h.tracker)).toBe(true);
+    expect(h.sectionJobs.length).toBeGreaterThan(0);
     expect(h.sectionJobs.every((jobs) => jobs === h.tracker.jobs)).toBe(true);
   });
 });
