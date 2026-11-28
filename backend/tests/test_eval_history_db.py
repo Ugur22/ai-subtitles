@@ -78,7 +78,7 @@ def test_schema_creates_expected_tables_and_indexes(db_path):
 
         run_indexes = {row["name"] for row in conn.execute("PRAGMA index_list(eval_runs)").fetchall()}
         case_indexes = {row["name"] for row in conn.execute("PRAGMA index_list(eval_case_results)").fetchall()}
-        assert any("case_file" in name for name in run_indexes) or run_indexes
+        assert any("case_file" in name for name in run_indexes)
         assert any("run_id" in name for name in case_indexes)
         assert any("status" in name for name in case_indexes)
     finally:

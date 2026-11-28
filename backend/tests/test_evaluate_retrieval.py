@@ -1,5 +1,7 @@
 from unittest.mock import Mock
 
+import pytest
+
 from evals.evaluate_retrieval import (
     DEFAULT_INDEX_CONFIG,
     INDEX_CONFIGS,
@@ -27,37 +29,20 @@ def _result(start):
     return {"metadata": {"start": start}}
 
 
-def test_result_inside_window_passes(monkeypatch):
+@pytest.mark.parametrize("starts,passed", [
+    pytest.param([105], True, id="inside-window"),
+    pytest.param([200], False, id="outside-window"),
+    pytest.param([500, 999, 101], True, id="one-hit-among-several"),
+])
+def test_a_case_passes_when_any_result_starts_inside_the_window(monkeypatch, starts, passed):
     monkeypatch.setattr(
-        transcript_embedding_service, "search_transcript_chunks", Mock(return_value=[_result(105)])
+        transcript_embedding_service, "search_transcript_chunks", Mock(return_value=[_result(t) for t in starts])
     )
     result = run_case(
         _case(expected_start_seconds=100, acceptable_window_seconds=10), top_k=5, index_config=DEFAULT_INDEX_CONFIG
     )
-    assert result["passed"] is True
+    assert result["passed"] is passed
     assert result["error"] is None
-
-
-def test_result_outside_window_fails(monkeypatch):
-    monkeypatch.setattr(
-        transcript_embedding_service, "search_transcript_chunks", Mock(return_value=[_result(200)])
-    )
-    result = run_case(
-        _case(expected_start_seconds=100, acceptable_window_seconds=10), top_k=5, index_config=DEFAULT_INDEX_CONFIG
-    )
-    assert result["passed"] is False
-
-
-def test_one_valid_hit_among_multiple_results_passes(monkeypatch):
-    monkeypatch.setattr(
-        transcript_embedding_service,
-        "search_transcript_chunks",
-        Mock(return_value=[_result(500), _result(999), _result(101)]),
-    )
-    result = run_case(
-        _case(expected_start_seconds=100, acceptable_window_seconds=10), top_k=5, index_config=DEFAULT_INDEX_CONFIG
-    )
-    assert result["passed"] is True
 
 
 def test_run_case_passes_index_config_through_to_search(monkeypatch):
@@ -71,16 +56,18 @@ def test_run_case_passes_index_config_through_to_search(monkeypatch):
     assert kwargs["n_results"] == 5
 
 
-def test_placeholder_field_fails_validation():
-    problems = validate_case(_case(video_hash="REPLACE_ME"))
-    assert any("REPLACE_ME" in p for p in problems)
-
-
-def test_missing_field_fails_validation():
+def _without(field):
     case = _case()
-    del case["user_id"]
-    problems = validate_case(case)
-    assert any("user_id" in p for p in problems)
+    del case[field]
+    return case
+
+
+@pytest.mark.parametrize("case,named", [
+    pytest.param(_case(video_hash="REPLACE_ME"), "REPLACE_ME", id="placeholder"),
+    pytest.param(_without("user_id"), "user_id", id="missing-field"),
+])
+def test_invalid_case_names_the_problem(case, named):
+    assert any(named in problem for problem in validate_case(case))
 
 
 def test_valid_case_has_no_validation_problems():
@@ -107,32 +94,22 @@ def test_retrieval_exception_does_not_prevent_later_cases(monkeypatch, tmp_path,
     assert ok_result["error"] is None
 
 
-def test_main_exits_nonzero_when_a_case_fails(monkeypatch, tmp_path):
+@pytest.mark.parametrize("result_start,exit_code", [
+    pytest.param(9999, 1, id="a-case-fails"),
+    pytest.param(100, 0, id="all-pass"),
+])
+def test_main_exit_code_reflects_the_cases(monkeypatch, tmp_path, result_start, exit_code):
     cases_path = tmp_path / "cases.json"
     cases_path.write_text(
-        '[{"name": "fails", "video_hash": "hash-1", "user_id": "user-1", '
+        '[{"name": "case", "video_hash": "hash-1", "user_id": "user-1", '
         '"question": "why?", "expected_start_seconds": 100, "acceptable_window_seconds": 10}]'
     )
     monkeypatch.setattr(
-        transcript_embedding_service, "search_transcript_chunks", Mock(return_value=[_result(9999)])
+        transcript_embedding_service, "search_transcript_chunks", Mock(return_value=[_result(result_start)])
     )
     monkeypatch.setattr("sys.argv", ["evaluate_retrieval.py", "--allow-remote", "--cases", str(cases_path)])
 
-    assert main() == 1
-
-
-def test_main_exits_zero_when_all_cases_pass(monkeypatch, tmp_path):
-    cases_path = tmp_path / "cases.json"
-    cases_path.write_text(
-        '[{"name": "passes", "video_hash": "hash-1", "user_id": "user-1", '
-        '"question": "why?", "expected_start_seconds": 100, "acceptable_window_seconds": 10}]'
-    )
-    monkeypatch.setattr(
-        transcript_embedding_service, "search_transcript_chunks", Mock(return_value=[_result(100)])
-    )
-    monkeypatch.setattr("sys.argv", ["evaluate_retrieval.py", "--allow-remote", "--cases", str(cases_path)])
-
-    assert main() == 0
+    assert main() == exit_code
 
 
 def test_main_fails_fast_on_invalid_case_without_calling_retrieval(monkeypatch, tmp_path):
