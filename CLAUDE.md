@@ -27,6 +27,7 @@ The tier comes from what the change touches, computed from the diff (`tools/harn
 
 ### Agents
 - **Lead**: the main session plans, makes small edits itself, delegates scoped work, runs `make check`, commits and opens the PR. Subagents never commit or push.
+- **Lead model**: Sonnet for Ordinary work (UI tweaks, small fixes, tests); Opus for Sensitive work and for features spanning backend and frontend, where the lead's plan decides the outcome. The user picks it at session start (`/model sonnet|opus`; container: `ai-subs-agent session --model sonnet|opus`); a session can't switch its own model. If you run on Sonnet and `ai-risk plan` says Sensitive or the task spans backend and frontend, stop before planning and ask the user to switch to Opus (host) or restart the session with `--model opus` (container). If the tier only rises to Sensitive mid-work, the `advisor` (Opus) review covers it; tell the user, and keep going.
 - `backend-developer` (`backend/`), `frontend-developer` (`frontend/`), `bug-fixer` (a failing test or error): scoped changes. Work that spans both starts with the API shape (route, request and response fields) fixed in the plan.
 - `reviewer` (Sonnet, read-only): reviews the finished diff before the PR. Required for Review and Sensitive changes, whoever wrote the code, and for any diff a subagent wrote.
 - `advisor` (Opus, read-only): before implementing a Sensitive plan, before a significant architectural decision, and after the same failure twice. It advises; the lead decides.

@@ -391,6 +391,42 @@
         "test_image_copy_override_never_silences_the_image_copy"
       ],
       "why": "AI_SUBS_HARNESS_IMAGE_COPY must never make the image's own harness copy skip the gate"
+    },
+    {
+      "id": "screenshot-regeneration-repository-lookup-unscoped",
+      "file": "backend/services/transcription_repository.py",
+      "find": "            .select(self._JOB_FIELDS)\n            .eq(\"video_hash\", video_hash)\n            .eq(\"user_id\", user_id)\n        )\n        if completed_only:",
+      "replace": "            .select(self._JOB_FIELDS)\n            .eq(\"video_hash\", video_hash)\n        )\n        if completed_only:",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_screenshot_regeneration_access.py",
+        "-k",
+        "test_another_users_screenshots_are_never_regenerated"
+      ],
+      "why": "screenshot regeneration must only find the caller's own job by video_hash"
+    },
+    {
+      "id": "screenshot-regeneration-route-lookup-unscoped",
+      "file": "backend/routers/transcription.py",
+      "find": "        client = supabase()\n        job = transcription_repository.get_job(video_hash, user_id)\n",
+      "replace": "        client = supabase()\n        job = next(iter(client.table(\"jobs\").select(\"*\").eq(\"video_hash\", video_hash).eq(\"status\", \"completed\").order(\"created_at\", desc=True).limit(1).execute().data), None)\n",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_screenshot_regeneration_access.py",
+        "-k",
+        "test_another_users_screenshots_are_never_regenerated"
+      ],
+      "why": "the regeneration route itself must look the job up scoped to the caller"
     }
   ]
 }

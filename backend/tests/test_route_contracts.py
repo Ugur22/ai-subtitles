@@ -108,7 +108,6 @@ def test_screenshot_regeneration_uses_owner_scoped_media_storage():
     end = source.index("\n\ndef create_silent_segments_for_gaps", start)
     endpoint = source[start:end]
 
-    assert "transcription_repository.get_job(video_hash, user_id)" in endpoint
     assert "get_media_storage" in endpoint
     assert "media_storage.download_to_temp" in endpoint
     assert "media_storage.upload_screenshots_batch" in endpoint
