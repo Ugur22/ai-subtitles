@@ -21,7 +21,8 @@ export const pollDelay = (failures: number) => Math.min(POLL_MS * 2 ** failures,
 const pagesFor = (count: number) => Math.max(1, Math.ceil(count / JOBS_PER_PAGE));
 
 // result_json: null marks a row whose transcript must be fetched before opening.
-const toCachedJob = (job: Job): Job => ({ ...job, result_json: null });
+// The share token is never cached: the owner's session opens and downloads the job.
+const toCachedJob = (job: Job): Job => ({ ...job, result_json: null, access_token: '' });
 
 const readCachedFirstPage = (): Job[] => {
   try {
@@ -67,14 +68,9 @@ export const useJobTracker = () => {
       // access tokens are only used for direct shared-job actions.
       const response = await getJobs([], page, JOBS_PER_PAGE);
 
-      // Create a map of job_id -> access_token from stored jobs
-      const tokenMap = new Map(storedJobs.map(j => [j.job_id, j.access_token]));
-
-      // Merge access_token into fetched jobs (backend doesn't return tokens for security)
-      const jobsWithTokens = response.jobs.map(job => ({
-        ...job,
-        access_token: tokenMap.get(job.job_id) || '',
-      }));
+      // The owner's session opens, downloads and changes their jobs, so no share
+      // token is kept in memory either (the backend doesn't return them).
+      const jobsWithTokens = response.jobs.map(job => ({ ...job, access_token: '' }));
 
       setJobs(jobsWithTokens);
       setFailures(0);

@@ -6,4 +6,3 @@
 export { JobPanel } from "./JobPanel";
 export { JobList } from "./JobList";
 export { JobCard } from "./JobCard";
-export { ShareJobDialog } from "./ShareJobDialog";

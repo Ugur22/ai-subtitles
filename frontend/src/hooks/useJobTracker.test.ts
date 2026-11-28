@@ -37,7 +37,7 @@ async function renderTracker() {
 
 beforeEach(() => {
   localStorage.clear();
-  localStorage.setItem("ai-subs-jobs", JSON.stringify([{ job_id: "job-doomed", access_token: "token-doomed" }]));
+  localStorage.setItem("ai-subs-jobs", JSON.stringify([{ job_id: "job-doomed" }]));
   vi.mocked(getJobs).mockResolvedValue({ jobs: [kept, doomed], total: 2 } as Awaited<ReturnType<typeof getJobs>>);
 });
 
@@ -47,7 +47,7 @@ afterEach(() => {
 });
 
 describe("useJobTracker.deleteJob", () => {
-  it("hides the job before the server answers, using the stored token", async () => {
+  it("hides the job before the server answers", async () => {
     const request = deferred();
     vi.mocked(deleteJobPermanent).mockReturnValue(request.promise);
     const { result } = await renderTracker();
@@ -58,7 +58,7 @@ describe("useJobTracker.deleteJob", () => {
     });
 
     expect(result.current.jobs.map((j) => j.job_id)).toEqual(["job-kept"]);
-    expect(deleteJobPermanent).toHaveBeenCalledWith("job-doomed", "token-doomed");
+    expect(deleteJobPermanent).toHaveBeenCalledWith("job-doomed", "");
 
     vi.mocked(getJobs).mockResolvedValue({ jobs: [kept], total: 1 } as Awaited<ReturnType<typeof getJobs>>);
     await act(async () => {
@@ -88,9 +88,22 @@ describe("useJobTracker.deleteJob", () => {
     });
 
     expect(result.current.jobs.map((j) => j.job_id)).toEqual(["job-kept", "job-doomed"]);
-    expect(JSON.parse(localStorage.getItem("ai-subs-jobs") ?? "[]")).toEqual([
-      { job_id: "job-doomed", access_token: "token-doomed" },
-    ]);
+    expect(JSON.parse(localStorage.getItem("ai-subs-jobs") ?? "[]")).toEqual([{ job_id: "job-doomed" }]);
+  });
+});
+
+describe("useJobTracker cache", () => {
+  it("never keeps a share token, in memory or in the cached job list", async () => {
+    // A token an older version stored, merged into the fetched job.
+    localStorage.setItem("ai-subs-jobs", JSON.stringify([{ job_id: "job-kept", access_token: "tok-legacy" }]));
+    vi.mocked(getJobs).mockResolvedValue({ jobs: [kept], total: 1 } as Awaited<ReturnType<typeof getJobs>>);
+    const { result } = renderHook(() => useJobTracker());
+    await waitFor(() => expect(result.current.isFresh).toBe(true));
+
+    const cached = localStorage.getItem("ai-subs-jobs-cache") ?? "";
+    expect(cached).toContain("job-kept");
+    expect(cached).not.toContain("tok-");
+    expect(result.current.jobs[0].access_token).toBe("");
   });
 });
 
@@ -245,26 +258,22 @@ describe("useJobTracker polling backoff", () => {
   });
 });
 
-describe("useJobTracker stored-token cleanup", () => {
+describe("useJobTracker stored-id cleanup", () => {
   const stored = () => JSON.parse(localStorage.getItem("ai-subs-jobs") ?? "[]");
 
   beforeEach(() => {
-    localStorage.setItem("ai-subs-jobs", JSON.stringify([
-      { job_id: "job-kept", access_token: "token-kept" },
-      { job_id: "job-gone", access_token: "token-gone" },
-    ]));
+    localStorage.setItem("ai-subs-jobs", JSON.stringify([{ job_id: "job-kept" }, { job_id: "job-gone" }]));
   });
 
-  it("drops tokens of jobs the server no longer lists when the whole list fits on one page", async () => {
+  it("drops ids of jobs the server no longer lists when the whole list fits on one page", async () => {
     vi.mocked(getJobs).mockResolvedValue({ jobs: [kept], total: 1 } as Awaited<ReturnType<typeof getJobs>>);
     const { result } = renderHook(() => useJobTracker());
     await waitFor(() => expect(result.current.isFresh).toBe(true));
 
-    expect(stored()).toEqual([{ job_id: "job-kept", access_token: "token-kept" }]);
-    expect(result.current.jobs[0].access_token).toBe("token-kept");
+    expect(stored()).toEqual([{ job_id: "job-kept" }]);
   });
 
-  it("keeps every token while other pages may hold the missing jobs", async () => {
+  it("keeps every id while other pages may hold the missing jobs", async () => {
     vi.mocked(getJobs).mockResolvedValue({ jobs: [kept], total: 11 } as Awaited<ReturnType<typeof getJobs>>);
     const { result } = renderHook(() => useJobTracker());
     await waitFor(() => expect(result.current.isFresh).toBe(true));
@@ -272,7 +281,7 @@ describe("useJobTracker stored-token cleanup", () => {
     expect(stored()).toHaveLength(2);
   });
 
-  it("keeps every token when the job list can't be fetched", async () => {
+  it("keeps every id when the job list can't be fetched", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(getJobs).mockRejectedValue(new Error("offline"));
     const { result } = renderHook(() => useJobTracker());

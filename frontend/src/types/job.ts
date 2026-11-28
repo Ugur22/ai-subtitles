@@ -79,7 +79,8 @@ export interface JobSubmitResponse {
  */
 export interface StoredJob {
   job_id: string;
-  access_token: string;
+  /** Only in data from older versions; purged on app start (purgeStoredShareTokens). */
+  access_token?: string;
 }
 
 /**

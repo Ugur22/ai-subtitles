@@ -34,10 +34,18 @@ async function renderAuth() {
   return auth as { current: AuthContextType };
 }
 
+const TOKENS_KEY = "ai-subs-jobs";
+
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem(JOBS_CACHE_KEY, JSON.stringify([{ job_id: "previous-users-job" }]));
+  localStorage.setItem(TOKENS_KEY, JSON.stringify([{ job_id: "previous-users-job", access_token: "tok-previous" }]));
 });
+
+const nothingOfThePreviousUser = () => {
+  expect(localStorage.getItem(JOBS_CACHE_KEY)).toBeNull();
+  expect(localStorage.getItem(TOKENS_KEY) ?? "").not.toContain("previous-users-job");
+};
 
 afterEach(() => {
   cleanup();
@@ -60,6 +68,7 @@ describe("AuthProvider job cache", () => {
 
     expect(cacheDuringLogin).toBeNull();
     expect(auth.current.user).toEqual(userA);
+    nothingOfThePreviousUser();
   });
 
   it("clears the cached job list even when the login fails", async () => {
@@ -71,7 +80,7 @@ describe("AuthProvider job cache", () => {
       await expect(auth.current.login("a@example.test", "wrong")).rejects.toThrow("Invalid credentials");
     });
 
-    expect(localStorage.getItem(JOBS_CACHE_KEY)).toBeNull();
+    nothingOfThePreviousUser();
   });
 
   it("clears the cached job list and the user on logout", async () => {
@@ -82,9 +91,21 @@ describe("AuthProvider job cache", () => {
 
     await act(() => auth.current.logout());
 
-    expect(localStorage.getItem(JOBS_CACHE_KEY)).toBeNull();
+    nothingOfThePreviousUser();
     expect(auth.current.user).toBeNull();
     expect(auth.current.isAuthenticated).toBe(false);
+  });
+});
+
+describe("AuthProvider stored jobs", () => {
+  it("clears this browser's jobs even when the logout request fails", async () => {
+    vi.mocked(authService.getCurrentUser).mockResolvedValue(userA);
+    vi.mocked(authService.logout).mockRejectedValue(new Error("network"));
+    const auth = await renderAuth();
+
+    await act(() => auth.current.logout());
+
+    nothingOfThePreviousUser();
   });
 });
 

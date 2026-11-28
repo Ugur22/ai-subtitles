@@ -10,6 +10,48 @@ export const JOBS_CACHE_KEY = 'ai-subs-jobs-cache';
 
 const STORAGE_KEY = 'ai-subs-jobs';
 
+/**
+ * Forget every job of the previous session: the cached list and the stored ids.
+ * Called on login and logout, so a shared browser never shows another user's jobs.
+ */
+export const clearStoredJobs = () => {
+  try {
+    localStorage.removeItem(JOBS_CACHE_KEY);
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage errors; auth must not fail because cleanup failed.
+  }
+};
+
+const stripTokens = (key: string, keep: (job: Record<string, unknown>) => Record<string, unknown>) => {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (parsed === null) return;
+    if (!Array.isArray(parsed)) throw new Error('not a list');
+    const jobs = parsed.filter(
+      (j): j is Record<string, unknown> => typeof j === 'object' && j !== null && typeof j.job_id === 'string',
+    );
+    localStorage.setItem(key, JSON.stringify(jobs.map(keep)));
+  } catch {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Storage unavailable: nothing is stored either.
+    }
+  }
+};
+
+/**
+ * Drop share tokens that older versions stored with each job, both in the id
+ * store and in the cached job list. The owner needs none (their session opens
+ * and downloads their jobs), and a stored token would let the next person at
+ * this browser read the job.
+ */
+export const purgeStoredShareTokens = () => {
+  stripTokens(STORAGE_KEY, (j) => ({ job_id: j.job_id }));
+  stripTokens(JOBS_CACHE_KEY, (j) => ({ ...j, access_token: '' }));
+};
+
 export const useJobStorage = () => {
   /**
    * Retrieve all stored job IDs and tokens from localStorage

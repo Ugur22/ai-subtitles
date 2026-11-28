@@ -73,11 +73,8 @@ export const useBackgroundJobSubmit = (onJobSubmitted?: () => void) => {
         },
       });
 
-      // Store job in localStorage
-      addJob({
-        job_id: result.job_id,
-        access_token: result.access_token,
-      });
+      // Only the id: the owner's session opens the job, so its share token isn't kept.
+      addJob({ job_id: result.job_id });
 
       setState({
         isSubmitting: false,
