@@ -73,15 +73,6 @@ jobs:
         run: |
           grep -viE '^(onnxruntime-gpu|insightface)' backend/requirements.txt > "$RUNNER_TEMP/requirements-ci.txt"
           pip install -r "$RUNNER_TEMP/requirements-ci.txt" pytest==9.1.1
-      - if: steps.count.outputs.n != '0'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - if: steps.count.outputs.n != '0'
-        run: npm ci
-        working-directory: frontend
       - run: make mutation-check PY=python
 
   # The policy checker and the agent-container scripts are tested here like any code; policy.yml is what
