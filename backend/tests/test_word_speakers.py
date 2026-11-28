@@ -136,3 +136,99 @@ def test_merge_chunks_offsets_word_times():
     }
     segments, _ = merge_chunks(chunks, 2, chunk_seconds=300)
     assert segments[0]["words"] == [{"start": 301.0, "end": 301.5, "word": " hola"}]
+
+
+# ---------------------------------------------------------------------------
+# A synthetic scene that runs everywhere. The real-scene fixture above is local-only;
+# this one has the same shape, with diarization as imperfect as real output:
+# turn boundaries that bleed into the next word, a one-word blip of the wrong
+# speaker, and a word after the last turn.
+# ---------------------------------------------------------------------------
+
+SYNTHETIC_LINES = [
+    [("No,", "A"), ("de", "A"), ("verdad,", "A"), ("no", "A"), ("fue", "A"), ("culpa", "A"), ("tuya.", "A")],
+    [("Ayer", "A"), ("fui", "A"), ("al", "A"), ("mercado", "A"), ("con", "A"), ("mi", "A"), ("hermana,", "A"),
+     ("y", "B"), ("compramos", "B"), ("pan", "B"), ("para", "B"), ("la", "B"), ("semana.", "B")],
+    [("¿Vienes", "A"), ("mañana?", "A"), ("Sí.", "B"), ("Te", "A"), ("espero", "A"), ("a", "A"), ("las", "A"),
+     ("ocho.", "A")],
+    [("Vale,", "B"), ("allí", "B"), ("estaré", "B"), ("sin", "B"), ("falta.", "B")],
+]
+BLIP_WORD = (0, 3)  # "no" in line 0: the diarizer briefly hears B
+WORD, GAP, LINE_GAP, BLEED = 0.35, 0.1, 0.5, 0.12
+
+
+def _synthetic_scene():
+    segments, truth, flat = [], [], []
+    t = 0.0
+    for index, line in enumerate(SYNTHETIC_LINES):
+        words = []
+        for position, (text, speaker) in enumerate(line):
+            words.append({"start": round(t, 3), "end": round(t + WORD, 3), "word": " " + text})
+            truth.append((round(t, 3), speaker))
+            flat.append((round(t, 3), round(t + WORD, 3), speaker, (index, position)))
+            t += WORD + GAP
+        segments.append({
+            "id": f"line-{index}", "start": words[0]["start"], "end": words[-1]["end"],
+            "text": "".join(w["word"] for w in words).strip(), "translation": None, "words": words,
+        })
+        t += LINE_GAP
+
+    # Turns follow the truth, but each turn runs BLEED seconds into the next word
+    # (less than half a word, so overlap still picks the right speaker) ...
+    turns = []
+    for start, end, speaker, where in flat[:-1]:
+        if where == BLIP_WORD:
+            speaker = "B"
+        if turns and turns[-1]["speaker"] == speaker:
+            turns[-1]["end"] = end + BLEED
+        else:
+            turns.append({"start": start, "end": end + BLEED, "speaker": speaker})
+    # ... and the last word ("falta.") falls after the final turn ends.
+    turns[-1]["end"] = flat[-2][1]
+    return segments, turns, truth
+
+
+def test_synthetic_scene_has_the_noise_it_claims():
+    segments, turns, truth = _synthetic_scene()
+    blip = segments[0]["words"][BLIP_WORD[1]]
+    last = segments[-1]["words"][-1]
+
+    assert any(t["speaker"] == "B" and t["start"] <= blip["start"] and t["end"] >= blip["end"] for t in turns)
+    assert all(last["start"] > t["end"] for t in turns)
+    assert {s for _, s in truth} == {"A", "B"}
+
+
+def test_synthetic_scene_gives_every_word_its_true_speaker():
+    segments, turns, truth = _synthetic_scene()
+    result = assign_speakers(segments, turns)
+
+    assert [start for start, speaker in truth if _speaker_at(result, start) != speaker] == []
+
+
+def test_synthetic_scene_keeps_a_one_speaker_line_whole_despite_a_blip():
+    segments, turns, _ = _synthetic_scene()
+    result = assign_speakers(segments, turns)
+
+    whole = [s for s in result if s["text"] == "No, de verdad, no fue culpa tuya."]
+    assert len(whole) == 1
+    assert (whole[0]["id"], whole[0]["speaker"]) == ("line-0", "A")
+
+
+def test_synthetic_scene_splits_mixed_lines_into_clean_pieces():
+    segments, turns, _ = _synthetic_scene()
+    result = assign_speakers(segments, turns)
+
+    assert [(s["speaker"], s["text"]) for s in result] == [
+        ("A", "No, de verdad, no fue culpa tuya."),
+        ("A", "Ayer fui al mercado con mi hermana,"),
+        ("B", "y compramos pan para la semana."),
+        ("A", "¿Vienes mañana?"),
+        ("B", "Sí."),
+        ("A", "Te espero a las ocho."),
+        ("B", "Vale, allí estaré sin falta."),
+    ]
+    assert all(s["end"] - s["start"] >= 0.3 for s in result)
+    assert all("words" not in s for s in result)
+    assert len({s["id"] for s in result}) == len(result)
+    split = [s for s in result if s["id"] not in {"line-0", "line-3"}]
+    assert all(s["translation"] is None and s["start_time"] and s["end_time"] for s in split)
