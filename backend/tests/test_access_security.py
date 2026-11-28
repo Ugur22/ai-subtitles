@@ -1,4 +1,3 @@
-import ast
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,23 +43,9 @@ class _Client:
         return _Query(self.rows)
 
 
-def test_diagnostics_routes_require_admin_and_do_not_expose_token_material():
+def test_diagnostics_do_not_expose_token_material_or_load_models():
+    """Admin-only access is checked behaviourally in invariants/test_access_boundaries.py."""
     source = (Path(__file__).parents[1] / "routers" / "diagnostics.py").read_text()
-    tree = ast.parse(source)
-    endpoint_names = {
-        "check_diarization_status",
-        "check_audio_analysis_status",
-        "check_system_status",
-    }
-    functions = {
-        node.name: node
-        for node in tree.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
-
-    for name in endpoint_names:
-        decorators = {ast.unparse(item) for item in functions[name].decorator_list}
-        assert "require_admin" in decorators
 
     assert "token_prefix" not in source
     assert "get_speaker_diarizer(" not in source
