@@ -39,185 +39,102 @@ def _case(**overrides):
 
 # --- citation_overlap ---------------------------------------------------
 
-
-def test_citation_overlap_true_when_source_fully_inside_expected_range():
-    sources = [{"start": 102.0, "end": 105.0}]
-    assert citation_overlap(sources, {"start": 100.0, "end": 110.0}) is True
+EXPECTED_RANGE = {"start": 100.0, "end": 110.0}
 
 
-def test_citation_overlap_true_when_source_partially_overlaps():
-    sources = [{"start": 95.0, "end": 101.0}]
-    assert citation_overlap(sources, {"start": 100.0, "end": 110.0}) is True
-
-
-def test_citation_overlap_true_when_ranges_only_touch_at_edge():
-    sources = [{"start": 90.0, "end": 100.0}]
-    assert citation_overlap(sources, {"start": 100.0, "end": 110.0}) is True
-
-
-def test_citation_overlap_false_when_ranges_do_not_overlap():
-    sources = [{"start": 200.0, "end": 210.0}]
-    assert citation_overlap(sources, {"start": 100.0, "end": 110.0}) is False
-
-
-def test_citation_overlap_false_when_no_sources():
-    assert citation_overlap([], {"start": 100.0, "end": 110.0}) is False
-
-
-def test_citation_overlap_true_if_any_of_multiple_sources_overlaps():
-    sources = [{"start": 0.0, "end": 1.0}, {"start": 105.0, "end": 106.0}]
-    assert citation_overlap(sources, {"start": 100.0, "end": 110.0}) is True
-
-
-def test_citation_overlap_ignores_sources_missing_start_or_end():
-    sources = [{"start": None, "end": None}, {"start": 105.0, "end": 106.0}]
-    assert citation_overlap(sources, {"start": 100.0, "end": 110.0}) is True
+@pytest.mark.parametrize("sources,expected", [
+    pytest.param([{"start": 102.0, "end": 105.0}], True, id="fully-inside"),
+    pytest.param([{"start": 95.0, "end": 101.0}], True, id="partial-overlap"),
+    pytest.param([{"start": 90.0, "end": 100.0}], True, id="touches-at-edge"),
+    pytest.param([{"start": 200.0, "end": 210.0}], False, id="no-overlap"),
+    pytest.param([], False, id="no-sources"),
+    pytest.param([{"start": 0.0, "end": 1.0}, {"start": 105.0, "end": 106.0}], True, id="any-of-several"),
+    pytest.param([{"start": None, "end": None}, {"start": 105.0, "end": 106.0}], True,
+                 id="ignores-source-without-times"),
+])
+def test_citation_overlap(sources, expected):
+    assert citation_overlap(sources, EXPECTED_RANGE) is expected
 
 
 # --- answer_terms_ok ------------------------------------------------------
 
-
-def test_answer_terms_ok_true_when_all_required_terms_present():
-    answer = "Trust me, I saw you. I didn't see you at first."
-    assert answer_terms_ok(answer, ["saw you", "trust me"]) is True
+SPIRIT = ["Matthew", "the visiting spirit", "the wind spirit"]
 
 
-def test_answer_terms_ok_false_when_one_required_term_missing():
-    answer = "Because people feel sorry for me."
-    assert answer_terms_ok(answer, ["sorry", "differently"]) is False
-
-
-def test_answer_terms_ok_true_when_required_terms_is_empty():
-    assert answer_terms_ok("anything at all", []) is True
-
-
-def test_answer_terms_ok_case_insensitive():
-    answer = "TRUFFLE was discovered by ACCIDENT, apparently."
-    assert answer_terms_ok(answer, ["accident", "truffle"]) is True
-
-
-def test_answer_terms_ok_synonym_group_passes_on_any_match():
-    answer = "The visiting spirit says the colonel was ashamed."
-    assert answer_terms_ok(answer, [["Matthew", "the visiting spirit", "the wind spirit"], "ashamed"]) is True
-
-
-def test_answer_terms_ok_synonym_group_passes_on_literal_term():
-    answer = "Matthew says the colonel was ashamed."
-    assert answer_terms_ok(answer, [["Matthew", "the visiting spirit", "the wind spirit"], "ashamed"]) is True
-
-
-def test_answer_terms_ok_synonym_group_fails_when_none_present():
-    answer = "SPEAKER_03 says the colonel was ashamed."
-    assert answer_terms_ok(answer, [["Matthew", "the visiting spirit", "the wind spirit"], "ashamed"]) is False
-
-
-def test_answer_terms_ok_synonym_group_still_requires_other_strict_terms():
-    answer = "The visiting spirit says the colonel was proud."
-    assert answer_terms_ok(answer, [["Matthew", "the visiting spirit"], "ashamed"]) is False
+@pytest.mark.parametrize("answer,required,expected", [
+    pytest.param("Trust me, I saw you. I didn't see you at first.", ["saw you", "trust me"], True,
+                 id="all-present"),
+    pytest.param("Because people feel sorry for me.", ["sorry", "differently"], False, id="one-missing"),
+    pytest.param("anything at all", [], True, id="none-required"),
+    pytest.param("TRUFFLE was discovered by ACCIDENT, apparently.", ["accident", "truffle"], True,
+                 id="case-insensitive"),
+    pytest.param("The visiting spirit says the colonel was ashamed.", [SPIRIT, "ashamed"], True,
+                 id="synonym-group-any-match"),
+    pytest.param("Matthew says the colonel was ashamed.", [SPIRIT, "ashamed"], True,
+                 id="synonym-group-literal-term"),
+    pytest.param("SPEAKER_03 says the colonel was ashamed.", [SPIRIT, "ashamed"], False,
+                 id="synonym-group-none-present"),
+    pytest.param("The visiting spirit says the colonel was proud.", [["Matthew", "the visiting spirit"], "ashamed"],
+                 False, id="synonym-group-still-needs-strict-terms"),
+])
+def test_answer_terms_ok(answer, required, expected):
+    assert answer_terms_ok(answer, required) is expected
 
 
 # --- forbidden_claims_ok ---------------------------------------------------
 
 
-def test_forbidden_claims_ok_true_when_list_is_empty():
-    assert forbidden_claims_ok("any answer text", []) is True
-
-
-def test_forbidden_claims_ok_true_when_forbidden_terms_absent():
-    assert forbidden_claims_ok("a scene about trust and honesty", ["cafeteria", "girlfriend"]) is True
-
-
-def test_forbidden_claims_ok_false_when_forbidden_term_present():
-    assert forbidden_claims_ok("a girlfriend confrontation scene", ["girlfriend"]) is False
-
-
-def test_forbidden_claims_ok_case_insensitive():
-    assert forbidden_claims_ok("A CAFETERIA scene", ["cafeteria"]) is False
+@pytest.mark.parametrize("answer,forbidden,expected", [
+    pytest.param("any answer text", [], True, id="none-forbidden"),
+    pytest.param("a scene about trust and honesty", ["cafeteria", "girlfriend"], True, id="absent"),
+    pytest.param("a girlfriend confrontation scene", ["girlfriend"], False, id="present"),
+    pytest.param("A CAFETERIA scene", ["cafeteria"], False, id="case-insensitive"),
+])
+def test_forbidden_claims_ok(answer, forbidden, expected):
+    assert forbidden_claims_ok(answer, forbidden) is expected
 
 
 # --- validate_case ----------------------------------------------------------
 
 
-def test_valid_case_has_no_validation_problems():
-    assert validate_case(_case()) == []
-
-
-def test_valid_case_with_what_must_not_be_claimed_has_no_problems():
-    assert validate_case(_case(what_must_not_be_claimed=["foo", "bar"])) == []
-
-
-def test_missing_field_fails_validation():
+def _without(field):
     case = _case()
-    del case["expected_answer"]
-    problems = validate_case(case)
-    assert any("expected_answer" in p for p in problems)
+    del case[field]
+    return case
 
 
-def test_placeholder_field_fails_validation():
-    problems = validate_case(_case(question="REPLACE_ME"))
-    assert any("REPLACE_ME" in p for p in problems)
+@pytest.mark.parametrize("case", [
+    pytest.param(_case(), id="base"),
+    pytest.param(_case(what_must_not_be_claimed=["foo", "bar"]), id="with-what-must-not-be-claimed"),
+    pytest.param(_case(required_terms=[["Matthew", "the visiting spirit"], "ashamed"]), id="synonym-group"),
+])
+def test_valid_case_has_no_validation_problems(case):
+    assert validate_case(case) == []
+
+
+@pytest.mark.parametrize("case,named", [
+    pytest.param(_without("expected_answer"), "expected_answer", id="missing-field"),
+    pytest.param(_case(question="REPLACE_ME"), "REPLACE_ME", id="placeholder"),
+    pytest.param(_case(expected_time_range=[100, 110]), "expected_time_range", id="time-range-not-a-dict"),
+    pytest.param(_case(expected_time_range={"start": 100.0}), "end", id="time-range-missing-key"),
+    pytest.param(_case(expected_time_range={"start": "soon", "end": 110.0}), "expected_time_range.start",
+                 id="time-range-not-numeric"),
+    pytest.param(_case(what_must_not_be_claimed="not a list"), "what_must_not_be_claimed",
+                 id="what-must-not-be-claimed-not-a-list"),
+    pytest.param(_without("required_terms"), "required_terms", id="required-terms-missing"),
+    pytest.param(_case(required_terms=[]), "required_terms", id="required-terms-empty"),
+    pytest.param(_case(required_terms="not a list"), "required_terms", id="required-terms-not-a-list"),
+    pytest.param(_case(required_terms=["ok", "  "]), "required_terms", id="required-terms-blank-string"),
+    pytest.param(_case(required_terms=[[], "ashamed"]), "required_terms", id="required-terms-empty-group"),
+    pytest.param(_case(required_terms=[["Matthew", "  "], "ashamed"]), "required_terms",
+                 id="required-terms-blank-in-group"),
+])
+def test_invalid_case_names_the_problem(case, named):
+    assert any(named in problem for problem in validate_case(case))
 
 
 def test_non_dict_case_fails_validation():
-    problems = validate_case(["not", "a", "dict"])
-    assert len(problems) == 1
-
-
-def test_expected_time_range_not_a_dict_fails_validation():
-    problems = validate_case(_case(expected_time_range=[100, 110]))
-    assert any("expected_time_range" in p for p in problems)
-
-
-def test_expected_time_range_missing_key_fails_validation():
-    problems = validate_case(_case(expected_time_range={"start": 100.0}))
-    assert any("end" in p for p in problems)
-
-
-def test_expected_time_range_non_numeric_value_fails_validation():
-    problems = validate_case(_case(expected_time_range={"start": "soon", "end": 110.0}))
-    assert any("expected_time_range.start" in p for p in problems)
-
-
-def test_what_must_not_be_claimed_wrong_type_fails_validation():
-    problems = validate_case(_case(what_must_not_be_claimed="not a list"))
-    assert any("what_must_not_be_claimed" in p for p in problems)
-
-
-def test_missing_required_terms_fails_validation():
-    case = _case()
-    del case["required_terms"]
-    problems = validate_case(case)
-    assert any("required_terms" in p for p in problems)
-
-
-def test_empty_required_terms_fails_validation():
-    problems = validate_case(_case(required_terms=[]))
-    assert any("required_terms" in p for p in problems)
-
-
-def test_required_terms_wrong_type_fails_validation():
-    problems = validate_case(_case(required_terms="not a list"))
-    assert any("required_terms" in p for p in problems)
-
-
-def test_required_terms_with_blank_string_fails_validation():
-    problems = validate_case(_case(required_terms=["ok", "  "]))
-    assert any("required_terms" in p for p in problems)
-
-
-def test_required_terms_with_synonym_group_passes_validation():
-    problems = validate_case(_case(required_terms=[["Matthew", "the visiting spirit"], "ashamed"]))
-    assert problems == []
-
-
-def test_required_terms_with_empty_synonym_group_fails_validation():
-    problems = validate_case(_case(required_terms=[[], "ashamed"]))
-    assert any("required_terms" in p for p in problems)
-
-
-def test_required_terms_with_blank_string_in_synonym_group_fails_validation():
-    problems = validate_case(_case(required_terms=[["Matthew", "  "], "ashamed"]))
-    assert any("required_terms" in p for p in problems)
+    assert len(validate_case(["not", "a", "dict"])) == 1
 
 
 # --- run_case top_k passthrough -----------------------------------------
