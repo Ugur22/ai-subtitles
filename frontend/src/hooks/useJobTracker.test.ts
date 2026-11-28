@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { supabase } from "../lib/supabase";
 import { deleteJobPermanent, getJobs } from "../services/api";
 import type { Job } from "../types/job";
-import { useJobTracker } from "./useJobTracker";
+import { pollDelay, useJobTracker } from "./useJobTracker";
 
 vi.mock("../services/api", () => ({ deleteJobPermanent: vi.fn(), getJobs: vi.fn() }));
 vi.mock("../lib/supabase", () => ({ supabase: { channel: vi.fn() } }));
@@ -154,6 +154,94 @@ describe("useJobTracker polling", () => {
 
     expect(getJobs).toHaveBeenCalledTimes(1);
     expect(channel.unsubscribe).toHaveBeenCalled();
+  });
+});
+
+describe("useJobTracker polling backoff", () => {
+  const running = { job_id: "job-run", filename: "run.mp4", status: "processing" } as Job;
+  const page = (jobs: Job[]) => ({ jobs, total: jobs.length }) as Awaited<ReturnType<typeof getJobs>>;
+
+  async function flush(ms = 0) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(supabase.channel).mockReturnValue(channel as unknown as ReturnType<typeof supabase.channel>);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "debug").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("doubles the delay after each failed poll, up to 5 minutes", () => {
+    expect([0, 1, 2, 3, 4, 5, 10].map(pollDelay)).toEqual([
+      30_000, 60_000, 120_000, 240_000, 300_000, 300_000, 300_000,
+    ]);
+  });
+
+  it("backs off while the server is unreachable and returns to 30 s once it answers", async () => {
+    // The cached list keeps a running job on screen while offline.
+    localStorage.setItem("ai-subs-jobs-cache", JSON.stringify([running]));
+    vi.mocked(getJobs).mockRejectedValue(new Error("offline"));
+    const { result } = renderHook(() => useJobTracker());
+    await flush();
+    expect(getJobs).toHaveBeenCalledTimes(1);
+    expect(result.current.isOffline).toBe(true);
+
+    // After 1 failure: 60 s, after 2: 120 s.
+    await flush(59_999);
+    expect(getJobs).toHaveBeenCalledTimes(1);
+    await flush(1);
+    expect(getJobs).toHaveBeenCalledTimes(2);
+    await flush(119_999);
+    expect(getJobs).toHaveBeenCalledTimes(2);
+    await flush(1);
+    expect(getJobs).toHaveBeenCalledTimes(3);
+
+    // After 3 failures the next try is 240 s away; it succeeds.
+    vi.mocked(getJobs).mockResolvedValue(page([running]));
+    await flush(240_000);
+    expect(getJobs).toHaveBeenCalledTimes(4);
+    expect(result.current.isOffline).toBe(false);
+
+    await flush(29_999);
+    expect(getJobs).toHaveBeenCalledTimes(4);
+    await flush(1);
+    expect(getJobs).toHaveBeenCalledTimes(5);
+  });
+
+  it("keeps retrying with backoff when a failure leaves the job list unchanged", async () => {
+    vi.mocked(getJobs).mockResolvedValue(page([running]));
+    renderHook(() => useJobTracker());
+    await flush();
+    // No cached list to fall back to: a failure changes nothing but the failure count.
+    localStorage.removeItem("ai-subs-jobs-cache");
+    vi.mocked(getJobs).mockRejectedValue(new Error("offline"));
+
+    await flush(30_000);
+    expect(getJobs).toHaveBeenCalledTimes(2);
+    await flush(59_999);
+    expect(getJobs).toHaveBeenCalledTimes(2);
+    await flush(1);
+    expect(getJobs).toHaveBeenCalledTimes(3);
+  });
+
+  it("never polls more than once per 5 minutes during a long outage", async () => {
+    localStorage.setItem("ai-subs-jobs-cache", JSON.stringify([running]));
+    vi.mocked(getJobs).mockRejectedValue(new Error("offline"));
+    renderHook(() => useJobTracker());
+    await flush();
+
+    // In steps, so React re-arms the timer between polls as it would in a browser.
+    for (let elapsed = 0; elapsed < 60 * 60_000; elapsed += 10_000) await flush(10_000);
+
+    // 30 s·2^n: 60 + 120 + 240 s, then every 300 s for the rest of the hour.
+    expect(getJobs).toHaveBeenCalledTimes(1 + 3 + Math.floor((3_600_000 - 420_000) / 300_000));
   });
 });
 
