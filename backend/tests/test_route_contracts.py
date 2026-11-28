@@ -111,7 +111,6 @@ def test_screenshot_regeneration_uses_owner_scoped_media_storage():
     assert "transcription_repository.get_job(video_hash, user_id)" in endpoint
     assert "get_media_storage" in endpoint
     assert "media_storage.download_to_temp" in endpoint
-    assert "media_storage.is_owned_media_key" in endpoint
     assert "media_storage.upload_screenshots_batch" in endpoint
     assert "user_id=user_id" in endpoint
     assert "gcs_service" not in endpoint

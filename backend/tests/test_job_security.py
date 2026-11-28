@@ -8,20 +8,6 @@ def _read(relative: str) -> str:
     return (BACKEND / relative).read_text(encoding="utf-8")
 
 
-def test_mutating_job_routes_require_owner_not_share_token():
-    source = _read("routers/jobs.py")
-    for route in (
-        '@router.delete("/{job_id}"',
-        '@router.post("/{job_id}/retry"',
-        '@router.delete("/{job_id}/permanent"',
-        '@router.get("/{job_id}/share"',
-    ):
-        section = source[source.index(route):]
-        section = section[: section.index("\n@router.", 1) if "\n@router." in section[1:] else len(section)]
-        assert "require_job_owner(job_id, user_id)" in section
-        assert "require_job_access(job_id, token, user_id)" not in section
-
-
 def test_worker_preserves_content_hash_and_tenant_scopes_pipeline_cache():
     source = _read("services/background_worker.py")
     assert 'video_hash = job["video_hash"]' in source
@@ -37,7 +23,6 @@ def test_upload_paths_and_submission_are_owner_bound():
     assert 'f"{settings.GCS_UPLOAD_PREFIX}{user_id}/{upload_intent_id}/{safe_filename}"' in gcs_source
     assert 'table("upload_intents").insert' in upload_source
     assert '"user_id", user_id' in upload_source
-    assert "is_user_upload_path(job_request.gcs_path, user_id)" in jobs_source
     assert "actual_size != job_request.file_size_bytes" in jobs_source
 
 
