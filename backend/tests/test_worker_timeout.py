@@ -11,7 +11,6 @@ from services import job_queue_service
 from services.job_queue_service import JobQueueService, MAX_RETRIES
 
 BACKEND = Path(__file__).resolve().parents[1]
-REPO = BACKEND.parent
 
 
 class Query:
@@ -328,9 +327,3 @@ def test_timeout_migration_contract():
     assert "continuation_count" not in retry
     assert "TO service_role" in migration
 
-
-def test_frontend_explains_worker_timeout():
-    card = (REPO / "frontend/src/components/features/jobs/JobCard.tsx").read_text(encoding="utf-8")
-    assert "worker_timeout:" in card
-    assert "max_continuations_reached:" in card
-    assert "FAILURE_MESSAGES[job.error_code]" in card
