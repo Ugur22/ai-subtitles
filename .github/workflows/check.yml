@@ -67,7 +67,6 @@ jobs:
       # The real-SQL tests (GPU slot, row locks, retries, quota ledger, index atomicity). make test-backend skips
       # them (it unsets TEST_DATABASE_URL); here they must run, not skip.
       - name: PostgreSQL integration tests
-        continue-on-error: true  # first runs only: these tests have never run; remove once they pass
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
         run: |
