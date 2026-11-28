@@ -1318,6 +1318,56 @@ async def backfill_captions(
         return BackfillCaptionsResponse(**stats)
 
 
+def _result_file(job: Optional[dict], format: str) -> Response:
+    """Build the SRT/VTT/JSON download for a job the caller may read."""
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    # Check if completed
+    if job['status'] != 'completed':
+        raise HTTPException(
+            status_code=400,
+            detail=f"Job is not completed (current status: {job['status']})"
+        )
+
+    # Get the appropriate result
+    if format == 'srt':
+        content = job.get('result_srt')
+        media_type = "application/x-subrip"
+        filename = f"{job['filename']}.srt"
+    elif format == 'vtt':
+        content = job.get('result_vtt')
+        media_type = "text/vtt"
+        filename = f"{job['filename']}.vtt"
+    else:  # json
+        import json
+        content = json.dumps(job.get('result_json'), indent=2)
+        media_type = "application/json"
+        filename = f"{job['filename']}.json"
+
+    if not content:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Result in {format} format not available"
+        )
+
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"'
+        }
+    )
+
+
+def _check_result_format(format: str) -> None:
+    if format not in ['srt', 'vtt', 'json']:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid format. Must be one of: srt, vtt, json"
+        )
+
+
 @router.get("/{job_id}/download/{format}")
 async def download_result(
     job_id: str,
@@ -1325,12 +1375,14 @@ async def download_result(
     token: Optional[str] = Query(None, description="Access token for this job")
 ):
     """
-    Download job result in specified format.
+    Download job result in specified format, for holders of the job's share link.
 
     Supported formats:
     - **srt**: SubRip subtitle format
     - **vtt**: WebVTT subtitle format
     - **json**: Full transcription data as JSON
+
+    The owner downloads through `GET /{job_id}/result/{format}` with their session.
 
     Args:
         job_id: The unique job identifier
@@ -1345,64 +1397,41 @@ async def download_result(
         403: Invalid token
         404: Job not found
     """
-    # Validate format
-    if format not in ['srt', 'vtt', 'json']:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid format. Must be one of: srt, vtt, json"
-        )
+    _check_result_format(format)
 
     # Verify access
     require_token(job_id, token)
 
     try:
         from services.job_queue_service import JobQueueService
-
-        # Get job
-        job = JobQueueService.get_job(job_id)
-        if not job:
-            raise HTTPException(status_code=404, detail="Job not found")
-
-        # Check if completed
-        if job['status'] != 'completed':
-            raise HTTPException(
-                status_code=400,
-                detail=f"Job is not completed (current status: {job['status']})"
-            )
-
-        # Get the appropriate result
-        if format == 'srt':
-            content = job.get('result_srt')
-            media_type = "application/x-subrip"
-            filename = f"{job['filename']}.srt"
-        elif format == 'vtt':
-            content = job.get('result_vtt')
-            media_type = "text/vtt"
-            filename = f"{job['filename']}.vtt"
-        else:  # json
-            import json
-            content = json.dumps(job.get('result_json'), indent=2)
-            media_type = "application/json"
-            filename = f"{job['filename']}.json"
-
-        if not content:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Result in {format} format not available"
-            )
-
-        return Response(
-            content=content,
-            media_type=media_type,
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename}"'
-            }
-        )
-
+        return _result_file(JobQueueService.get_job(job_id), format)
     except HTTPException:
         raise
     except Exception as e:
         print(f"[Jobs] Error downloading result: {e}")
+        raise HTTPException(status_code=500, detail="Failed to download result")
+
+
+@router.get("/{job_id}/result/{format}")
+@require_auth
+async def download_own_result(request: Request, job_id: str, format: str):
+    """
+    Download the result of the caller's own job (srt, vtt or json) with their session.
+
+    No share token: the owner's links carry none, so the token never ends up in
+    browser history, logs or Referer headers. Another user's job answers 404,
+    exactly like a missing one.
+    """
+    _check_result_format(format)
+    user_id = request.state.user["id"]
+    job = require_job_owner(job_id, user_id)
+
+    try:
+        return _result_file(job, format)
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[Jobs] Error downloading own result: {e}")
         raise HTTPException(status_code=500, detail="Failed to download result")
 
 
