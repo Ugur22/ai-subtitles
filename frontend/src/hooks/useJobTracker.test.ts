@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { supabase } from "../lib/supabase";
 import { deleteJobPermanent, getJobs } from "../services/api";
 import type { Job } from "../types/job";
 import { useJobTracker } from "./useJobTracker";
 
 vi.mock("../services/api", () => ({ deleteJobPermanent: vi.fn(), getJobs: vi.fn() }));
 vi.mock("../lib/supabase", () => ({ supabase: { channel: vi.fn() } }));
+
+const channel = {
+  on: vi.fn(() => channel),
+  subscribe: vi.fn(() => channel),
+  unsubscribe: vi.fn(),
+};
 
 const kept = { job_id: "job-kept", filename: "kept.mp4", status: "completed" } as Job;
 const doomed = { job_id: "job-doomed", filename: "doomed.mp4", status: "completed" } as Job;
@@ -36,6 +43,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe("useJobTracker.deleteJob", () => {
@@ -83,5 +91,105 @@ describe("useJobTracker.deleteJob", () => {
     expect(JSON.parse(localStorage.getItem("ai-subs-jobs") ?? "[]")).toEqual([
       { job_id: "job-doomed", access_token: "token-doomed" },
     ]);
+  });
+});
+
+describe("useJobTracker polling", () => {
+  const running = { job_id: "job-run", filename: "run.mp4", status: "processing" } as Job;
+  const done = { ...running, status: "completed" } as Job;
+  const page = (jobs: Job[]) => ({ jobs, total: jobs.length }) as Awaited<ReturnType<typeof getJobs>>;
+
+  async function flush(ms = 0) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(supabase.channel).mockReturnValue(channel as unknown as ReturnType<typeof supabase.channel>);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("polls every 30 s while a job is active and stops once it finishes", async () => {
+    vi.mocked(getJobs).mockResolvedValue(page([running]));
+    renderHook(() => useJobTracker());
+    await flush();
+    expect(getJobs).toHaveBeenCalledTimes(1);
+
+    await flush(29_999);
+    expect(getJobs).toHaveBeenCalledTimes(1);
+    await flush(1);
+    expect(getJobs).toHaveBeenCalledTimes(2);
+
+    vi.mocked(getJobs).mockResolvedValue(page([done]));
+    await flush(30_000);
+    expect(getJobs).toHaveBeenCalledTimes(3);
+
+    await flush(10 * 60_000);
+    expect(getJobs).toHaveBeenCalledTimes(3);
+  });
+
+  it("never polls when no job is active", async () => {
+    vi.mocked(getJobs).mockResolvedValue(page([done]));
+    renderHook(() => useJobTracker());
+    await flush();
+
+    await flush(10 * 60_000);
+    expect(getJobs).toHaveBeenCalledTimes(1);
+    expect(supabase.channel).not.toHaveBeenCalled();
+  });
+
+  it("stops polling and unsubscribes on unmount", async () => {
+    vi.mocked(getJobs).mockResolvedValue(page([running]));
+    const { unmount } = renderHook(() => useJobTracker());
+    await flush();
+    expect(supabase.channel).toHaveBeenCalled();
+
+    unmount();
+    await flush(10 * 60_000);
+
+    expect(getJobs).toHaveBeenCalledTimes(1);
+    expect(channel.unsubscribe).toHaveBeenCalled();
+  });
+});
+
+describe("useJobTracker stored-token cleanup", () => {
+  const stored = () => JSON.parse(localStorage.getItem("ai-subs-jobs") ?? "[]");
+
+  beforeEach(() => {
+    localStorage.setItem("ai-subs-jobs", JSON.stringify([
+      { job_id: "job-kept", access_token: "token-kept" },
+      { job_id: "job-gone", access_token: "token-gone" },
+    ]));
+  });
+
+  it("drops tokens of jobs the server no longer lists when the whole list fits on one page", async () => {
+    vi.mocked(getJobs).mockResolvedValue({ jobs: [kept], total: 1 } as Awaited<ReturnType<typeof getJobs>>);
+    const { result } = renderHook(() => useJobTracker());
+    await waitFor(() => expect(result.current.isFresh).toBe(true));
+
+    expect(stored()).toEqual([{ job_id: "job-kept", access_token: "token-kept" }]);
+    expect(result.current.jobs[0].access_token).toBe("token-kept");
+  });
+
+  it("keeps every token while other pages may hold the missing jobs", async () => {
+    vi.mocked(getJobs).mockResolvedValue({ jobs: [kept], total: 11 } as Awaited<ReturnType<typeof getJobs>>);
+    const { result } = renderHook(() => useJobTracker());
+    await waitFor(() => expect(result.current.isFresh).toBe(true));
+
+    expect(stored()).toHaveLength(2);
+  });
+
+  it("keeps every token when the job list can't be fetched", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(getJobs).mockRejectedValue(new Error("offline"));
+    const { result } = renderHook(() => useJobTracker());
+    await waitFor(() => expect(result.current.isOffline).toBe(true));
+
+    expect(stored()).toHaveLength(2);
   });
 });

@@ -1,5 +1,6 @@
+import { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, submitBackgroundJob } from "./api";
+import { ApiError, api, submitBackgroundJob } from "./api";
 
 vi.mock("../utils/file", () => ({ generateFileHash: vi.fn(async () => "hash-1") }));
 vi.mock("./gcsUpload", () => ({ uploadMedia: vi.fn(async () => "uploads/user-a/talk.mp4") }));
@@ -26,5 +27,38 @@ describe("submitBackgroundJob", () => {
       language: "nl",
       model: "turbo",
     });
+  });
+});
+
+function failingWith(status: number, data: unknown): AxiosAdapter {
+  return async (config: InternalAxiosRequestConfig) => {
+    const response = { status, data, statusText: "", headers: {}, config } as AxiosResponse;
+    throw new AxiosError("Request failed", "ERR_BAD_RESPONSE", config, {}, response);
+  };
+}
+
+describe("api error responses", () => {
+  // AuthProvider treats status 401/403 as signed out; it reads the status from this error.
+  it.each([
+    [401, { detail: "Not authenticated" }, "Not authenticated"],
+    [402, { detail: { error: "quota", message: "Upgrade to continue", upgrade_url: "/billing" } }, "Upgrade to continue"],
+    [404, "Job not found", "Job not found"],
+    [500, { error: "boom" }, "boom"],
+  ])("turns a %i into an ApiError with that status and the server's message", async (status, data, message) => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const error = await api.get("/api/anything", { adapter: failingWith(status, data) }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status, message });
+  });
+
+  it("reports a request without any response as a connection problem", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const adapter: AxiosAdapter = async (config) => {
+      throw new AxiosError("Network Error", "ERR_NETWORK", config, {});
+    };
+
+    await expect(api.get("/api/anything", { adapter })).rejects.toThrow("No response from server");
   });
 });
