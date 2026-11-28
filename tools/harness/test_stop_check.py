@@ -32,7 +32,8 @@ def env(tmp_path):
     (repo / ".gitignore").write_text("ignored/\n")
     e = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
              GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", CTRL=str(tmp_path / "ctrl"),
-             AI_SUBS_LEDGER=str(tmp_path / "ledger" / "ledger.jsonl"))
+             AI_SUBS_LEDGER=str(tmp_path / "ledger" / "ledger.jsonl"),
+             AI_SUBS_HARNESS_IMAGE_COPY=str(tmp_path / "no-image"))
     e.pop("AI_SUBS_DRAFT_ON_GIVEUP", None)
     git(repo, "init", "-q", "-b", "main")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True, env=e)
@@ -211,8 +212,13 @@ def test_known_limitation_forged_stamp_skips_the_check(env):
     (sd / "green").write_text(ledger.state_hash(str(env.root)))
     env.result("fail")
     assert env.stop()[0] == 0 and env.runs() == 0
+    (sd / "green").unlink()  # control: without the forged stamp the same state is checked and blocked
+    assert env.stop()[0] == 2 and env.runs() == 1
 
 
 def test_repo_without_check_target_is_ignored(env):
     (env.root / "Makefile").write_text("build:\n\ttrue\n")
-    assert env.stop() == (0, "", "") and env.ledger() == []
+    assert env.stop() == (0, "", "") and env.ledger() == [] and env.runs() == 0
+    (env.root / "Makefile").write_text(MAKEFILE)  # control: with the target back, the hook runs it
+    env.stop()
+    assert env.runs() == 1

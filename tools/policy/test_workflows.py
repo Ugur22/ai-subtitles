@@ -18,7 +18,9 @@ def load(name):
 
 
 def workflows():
-    return sorted(p.name for p in WF.glob("*.yml"))
+    names = sorted(p.name for p in WF.glob("*.yml"))
+    assert names, f"no workflows under {WF}: every loop below would pass vacuously"
+    return names
 
 
 def write_scopes(d):

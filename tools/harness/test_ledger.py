@@ -195,6 +195,13 @@ def test_project_copy_is_silent_when_the_image_copy_exists(tmp_path, monkeypatch
     assert ledger.shadowed_by_image() is False
 
 
+def test_image_copy_override_never_silences_the_image_copy(tmp_path, monkeypatch):
+    """AI_SUBS_HARNESS_IMAGE_COPY pointed at any existing directory must not make the image's own copy exit early."""
+    monkeypatch.setattr(ledger, "IMAGE_DEFAULT", str(HERE))  # stand in for the image copy: here == the default
+    monkeypatch.setattr(ledger, "IMAGE_COPY", str(tmp_path))
+    assert ledger.shadowed_by_image() is False
+
+
 def test_report_counts_agent_recoveries_and_abandoned_streaks():
     events = [
         ev(event="selfcheck", result="fail", pattern="test-backend:test_x.py::t", ts="2026-11-24T11:28:46Z"),
