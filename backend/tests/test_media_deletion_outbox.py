@@ -529,6 +529,33 @@ def test_cancel_endpoint_rejects_non_cancellable_jobs(monkeypatch, status):
     assert calls == []
 
 
+@pytest.mark.parametrize("status,cancelled", [
+    ("pending", True),
+    ("processing", True),
+    ("finalizing", False),
+    ("completed", False),
+    ("failed", False),
+    ("cancelled", False),
+])
+def test_service_cancels_exactly_pending_and_processing_jobs(monkeypatch, status, cancelled):
+    """The frontend offers cancel for the same two statuses (frontend/src/types/job.test.ts)."""
+    client = Client({"cancel_job_secure": True})
+    monkeypatch.setattr(job_queue_service, "supabase", lambda: client)
+    monkeypatch.setattr(
+        JobQueueService,
+        "get_job_for_user",
+        staticmethod(lambda job_id, user_id: {"id": job_id, "user_id": user_id, "status": status}),
+    )
+
+    if cancelled:
+        assert JobQueueService.cancel_job("job-a", "user-a") is True
+        assert client.calls == [("cancel_job_secure", {"p_job_id": "job-a", "p_user_id": "user-a"})]
+    else:
+        with pytest.raises(Exception, match="Can only cancel pending or processing jobs"):
+            JobQueueService.cancel_job("job-a", "user-a")
+        assert client.calls == []
+
+
 @pytest.mark.parametrize("status", ["pending", "processing"])
 def test_permanent_delete_endpoint_rejects_active_jobs(monkeypatch, status):
     from fastapi import HTTPException
