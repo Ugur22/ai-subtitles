@@ -67,6 +67,8 @@ def diarizer(monkeypatch, tmp_path):
     monkeypatch.setattr(instance, "_diarize_group_with_preconcat", diarize)
     monkeypatch.setattr(instance, "_extract_speaker_embeddings", embed)
     monkeypatch.setattr(instance, "_concatenate_audio_files", concat)
+    # clear_gpu_memory runs gc.collect (~80 ms each with pyannote loaded); nothing here asserts on memory.
+    monkeypatch.setattr("utils.memory_utils.clear_gpu_memory", lambda *_args, **_kwargs: None)
     return instance
 
 
@@ -170,6 +172,7 @@ def worker_stage(monkeypatch, diarizer):
     monkeypatch.setattr(worker, "DIARIZATION_PIPELINE", "pyannote/speaker-diarization-community-1")
     monkeypatch.setattr(worker, "_check_cancelled", lambda job_id: None)
     monkeypatch.setattr(worker.JobQueueService, "update_progress", lambda *args: None)
+    monkeypatch.setattr(worker, "clear_gpu_memory", lambda *_args, **_kwargs: None)
 
     def run(budget):
         bounds = dict(num_speakers=None, min_speakers=None, max_speakers=None)

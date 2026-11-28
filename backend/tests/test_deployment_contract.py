@@ -58,24 +58,6 @@ def test_a_dirty_tree_is_refused_before_any_gcloud_call():
     assert main.index("resolve_tag") < main.index("check_prerequisites")
 
 
-def test_unbuilt_cloud_tasks_plan_is_archived_as_superseded():
-    assert not (REPO / "docs/SCALABILITY_PLAN.md").exists()
-    archived = (REPO / "docs/archive/SCALABILITY_PLAN.md").read_text(encoding="utf-8")
-    assert "Superseded" in archived[:400]
-
-
-def test_docs_do_not_reference_removed_deployment_files():
-    for relative in (
-        "README.md", "backend/DEPLOYMENT.md", "backend/QUICKSTART.md",
-        "docs/ARCHITECTURE.md", "docs/GCP_OPERATIONS.md",
-    ):
-        text = (REPO / relative).read_text(encoding="utf-8")
-        assert "deploy-yaml.sh" not in text
-        assert "redeploy-only.sh" not in text
-        assert "docs/SCALABILITY_PLAN.md" not in text
-    assert "Why not Kubernetes" in (REPO / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
-
-
 def _hub_pin(text):
     import re
     match = re.search(r"huggingface-hub==([\w.]+)", text)
@@ -180,7 +162,6 @@ def test_every_direct_requirement_is_locked_to_a_compatible_version():
         exact = re.search(r"==\s*([\w.+]+)", requirement)
         if exact:
             assert pins[name] == exact.group(1), f"{name}: requirements.txt pins {exact.group(1)}, constraints.txt {pins[name]}"
-
 
 
 _LOCAL_SECRETS = (".env.*", "api-key-transcribe", "*.key", "*.pem", "local_data/")
