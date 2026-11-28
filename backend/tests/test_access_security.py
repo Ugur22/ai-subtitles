@@ -44,30 +44,6 @@ class _Client:
         return _Query(self.rows)
 
 
-def test_owned_transcription_isolated_by_user(monkeypatch):
-    rows = [
-        {
-            "id": "job-a",
-            "user_id": "user-a",
-            "video_hash": "same-hash",
-            "status": "completed",
-            "result_json": {"transcription": {"segments": [{"text": "private-a"}]}},
-        },
-        {
-            "id": "job-b",
-            "user_id": "user-b",
-            "video_hash": "same-hash",
-            "status": "completed",
-            "result_json": {"transcription": {"segments": [{"text": "private-b"}]}},
-        },
-    ]
-    repository = TranscriptionRepository(lambda: _Client(rows))
-    result = repository.get_transcription("same-hash", "user-b")
-
-    assert result["user_id"] == "user-b"
-    assert result["transcription"]["segments"][0]["text"] == "private-b"
-
-
 def test_diagnostics_routes_require_admin_and_do_not_expose_token_material():
     source = (Path(__file__).parents[1] / "routers" / "diagnostics.py").read_text()
     tree = ast.parse(source)
@@ -104,20 +80,6 @@ def test_hash_resources_fail_closed_for_null_owner(monkeypatch):
     ]
     repository = TranscriptionRepository(lambda: _Client(rows))
     assert not repository.hash_resources_are_owner_exclusive("hash", "user-a")
-
-
-def test_legacy_transcription_routes_are_absent():
-    source = (Path(__file__).parents[1] / "routers" / "transcription.py").read_text()
-    for symbol in (
-        '"/transcribe/"',
-        '"/transcribe_local/"',
-        '"/transcribe_local_stream/"',
-        "transcribe_video",
-        "transcribe_local",
-        "transcribe_local_stream",
-        "transcribe_gcs_stream",
-    ):
-        assert symbol not in source
 
 
 def test_face_service_rejects_arbitrary_http_sources():

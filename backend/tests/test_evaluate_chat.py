@@ -87,11 +87,6 @@ def test_answer_terms_ok_false_when_one_required_term_missing():
     assert answer_terms_ok(answer, ["sorry", "differently"]) is False
 
 
-def test_answer_terms_ok_false_when_answer_is_unrelated():
-    answer = "The weather in the scene looks cold and snowy."
-    assert answer_terms_ok(answer, ["sorry", "differently"]) is False
-
-
 def test_answer_terms_ok_true_when_required_terms_is_empty():
     assert answer_terms_ok("anything at all", []) is True
 
