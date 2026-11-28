@@ -3,15 +3,7 @@ import toast from 'react-hot-toast';
 import type { User } from '../../services/auth';
 import * as authService from '../../services/auth';
 import { AuthContext } from '../../hooks/useAuth';
-import { JOBS_CACHE_KEY } from '../../hooks/useJobStorage';
-
-const clearJobsCache = () => {
-  try {
-    localStorage.removeItem(JOBS_CACHE_KEY);
-  } catch {
-    // Ignore storage errors; auth should not fail because cache cleanup failed.
-  }
-};
+import { clearStoredJobs } from '../../hooks/useJobStorage';
 
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
@@ -51,7 +43,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     setIsLoading(true);
     setError(null);
     try {
-      clearJobsCache();
+      clearStoredJobs();
       await authService.login(email, password);
       await fetchUser();
       toast.success('Logged in successfully!');
@@ -66,10 +58,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   }, [fetchUser]);
 
   const logout = useCallback(async () => {
+    // Before the request: a failed logout must not leave this user's jobs behind.
+    clearStoredJobs();
     try {
       await authService.logout();
       setUser(null);
-      clearJobsCache();
       toast.success('Logged out successfully');
     } catch {
       toast.error('Logout failed');

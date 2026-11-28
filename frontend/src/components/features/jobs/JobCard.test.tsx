@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cancelJob, retryJob } from "../../../services/api";
 import type { Job, JobStatus } from "../../../types/job";
+import { getApiUrl } from "../../../config";
 import { JobCard } from "./JobCard";
 
 vi.mock("../../../services/api", () => ({
@@ -124,4 +125,32 @@ describe("JobCard delete", () => {
 
     expect(onDelete).toHaveBeenCalledWith(job);
   });
+});
+
+describe("JobCard downloads", () => {
+  beforeEach(() => {
+    // The Headless UI menu measures its anchor; jsdom has no ResizeObserver.
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+  });
+
+  it.each(["", "token-1"])(
+    "links the owner's result files on the API host, never with the share token (stored token: %j)",
+    async (token) => {
+      renderCard(makeJob("completed", { access_token: token }));
+
+      const button = screen.getByRole("button", { name: "Download transcript" });
+      button.focus();
+      fireEvent.keyDown(button, { key: "Enter" });
+
+      const links = await screen.findAllByRole("menuitem");
+      expect(links.map((link) => link.getAttribute("href"))).toEqual(
+        ["srt", "vtt", "json"].map((fmt) => getApiUrl(`/api/jobs/job-1/result/${fmt}`)),
+      );
+      expect(links.every((link) => !link.getAttribute("href")?.includes("token"))).toBe(true);
+    },
+  );
 });

@@ -8,6 +8,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Menu, Transition } from "@headlessui/react";
 import { formatDuration, formatRelativeTime } from "../../../utils/time";
 import { Job, JobStatus, isActiveJobStatus, isCancellableJobStatus } from "../../../types/job";
+import { getApiUrl } from "../../../config";
 import { cancelJob, retryJob } from "../../../services/api";
 
 interface JobCardProps {
@@ -177,7 +178,7 @@ export const JobCard: React.FC<JobCardProps> = ({
           />
         )}
 
-        {/* Completed */}
+        {/* Completed: downloads go to the API host with the owner's session, never with the share token. */}
         {job.status === "completed" && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px' }}>
             <button
@@ -213,45 +214,39 @@ export const JobCard: React.FC<JobCardProps> = ({
                     top: '100%',
                   }}
                 >
-                  {job.access_token ? (
-                    <>
-                      <Menu.Item>
-                        {({ active }) => (
-                          <a
-                            href={`/api/jobs/${job.job_id}/download/srt?token=${job.access_token}`}
-                            download
-                            style={{ display: 'block', padding: '8px 14px', fontSize: '13px', textDecoration: 'none', color: active ? 'var(--text-primary)' : 'var(--text-secondary)', backgroundColor: active ? 'var(--bg-surface)' : 'transparent' }}
-                          >
-                            SRT
-                          </a>
-                        )}
-                      </Menu.Item>
-                      <Menu.Item>
-                        {({ active }) => (
-                          <a
-                            href={`/api/jobs/${job.job_id}/download/vtt?token=${job.access_token}`}
-                            download
-                            style={{ display: 'block', padding: '8px 14px', fontSize: '13px', textDecoration: 'none', borderTop: '1px solid var(--border-subtle)', color: active ? 'var(--text-primary)' : 'var(--text-secondary)', backgroundColor: active ? 'var(--bg-surface)' : 'transparent' }}
-                          >
-                            VTT
-                          </a>
-                        )}
-                      </Menu.Item>
-                      <Menu.Item>
-                        {({ active }) => (
-                          <a
-                            href={`/api/jobs/${job.job_id}/download/json?token=${job.access_token}`}
-                            download
-                            style={{ display: 'block', padding: '8px 14px', fontSize: '13px', textDecoration: 'none', borderTop: '1px solid var(--border-subtle)', color: active ? 'var(--text-primary)' : 'var(--text-secondary)', backgroundColor: active ? 'var(--bg-surface)' : 'transparent' }}
-                          >
-                            JSON
-                          </a>
-                        )}
-                      </Menu.Item>
-                    </>
-                  ) : (
-                    <div style={{ padding: '8px 14px', fontSize: '13px', color: 'var(--text-tertiary)' }}>Unavailable</div>
-                  )}
+                  <Menu.Item>
+                    {({ active }) => (
+                      <a
+                        href={getApiUrl(`/api/jobs/${job.job_id}/result/srt`)}
+                        download
+                        style={{ display: 'block', padding: '8px 14px', fontSize: '13px', textDecoration: 'none', color: active ? 'var(--text-primary)' : 'var(--text-secondary)', backgroundColor: active ? 'var(--bg-surface)' : 'transparent' }}
+                      >
+                        SRT
+                      </a>
+                    )}
+                  </Menu.Item>
+                  <Menu.Item>
+                    {({ active }) => (
+                      <a
+                        href={getApiUrl(`/api/jobs/${job.job_id}/result/vtt`)}
+                        download
+                        style={{ display: 'block', padding: '8px 14px', fontSize: '13px', textDecoration: 'none', borderTop: '1px solid var(--border-subtle)', color: active ? 'var(--text-primary)' : 'var(--text-secondary)', backgroundColor: active ? 'var(--bg-surface)' : 'transparent' }}
+                      >
+                        VTT
+                      </a>
+                    )}
+                  </Menu.Item>
+                  <Menu.Item>
+                    {({ active }) => (
+                      <a
+                        href={getApiUrl(`/api/jobs/${job.job_id}/result/json`)}
+                        download
+                        style={{ display: 'block', padding: '8px 14px', fontSize: '13px', textDecoration: 'none', borderTop: '1px solid var(--border-subtle)', color: active ? 'var(--text-primary)' : 'var(--text-secondary)', backgroundColor: active ? 'var(--bg-surface)' : 'transparent' }}
+                      >
+                        JSON
+                      </a>
+                    )}
+                  </Menu.Item>
                 </Menu.Items>
               </Transition>
             </Menu>

@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 describe("useBackgroundJobSubmit", () => {
-  it("passes the chosen model on and stores the new job's token", async () => {
+  it("passes the chosen model on and stores the new job's id, never its share token", async () => {
     vi.mocked(submitBackgroundJob).mockResolvedValue({ job_id: "job-1", access_token: "token-1" } as Awaited<
       ReturnType<typeof submitBackgroundJob>
     >);
@@ -27,9 +27,8 @@ describe("useBackgroundJobSubmit", () => {
     expect(submitBackgroundJob).toHaveBeenCalledWith(
       expect.objectContaining({ file, model: "turbo", language: "nl" }),
     );
-    expect(JSON.parse(localStorage.getItem("ai-subs-jobs") ?? "[]")).toEqual([
-      { job_id: "job-1", access_token: "token-1" },
-    ]);
+    expect(JSON.parse(localStorage.getItem("ai-subs-jobs") ?? "[]")).toEqual([{ job_id: "job-1" }]);
+    expect(localStorage.getItem("ai-subs-jobs")).not.toContain("token-1");
     expect(onSubmitted).toHaveBeenCalledTimes(1);
   });
 });
