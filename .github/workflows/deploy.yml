@@ -58,6 +58,15 @@ jobs:
         env:
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
 
+      # From outside, the new revision must serve the API: a session-only route answers 401 without a
+      # session (require_auth runs before the job lookup); 404 would mean the route is missing.
+      - name: Smoke test
+        run: |
+          url=$(gcloud run services describe ai-subs-backend --region us-central1 --format 'value(status.url)')
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 --retry 3 --retry-all-errors "$url/api/jobs/smoke-test/result/srt")
+          echo "GET /api/jobs/<id>/result/srt without a session: $code" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$code" = 401 ]
+
       - name: Summary
         if: success()
         run: |
