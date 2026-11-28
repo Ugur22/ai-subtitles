@@ -182,9 +182,9 @@
     },
     {
       "id": "new-interval-poll",
-      "file": "frontend/src/components/features/jobs/ShareJobDialog.tsx",
-      "find": "setTimeout(() => setCopied(false), 2000);",
-      "replace": "setInterval(() => setCopied(false), 2000);",
+      "file": "frontend/src/components/features/transcription/hooks/useSpeakerManagement.ts",
+      "find": "setTimeout(() => window.location.reload(), 1500);",
+      "replace": "setInterval(() => window.location.reload(), 1500);",
       "test": [
         "{python}",
         "-m",
@@ -200,9 +200,9 @@
     },
     {
       "id": "second-interval-in-a-baselined-file",
-      "file": "frontend/src/hooks/useJobTracker.ts",
-      "find": "    return () => clearInterval(intervalId);",
-      "replace": "    const intervalId = setInterval(() => {\n    }, 1000);\n    return () => clearInterval(intervalId);",
+      "file": "frontend/src/hooks/useSupabaseRealtime.ts",
+      "find": "    return () => window.clearInterval(intervalId);",
+      "replace": "    const intervalId = window.setInterval(async () => {\n    }, 1000);\n    return () => window.clearInterval(intervalId);",
       "test": [
         "{python}",
         "-m",
