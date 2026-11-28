@@ -11,6 +11,17 @@ import pytest
 BACKEND = Path(__file__).resolve().parents[1]
 
 
+def _migration(name, schema):
+    """A later migration, prepared like the ones below: run inside the test's transaction, on its scratch schema."""
+    sql = (BACKEND / "sql/migrations" / name).read_text(encoding="utf-8")
+    sql = sql.removeprefix("BEGIN;\n")
+    if sql.rstrip().endswith("COMMIT;"):
+        sql = sql.rstrip()[:-len("COMMIT;")]
+    sql = re.sub(r"\bpublic\b", schema, sql)
+    sql = sql.replace("FROM PUBLIC, anon, authenticated", "FROM PUBLIC")
+    return sql.replace("TO service_role", "TO PUBLIC")
+
+
 def test_cross_month_reservation_settles_in_original_period():
     database_url = os.getenv("TEST_DATABASE_URL")
     if not database_url:
@@ -75,6 +86,9 @@ def test_cross_month_reservation_settles_in_original_period():
                   failed_at TIMESTAMPTZ,
                   cancelled_at TIMESTAMPTZ,
                   last_seen TIMESTAMPTZ DEFAULT now(),
+                  -- In the production base schema, not added by any migration in the repo.
+                  video_duration_seconds INTEGER,
+                  gpu_seconds NUMERIC,
                   user_id UUID REFERENCES user_profiles(id)
                 );
                 CREATE TABLE user_usage_monthly (
@@ -98,6 +112,9 @@ def test_cross_month_reservation_settles_in_original_period():
                 """
             )
             cursor.execute(migration)
+            # The live create_job_secure is 024's. claim_job stays 005's on purpose: claiming is only setup here.
+            cursor.execute("CREATE TABLE schema_migrations (version TEXT PRIMARY KEY)")
+            cursor.execute(_migration("024_job_dedup_by_model.sql", schema))
             cursor.execute(
                 "INSERT INTO user_profiles (id) VALUES (%s)",
                 (user_id,),
@@ -264,6 +281,9 @@ def test_atomic_media_deletion_outbox_reference_semantics():
             cursor.execute(migration)
             cursor.execute(finalization_migration)
             cursor.execute(recovery_migration)
+            # The live delete_job_permanent_secure is 020's; 006's version never ran in production.
+            # retry_job_secure below stays 008's; test_job_ownership_postgres.py covers 018's live one.
+            cursor.execute(_migration("020_delete_job_derived_data.sql", schema))
             cursor.execute(
                 "INSERT INTO jobs (id, user_id, gcs_path, status) VALUES (%s, %s, %s, 'processing')",
                 (processing_job, user_a, f"processed/{user_a}/processing/video.mp4"),
