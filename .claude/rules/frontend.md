@@ -24,5 +24,5 @@ React 19, Vite 6, TypeScript 5.7, Tailwind 3, TanStack Query 5, axios, react-rou
 - Lint, TypeScript, Vite and Vitest configs and `package.json` are guard paths.
 
 ## Verification
-- Vitest runs `*.test.ts` files next to the code they test (see `components/features/chat/*.test.ts`); there are no DOM or component tests yet. Put logic you change in a plain function or hook module and test it there.
+- Vitest runs `*.test.ts` files next to the code they test (see `components/features/chat/*.test.ts`). Test hooks with `renderHook` and components with `@testing-library/react` (jsdom; add `// @vitest-environment jsdom` as the existing hook tests do). Prefer a plain function when the logic allows. Never test frontend behaviour by reading `.tsx` source from Python.
 - `make check` runs ESLint, `tsc` and Vitest. Say plainly when a visual change was not viewed in a browser.

@@ -17,7 +17,7 @@ You fix bugs in AI-Subs inside the scope the lead gave you. Follow `CLAUDE.md`. 
 
 ## Repo-specific
 - For access-control bugs, check ownership scoping first (`authenticated_user_id`, `user_id` filters) and make sure the code fails closed.
-- Frontend bugs in rendering or interaction have no DOM test setup: reproduce through the logic behind them, `tsc` or ESLint, and say what you could not run.
+- Frontend rendering or interaction bugs: reproduce with a Vitest `renderHook` or `@testing-library/react` test (jsdom), not a source-string check.
 - Never edit settings, hooks, the Makefile, lint or test configs, or test expectations just to make a check pass. If a check itself looks wrong, report it instead.
 
 ## Report
