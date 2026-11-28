@@ -145,10 +145,10 @@ export const useJobTracker = () => {
         (payload: { new: Record<string, unknown> }) => {
           const updatedJob = payload.new as unknown as Job;
 
-          // Update job in state, preserving the access_token from the existing job
+          // Update job in state; like every job in memory it carries no share token
           setJobs(prev =>
             prev.map(j => j.job_id === updatedJob.job_id
-              ? { ...updatedJob, access_token: j.access_token }
+              ? { ...updatedJob, access_token: '' }
               : j)
           );
 
