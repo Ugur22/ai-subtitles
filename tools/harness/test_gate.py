@@ -111,7 +111,7 @@ def repo(tmp_path, monkeypatch):
     (r / "Makefile").write_text("check:\n\t@true\n")
     env = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "AI_SUBS_LEDGER": str(tmp_path / "ledger.jsonl"),
-           "AI_SUBS_REVIEW_GATE": "1"}
+           "AI_SUBS_REVIEW_GATE": "1", "AI_SUBS_HARNESS_IMAGE_COPY": str(tmp_path / "no-image")}
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     g = lambda *a: subprocess.run(["git", "-C", str(r), *a], check=True, capture_output=True)  # noqa: E731
@@ -120,6 +120,7 @@ def repo(tmp_path, monkeypatch):
     g("commit", "-qm", "init")
     g("update-ref", "refs/remotes/origin/main", "HEAD")
     g("switch", "-qc", "agent/x")
+    monkeypatch.setattr(ledger, "IMAGE_COPY", str(tmp_path / "no-image"))  # in-process calls, same as subprocesses
     r.git = g
     r.env = dict(os.environ)
     r.ledger_file = tmp_path / "ledger.jsonl"
@@ -267,6 +268,10 @@ def test_gate_is_off_without_the_container_flag(repo, monkeypatch):
     r = subprocess.run([sys.executable, "-I", str(HERE / "stop_check.py")], input=json.dumps(payload),
                        capture_output=True, text=True, env=env)
     assert r.returncode == 0
+    events = [json.loads(x) for x in repo.ledger_file.read_text().splitlines()]
+    assert [e["outcome"] for e in events if e["event"] == "check"] == ["pass"]  # the hook ran; only the gate is off
+    assert not [e for e in events if e["event"] == "gate"]
+    assert stop(repo)[0] == 2  # control: the same change with the flag set is blocked
 
 
 def run_hook(repo, payload):

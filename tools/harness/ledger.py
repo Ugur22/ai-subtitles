@@ -24,7 +24,9 @@ import re
 import subprocess
 import sys
 
-IMAGE_COPY = "/usr/local/lib/ai-subs-harness"
+IMAGE_DEFAULT = "/usr/local/lib/ai-subs-harness"
+# Overridable so the harness tests can run inside the agent container, where IMAGE_DEFAULT exists.
+IMAGE_COPY = os.environ.get("AI_SUBS_HARNESS_IMAGE_COPY", IMAGE_DEFAULT)
 SUMMARY_MAX = 120
 LINE_MAX = 3800  # stays under PIPE_BUF-sized writes; one os.write per record, under an exclusive lock
 
@@ -278,6 +280,8 @@ def shadowed_by_image():
     """Inside the agent container the image's root-owned copy is the registered one (managed settings); the
     project's copy, also registered through .claude/settings.json, must not log a second time."""
     here = os.path.dirname(os.path.realpath(__file__))
+    if here == IMAGE_DEFAULT:
+        return False  # the override may add the repo copy, never silence the image copy
     return os.path.isdir(IMAGE_COPY) and here != IMAGE_COPY
 
 
