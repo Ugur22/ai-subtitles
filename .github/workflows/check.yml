@@ -35,6 +35,19 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Scratch PostgreSQL with pgvector for the *_postgres.py tests; thrown away after the job.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -51,6 +64,17 @@ jobs:
       - run: make lint-backend test-backend PY=python
       - name: Ratchet rules in a process of their own
         run: make test-ratchets PY=python
+      # The real-SQL tests (GPU slot, row locks, retries, quota ledger, index atomicity). make test-backend skips
+      # them (it unsets TEST_DATABASE_URL); here they must run, not skip.
+      - name: PostgreSQL integration tests
+        continue-on-error: true  # first runs only: these tests have never run; remove once they pass
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: |
+          set -o pipefail
+          pip install "psycopg[binary]>=3.2,<3.3"
+          python -m pytest -q -p no:cacheprovider -rs backend/tests/*_postgres.py | tee "$RUNNER_TEMP/pg.txt"
+          ! grep -q SKIPPED "$RUNNER_TEMP/pg.txt"
 
   # Mutation controls (tools/ratchets/mutations.json): each critical test must fail when the protection it guards
   # is removed. Its own job so the other checks don't wait for it; skips the installs while the list is empty.
