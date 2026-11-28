@@ -269,6 +269,110 @@
         "test_ownerless_job_is_no_access_for_every_caller"
       ],
       "why": "an anonymous caller (None) must not match a job whose owner is null"
+    },
+    {
+      "id": "submit-foreign-upload-path",
+      "file": "backend/routers/jobs.py",
+      "find": "if not media_storage.is_user_upload_path(job_request.gcs_path, user_id):",
+      "replace": "if False and not media_storage.is_user_upload_path(job_request.gcs_path, user_id):",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_access_boundaries.py",
+        "-k",
+        "test_b_cannot_submit_a_job_for_as_upload"
+      ],
+      "why": "a job must not be submitted for another user's upload"
+    },
+    {
+      "id": "regenerate-from-foreign-media",
+      "file": "backend/routers/transcription.py",
+      "find": "if not media_storage.is_owned_media_key(gcs_path, user_id):",
+      "replace": "if False and not media_storage.is_owned_media_key(gcs_path, user_id):",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_access_boundaries.py",
+        "-k",
+        "never_regenerated_from_another_users_media"
+      ],
+      "why": "screenshots must never be regenerated from media the caller doesn't own"
+    },
+    {
+      "id": "share-token-retries-job",
+      "file": "backend/routers/jobs.py",
+      "find": "    job = require_job_owner(job_id, user_id)\n\n    try:\n        from services.job_queue_service import JobQueueService\n\n        if job['status'] != 'failed':",
+      "replace": "    job = require_job_access(job_id, token, user_id)\n\n    try:\n        from services.job_queue_service import JobQueueService\n\n        if job['status'] != 'failed':",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_access_boundaries.py::test_b_holding_as_share_token_cannot_change_or_reshare_the_job[retry]"
+      ],
+      "why": "a share token reads a job, it never retries it"
+    },
+    {
+      "id": "share-token-reshares-job",
+      "file": "backend/routers/jobs.py",
+      "find": "    job = require_job_owner(job_id, user_id)\n\n    try:\n        # Generate shareable URL using the job's access token",
+      "replace": "    job = require_job_access(job_id, token, user_id)\n\n    try:\n        # Generate shareable URL using the job's access token",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_access_boundaries.py::test_b_holding_as_share_token_cannot_change_or_reshare_the_job[share]"
+      ],
+      "why": "a share token must not mint the share link again"
+    },
+    {
+      "id": "existence-oracle-403",
+      "file": "backend/routers/jobs.py",
+      "find": "    if user_id and job.get(\"user_id\") == user_id:\n        return job\n\n    raise not_found",
+      "replace": "    if user_id and job.get(\"user_id\") == user_id:\n        return job\n\n    raise HTTPException(status_code=403, detail=\"Forbidden\")",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_access_boundaries.py",
+        "-k",
+        "answers_exactly_like_a_missing_job"
+      ],
+      "why": "a job the caller can't access must be indistinguishable from a missing one"
+    },
+    {
+      "id": "csrf-middleware-not-installed",
+      "file": "backend/main.py",
+      "find": "app.add_middleware(CSRFProtectionMiddleware, allowed_origins=app_settings.CORS_ORIGINS)",
+      "replace": "pass",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_access_boundaries.py",
+        "-k",
+        "cross_site_request"
+      ],
+      "why": "the CSRF middleware must be active on main.app"
     }
   ]
 }
