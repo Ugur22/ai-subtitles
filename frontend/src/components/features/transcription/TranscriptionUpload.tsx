@@ -90,6 +90,11 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
     (videoDuration > 0 ? secondsToTimeString(videoDuration) : "");
   const languageLabel = transcription?.transcription.language?.toUpperCase();
 
+  const currentVideoHash = transcription?.video_hash ?? null;
+  if (activeTab === "chat" && currentVideoHash && chatMountedFor !== currentVideoHash) {
+    setChatMountedFor(currentVideoHash);
+  }
+
   // Jobs context — shares active count + panel state with Header
   const { setActiveJobCount, showJobPanel, setShowJobPanel } = useJobs();
 
@@ -362,7 +367,6 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
                         key={key}
                         onClick={() => {
                           setActiveTab(key);
-                          if (key === 'chat') setChatMountedFor(transcription?.video_hash ?? null);
                         }}
                         className={`rp-tab ${activeTab === key ? 'on' : ''}`}
                       >
@@ -432,10 +436,10 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
                       ))
                       .exhaustive()}
 
-                    {chatMountedFor && chatMountedFor === transcription?.video_hash && (
-                      <div style={{ position: 'absolute', inset: 0 }} hidden={activeTab !== 'chat'}>
+                    {transcription?.video_hash && chatMountedFor === transcription.video_hash && (
+                      <div key={transcription.video_hash} style={{ position: 'absolute', inset: 0 }} hidden={activeTab !== 'chat'}>
                         <ChatPanel
-                          videoHash={chatMountedFor}
+                          videoHash={transcription.video_hash}
                           transcriptSpeakers={uniqueSpeakers}
                           onTimestampClick={seekToTimestamp}
                           jobId={currentJobId}
