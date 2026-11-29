@@ -267,3 +267,55 @@ def test_cuda_libraries_come_from_torch_wheels():
     base = next(line for line in dockerfile.splitlines() if line.startswith("FROM "))
     assert "cudnn" not in base and "runtime" not in base, base
     assert "/etc/ld.so.conf.d/nvidia-pip.conf" in dockerfile
+
+
+def _run_tag_deployed_image(tmp_path, previous, current, fail_tags=False):
+    """Run tag_deployed_image against a stub gcloud; returns (exit code, the `tags add` calls)."""
+    import subprocess
+
+    calls = tmp_path / "calls"
+    script = f'''
+source "{DEPLOY_IMAGE}"
+IMAGE_REF="${{IMAGE_REPO}}:abc123"
+gcloud() {{
+    if [ "$1 $2 $3 $4" = "artifacts docker images describe" ]; then
+        case "$5" in
+            *:deployed) printf '%s' "{previous}" ;;
+            *) printf '%s' "{current}" ;;
+        esac
+        return 0
+    fi
+    echo "$*" >> "{calls}"
+    {"return 1" if fail_tags else "return 0"}
+}}
+tag_deployed_image
+'''
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    lines = calls.read_text().splitlines() if calls.exists() else []
+    return result.returncode, [line for line in lines if line.startswith("artifacts docker tags add")]
+
+
+def test_tagging_moves_deployed_and_keeps_the_previous_image_as_rollback_target(tmp_path):
+    code, adds = _run_tag_deployed_image(tmp_path, previous="sha256:old", current="sha256:new")
+    assert code == 0
+    assert len(adds) == 2
+    assert "@sha256:old" in adds[0] and adds[0].split()[5].endswith(":deployed-prev")
+    assert adds[1].split()[4].endswith(":abc123") and adds[1].split()[5].endswith(":deployed")
+
+
+def test_redeploying_the_same_image_leaves_deployed_prev_alone(tmp_path):
+    code, adds = _run_tag_deployed_image(tmp_path, previous="sha256:same", current="sha256:same")
+    assert code == 0
+    assert len(adds) == 1 and adds[0].split()[5].endswith(":deployed")
+
+
+def test_first_deploy_without_a_deployed_tag_only_sets_deployed(tmp_path):
+    code, adds = _run_tag_deployed_image(tmp_path, previous="", current="sha256:new")
+    assert code == 0
+    assert len(adds) == 1 and adds[0].split()[5].endswith(":deployed")
+
+
+def test_failing_tag_commands_still_exit_zero(tmp_path):
+    code, adds = _run_tag_deployed_image(tmp_path, previous="sha256:old", current="sha256:new", fail_tags=True)
+    assert code == 0
+    assert len(adds) == 2
