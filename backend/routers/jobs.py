@@ -254,15 +254,14 @@ def require_job_access(job_id: str, token: Optional[str], user_id: Optional[str]
     job = JobQueueService.get_job(job_id)
     if not job:
         raise not_found
-    # A job without an owner is no access for every caller, share-token holders included.
-    if not job.get("user_id"):
-        raise not_found
 
     # Check token access (for shared links) against the row already fetched,
     # rather than a second query that only an existing job would pay for.
     # Compared as bytes: compare_digest rejects non-ASCII str with a TypeError.
+    # A job without an owner is no access for every caller, share-token holders included.
     stored_token = job.get("access_token") or ""
-    if token and stored_token and secrets.compare_digest(
+    owned = bool(job.get("user_id"))
+    if owned and token and stored_token and secrets.compare_digest(
         stored_token.encode(), token.encode()
     ):
         return job
