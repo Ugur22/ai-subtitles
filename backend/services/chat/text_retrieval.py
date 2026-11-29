@@ -434,6 +434,7 @@ async def _retrieve_text_context(
     video_hash: str,
     question: str,
     n_results: int,
+    segments: Optional[list] = None,
 ) -> tuple[list, str, list]:
     """
     Search transcript vector store and build context text + sources list.
@@ -452,8 +453,9 @@ async def _retrieve_text_context(
         transcript_embedding_service.search_transcript_chunks, video_hash, query, user_id, n_results=n_results
     )
 
-    transcription = get_transcription_from_any_source(video_hash)
-    segments = (transcription or {}).get("transcription", {}).get("segments", [])
+    if segments is None:
+        transcription = get_transcription_from_any_source(video_hash)
+        segments = (transcription or {}).get("transcription", {}).get("segments", [])
 
     if not search_results:
         # Rows can be missing on first access; index once from the persisted

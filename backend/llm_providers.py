@@ -9,6 +9,9 @@ import httpx
 import base64
 import io
 import copy
+import json
+import time
+from dataclasses import dataclass, field
 from abc import ABC, abstractmethod
 from typing import AsyncIterator, Dict, List, Optional, Any
 from dotenv import load_dotenv
@@ -182,6 +185,139 @@ class BaseLLMProvider(ABC):
         answer = await self.generate(messages, temperature, max_tokens)
         yield answer
 
+    def supports_tools(self) -> bool:
+        """Whether generate_with_tools can be called for the current model."""
+        return False
+
+    async def generate_with_tools(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: List[Dict[str, Any]],
+        max_tokens: int = 1500,
+    ) -> "ToolTurn":
+        """One model turn that may request tool calls.
+
+        `messages` use the OpenAI shape: system/user/assistant turns, assistant turns may
+        carry `tool_calls: [ToolCall]`, and tool results are
+        `{"role": "tool", "tool_call_id", "name", "content"}`. `tools` are
+        `{"name", "description", "parameters": <JSON schema>}`.
+        """
+        raise NotImplementedError
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ToolTurn:
+    text: str
+    tool_calls: List[ToolCall] = field(default_factory=list)
+
+
+# (provider class, model) pairs whose API refused tools; skipped for an hour per instance.
+_TOOLS_REFUSED: Dict[tuple, float] = {}
+_TOOLS_REFUSED_SECONDS = 3600.0
+
+
+def _tools_refused(provider: "BaseLLMProvider") -> bool:
+    refused_at = _TOOLS_REFUSED.get((type(provider).__name__, getattr(provider, "model", "")))
+    return refused_at is not None and time.monotonic() - refused_at < _TOOLS_REFUSED_SECONDS
+
+
+_TOOL_REFUSAL_PHRASES = (
+    "does not support tools", "doesn't support tools", "tools are not supported", "tools is not supported",
+    "tool use is not supported", "does not support tool", "tool calling is not supported",
+    "function calling is not supported", "does not support function calling",
+)
+
+
+def _remember_tool_refusal(provider: "BaseLLMProvider", response: httpx.Response) -> None:
+    body = response.text.lower()
+    if response.status_code == 400 and any(phrase in body for phrase in _TOOL_REFUSAL_PHRASES):
+        key = (type(provider).__name__, getattr(provider, "model", ""))
+        _TOOLS_REFUSED[key] = time.monotonic()
+        print(f"[LLM] {key[0]} model {key[1]} refused tools; skipping tool calls for an hour on this instance")
+
+
+def _parse_arguments(raw: Any) -> Dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+class OpenAIToolsMixin:
+    """Tool calls over an OpenAI-compatible /chat/completions API (OpenAI, Groq, xAI, DeepSeek)."""
+
+    # Model ids (substrings) whose API rejects `tools`.
+    TOOLLESS_MODEL_MARKERS: tuple = ()
+
+    def supports_tools(self) -> bool:
+        model = (getattr(self, "model", "") or "").lower()
+        if any(marker in model for marker in self.TOOLLESS_MODEL_MARKERS):
+            return False
+        return bool(getattr(self, "api_key", None)) and not _tools_refused(self)
+
+    def _tool_limits(self, max_tokens: int) -> Dict[str, Any]:
+        return {"max_tokens": max_tokens, "temperature": 0.2}
+
+    @staticmethod
+    def _openai_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        converted = []
+        for message in messages:
+            if message.get("role") == "assistant" and message.get("tool_calls"):
+                converted.append({
+                    "role": "assistant",
+                    "content": message.get("content") or None,
+                    "tool_calls": [
+                        {"id": call.id, "type": "function",
+                         "function": {"name": call.name, "arguments": json.dumps(call.arguments)}}
+                        for call in message["tool_calls"]
+                    ],
+                })
+            elif message.get("role") == "tool":
+                converted.append({
+                    "role": "tool", "tool_call_id": message["tool_call_id"], "content": message["content"],
+                })
+            else:
+                converted.append({"role": message["role"], "content": message["content"]})
+        return converted
+
+    async def generate_with_tools(self, messages, tools, max_tokens: int = 1500) -> ToolTurn:
+        payload = {
+            "model": self.model,
+            "messages": self._openai_messages(messages),
+            "tools": [{"type": "function", "function": tool} for tool in tools],
+            "tool_choice": "auto",
+            **self._tool_limits(max_tokens),
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                f"{self.base_url}/chat/completions",
+                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                json=payload,
+            )
+        if response.is_error:
+            _remember_tool_refusal(self, response)
+            raise Exception(f"HTTP {response.status_code}: {response.text[:300]}")
+        message = response.json()["choices"][0]["message"]
+        calls = [
+            ToolCall(
+                id=call.get("id") or f"call_{index}",
+                name=(call.get("function") or {}).get("name", ""),
+                arguments=_parse_arguments((call.get("function") or {}).get("arguments")),
+            )
+            for index, call in enumerate(message.get("tool_calls") or [])
+        ]
+        return ToolTurn(text=message.get("content") or "", tool_calls=calls)
+
 
 class OllamaProvider(BaseLLMProvider):
     """Local Ollama LLM provider"""
@@ -226,7 +362,7 @@ class OllamaProvider(BaseLLMProvider):
             return False
 
 
-class GroqProvider(BaseLLMProvider):
+class GroqProvider(OpenAIToolsMixin, BaseLLMProvider):
     """Groq cloud LLM provider"""
 
     def __init__(self):
@@ -274,7 +410,7 @@ class GroqProvider(BaseLLMProvider):
         return bool(self.api_key and self.api_key != "your_groq_api_key_here")
 
 
-class OpenAIProvider(BaseLLMProvider):
+class OpenAIProvider(OpenAIToolsMixin, BaseLLMProvider):
     """OpenAI cloud LLM provider"""
 
     def __init__(self):
@@ -289,6 +425,9 @@ class OpenAIProvider(BaseLLMProvider):
             "messages": messages,
             "max_completion_tokens": max_tokens,
         }
+
+    def _tool_limits(self, max_tokens: int) -> Dict[str, Any]:
+        return {"max_completion_tokens": max_tokens}
 
     @staticmethod
     def _raise_for_status(response: httpx.Response) -> None:
@@ -396,6 +535,68 @@ class OpenAIProvider(BaseLLMProvider):
 
 class AnthropicProvider(BaseLLMProvider):
     """Anthropic (Claude) cloud LLM provider"""
+
+    def supports_tools(self) -> bool:
+        return bool(self.api_key) and not _tools_refused(self)
+
+    @staticmethod
+    def _anthropic_messages(messages: List[Dict[str, Any]]) -> tuple:
+        system_parts, converted = [], []
+        for message in messages:
+            role = message.get("role")
+            if role == "system":
+                system_parts.append(message["content"])
+            elif role == "tool":
+                block = {"type": "tool_result", "tool_use_id": message["tool_call_id"], "content": message["content"]}
+                previous = converted[-1] if converted else None
+                if previous and previous["role"] == "user" and isinstance(previous["content"], list) \
+                        and all(b.get("type") == "tool_result" for b in previous["content"]):
+                    previous["content"].append(block)
+                else:
+                    converted.append({"role": "user", "content": [block]})
+            elif role == "assistant" and message.get("tool_calls"):
+                blocks = [{"type": "text", "text": message["content"]}] if message.get("content") else []
+                blocks += [
+                    {"type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments}
+                    for call in message["tool_calls"]
+                ]
+                converted.append({"role": "assistant", "content": blocks})
+            else:
+                converted.append({"role": role, "content": message["content"]})
+        return "\n\n".join(system_parts) or None, converted
+
+    async def generate_with_tools(self, messages, tools, max_tokens: int = 1500) -> ToolTurn:
+        system, converted = self._anthropic_messages(messages)
+        payload = {
+            "model": self.model,
+            "messages": converted,
+            "max_tokens": max_tokens,
+            "temperature": 0.2,
+            "tools": [
+                {"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
+                for t in tools
+            ],
+        }
+        if system:
+            payload["system"] = system
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                f"{self.base_url}/messages",
+                headers={"x-api-key": self.api_key, "anthropic-version": "2023-06-01",
+                         "Content-Type": "application/json"},
+                json=payload,
+            )
+        if response.is_error:
+            _remember_tool_refusal(self, response)
+            raise Exception(f"HTTP {response.status_code}: {response.text[:300]}")
+        blocks = response.json().get("content") or []
+        return ToolTurn(
+            text="".join(b.get("text", "") for b in blocks if b.get("type") == "text"),
+            tool_calls=[
+                ToolCall(id=b.get("id", ""), name=b.get("name", ""), arguments=_parse_arguments(b.get("input")))
+                for b in blocks if b.get("type") == "tool_use"
+            ],
+        )
 
     def __init__(self):
         self.api_key = os.getenv("ANTHROPIC_API_KEY")
@@ -543,7 +744,7 @@ class AnthropicProvider(BaseLLMProvider):
             ) from e
 
 
-class GrokProvider(BaseLLMProvider):
+class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
     """xAI Grok cloud LLM provider (OpenAI-compatible API)"""
 
     def __init__(self, model_override: str | None = None):
@@ -554,6 +755,9 @@ class GrokProvider(BaseLLMProvider):
 
     def _reasoning_parameters(self) -> Dict[str, str]:
         return {"reasoning_effort": self.reasoning_effort} if self.reasoning_effort else {}
+
+    def _tool_limits(self, max_tokens: int) -> Dict[str, Any]:
+        return {**self._reasoning_parameters(), "max_tokens": max_tokens, "temperature": 0.2}
 
     async def generate(
         self,
@@ -843,8 +1047,10 @@ CAPTION_SYSTEM_PROMPT = (
 )
 
 
-class DeepSeekProvider(BaseLLMProvider):
+class DeepSeekProvider(OpenAIToolsMixin, BaseLLMProvider):
     """DeepSeek cloud LLM provider using its OpenAI-compatible API."""
+
+    TOOLLESS_MODEL_MARKERS = ("reasoner",)
 
     def __init__(self):
         self.api_key = os.getenv("DEEPSEEK_API_KEY")

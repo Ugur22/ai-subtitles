@@ -231,6 +231,7 @@ async def chat_with_video(request: Request, chat_request: ChatRequest) -> Dict:
 
         try:
             prepared = await final_result(prepare_generation(ctx, retrieved))
+            retrieved = prepared.retrieved or retrieved
             answer = await generate_answer(prepared, provider_name)
         except HTTPException:
             raise
@@ -523,11 +524,13 @@ async def chat_with_video_stream(request: Request, chat_request: ChatRequest) ->
                 else:
                     prepared = item
 
+            retrieved = prepared.retrieved or retrieved
             yield _sse({
                 "type": "sources",
                 "sources": retrieved.all_sources,
                 "visual_query_used": retrieved.visual_query_used,
                 "visual_query_variants": retrieved.visual_query_variants,
+                "tool_calls": retrieved.tool_calls,
             })
 
             async for event in stream_answer(prepared, provider_name):
