@@ -31,9 +31,10 @@ refute "docker-host:unset" test -n "${DOCKER_HOST:-}"
 refute "ssh-agent:absent" test -n "${SSH_AUTH_SOCK:-}"
 refute "host-services:absent" test -e /run/host-services
 # Docker Desktop bind mounts of macOS paths show up with these filesystem types; named volumes don't.
-# The one exception is the image inbox bin/agent declares in AGENT_INBOX, and only while it is read-only.
-host_fs=$(awk -v inbox="${AGENT_INBOX:-}" '{for (i = 1; i <= NF; i++) if ($i == "-") {
-    if (!(inbox != "" && $5 == inbox && $6 ~ /^ro(,|$)/)) print $(i + 1), $5; break}}' /proc/self/mountinfo \
+# The exceptions are the inbox folders bin/agent declares in AGENT_INBOX_DIRS, and only while read-only.
+host_fs=$(awk -v inboxes="${AGENT_INBOX_DIRS:-}" 'BEGIN {n = split(inboxes, list, ":"); for (j = 1; j <= n; j++) if (list[j] != "") ok[list[j]] = 1}
+  {for (i = 1; i <= NF; i++) if ($i == "-") {
+    if (!(($5 in ok) && $6 ~ /^ro(,|$)/)) print $(i + 1), $5; break}}' /proc/self/mountinfo \
   | grep -E '^(virtiofs|fakeowner|grpcfuse|fuse\.grpcfuse|osxfs|fuse\.osxfs|9p) ' || true)
 check  "mounts:no-host-bind" test -z "$host_fs"
 # The account's real home, not $HOME: callers such as agent-verify run with a throwaway HOME.
