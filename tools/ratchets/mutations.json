@@ -427,6 +427,38 @@
         "test_another_users_screenshots_are_never_regenerated"
       ],
       "why": "the regeneration route itself must look the job up scoped to the caller"
+    },
+    {
+      "id": "ownerless-share-token-verified",
+      "file": "backend/services/job_queue_service.py",
+      "find": "            .not_.is_(\"user_id\", \"null\")\n",
+      "replace": "",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_ownerless_share_token.py"
+      ],
+      "why": "an ownerless job's share token must not pass verify_access (/download, /video)"
+    },
+    {
+      "id": "ownerless-job-access-by-token",
+      "file": "backend/routers/jobs.py",
+      "find": "owned = bool(job.get(\"user_id\"))",
+      "replace": "owned = True",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_ownerless_share_token.py"
+      ],
+      "why": "require_job_access must refuse an ownerless job even with its token (/video_url, /screenshot_url, GET /{id})"
     }
   ]
 }
