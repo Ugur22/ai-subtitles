@@ -206,8 +206,11 @@ def test_releasing_a_job_without_a_reservation_only_clears_its_period():
         user_id = _user(cursor)
         _usage(cursor, user_id, CURRENT, reserved=50)
         job_id = _job(cursor, user_id, reserved=0)
+        # A period without seconds is allowed by the CHECK; release must clear it.
+        cursor.execute(f"UPDATE jobs SET quota_reservation_period = {CURRENT} WHERE id = %s", (job_id,))
 
         assert _call(cursor, "SELECT release_job_quota_reservation(%s)", (job_id,)) is True
+        assert _job_row(cursor, job_id)[1:3] == (0, True)
         assert _ledger(cursor, user_id, CURRENT) == (50, 0)
         assert _call(cursor, "SELECT release_job_quota_reservation(%s)", (_job(cursor, None, reserved=0),)) is False
 
