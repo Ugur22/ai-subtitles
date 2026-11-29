@@ -16,8 +16,6 @@ from models.transcription import (
     UpdateSpeakerRequest,
     TranslationRequest,
     TranslationResponse,
-    SummaryRequest,
-    SummaryResponse,
 )
 from models.speaker import (
     SpeakerInfo,
@@ -62,8 +60,6 @@ __all__ = [
     "UpdateSpeakerRequest",
     "TranslationRequest",
     "TranslationResponse",
-    "SummaryRequest",
-    "SummaryResponse",
     # Speaker
     "SpeakerInfo",
     "EnrollSpeakerResponse",

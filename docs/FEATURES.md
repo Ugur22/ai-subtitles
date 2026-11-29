@@ -6,7 +6,7 @@ Versions are the pins in `backend/requirements.txt` / `backend/constraints.txt` 
 
 ## Core pipeline
 Video/audio upload → audio chunking → transcription → diarization → translation →
-screenshots → analysis → summaries/chapters. Runs as async jobs on Cloud Run workers.
+screenshots → analysis. Runs as async jobs on Cloud Run workers.
 - Entry/endpoints: `backend/routers/transcription.py`
 - Worker + queue: `backend/services/background_worker.py`, `services/job_queue_service.py`, `worker_main.py`
 
@@ -17,8 +17,6 @@ screenshots → analysis → summaries/chapters. Runs as async jobs on Cloud Run
 | Speaker diarization | Who-spoke-when, auto speaker count, chunked for long files with cross-chunk speaker linking | pyannote.audio 4.0.7, `pyannote/speaker-diarization-community-1`; linking `pyannote/wespeaker-voxceleb-resnet34-LM` | `speaker_diarization.py` |
 | Speaker recognition | Voice-print enrollment + identification | pyannote.audio 4.0.7, `pyannote/embedding` | `speaker_recognition.py` |
 | Translation | Non-English → English | transformers 4.38.2, MarianMT `Helsinki-NLP/opus-mt-{lang}-en` | `services/translation_service.py` |
-| Summarization | Section-based summaries with screenshots | transformers 4.38.2, `facebook/bart-large-cnn` | `services/summarization_service.py` |
-| Chapters | Semantic topic-shift detection + LLM titles | sentence-transformers 3.1.1, `BAAI/bge-small-en-v1.5` | `routers/chapters.py` |
 | Audio analysis | Events (laughter/applause/music/…) + energy | panns-inference (`Cnn14_mAP=0.431`), librosa 0.11.0 | `audio_analyzer.py`, `services/audio_analysis_service.py` |
 | Text embeddings | Transcript retrieval for chat (semantic + lexical) | sentence-transformers 3.1.1, `BAAI/bge-small-en-v1.5` | `services/transcript_embedding_service.py`, `services/chat/text_retrieval.py` |
 | Visual index | Scene embeddings + vision-model captions over screenshots | sentence-transformers `clip-ViT-B-32`; captions via xAI `grok-4.3` | `services/image_embedding_service.py`, `services/chat/visual_retrieval.py` |
@@ -26,7 +24,7 @@ screenshots → analysis → summaries/chapters. Runs as async jobs on Cloud Run
 
 Runtime: torch / torchaudio 2.8.0, numpy 2.2.6.
 
-Chapters and Summarization are behind the Flagsmith flags `chapters` and `summary`, off by default. Flags are listed in `KNOWN_FLAGS` (`services/feature_flags.py`, flagsmith 6.3.0); the backend is the only Flagsmith client and caches values (`FLAG_CACHE_SECONDS`), the browser reads them from `GET /api/features` and hides flagged tabs until they load, and flagged routes return 404 while off.
+Feature flags: none are defined at the moment. Flags are listed in `KNOWN_FLAGS` (`services/feature_flags.py`, flagsmith 6.3.0); the backend is the only Flagsmith client and caches values (`FLAG_CACHE_SECONDS`), the browser reads them from `GET /api/features` and hides flagged tabs until they load, and flagged routes return 404 while off.
 
 ## LLM chat (RAG)
 Streaming chat grounded in a video: multi-modal retrieval (text + CLIP visual + captions +
@@ -40,7 +38,6 @@ cross-provider vision fallback.
 - Subtitles: SRT + VTT, original or translated (`services/subtitle_service.py`)
 - Per-segment, dense and silent-gap screenshots (ffmpeg → GCS signed URLs)
 - JSON segments (text, translation, speaker, timings, screenshot_url, audio event fields)
-- Summaries and chapters (flagged)
 - Persisted embeddings: Supabase pgvector (text, CLIP images, ArcFace faces)
 
 ## Frontend (user-facing)
@@ -50,7 +47,6 @@ React 19, TypeScript 5.7, Vite 6, Tailwind CSS 3, TanStack Query 5, Supabase JS 
 - Speaker enrollment + auto-identify — `SpeakerEnrollModal.tsx`, `AutoIdentifyConfirmDialog.tsx`
 - Job library: status sections, load/delete/cancel/retry, share links, pagination — `features/jobs/`
 - Chat panel with streaming, markdown, timestamp links, sources and person comparison — `features/chat/`
-- Summaries + chapters panels (flagged) — `features/summary/`, `features/chapters/`
 - Face tagging overlay — `features/face-tagging/`
 - Settings (API keys, profile, account), pricing page, Admin dashboard — `components/settings/`, `components/pages/`, `components/admin/`
 

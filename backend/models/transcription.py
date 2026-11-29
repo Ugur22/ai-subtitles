@@ -168,25 +168,3 @@ class TranslationResponse(BaseModel):
             }
         }
     }
-
-
-class SummaryRequest(BaseModel):
-    """Request to generate summary"""
-    video_hash: str = Field(..., description="Video hash to summarize")
-    max_length: Optional[int] = Field(150, description="Maximum summary length")
-    min_length: Optional[int] = Field(50, description="Minimum summary length")
-
-
-class SummaryResponse(BaseModel):
-    """Summary generation response"""
-    summary: str = Field(..., description="Generated summary")
-    video_hash: str = Field(..., description="Video hash")
-
-    model_config = {
-        "json_schema_extra": {
-            "example": {
-                "summary": "This video discusses artificial intelligence and its applications.",
-                "video_hash": "abc123"
-            }
-        }
-    }

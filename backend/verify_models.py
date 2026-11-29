@@ -37,16 +37,6 @@ def verify_sentence_transformers():
     print(f"OK: {m.CLIP_REPO} ({len(embedding[0])}-dim)")
 
 
-def verify_bart():
-    from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
-
-    tokenizer = AutoTokenizer.from_pretrained(m.BART_REPO)
-    model = AutoModelForSeq2SeqLM.from_pretrained(m.BART_REPO)
-    inputs = tokenizer("Test summarization.", return_tensors="pt", max_length=1024, truncation=True)
-    model.generate(inputs["input_ids"], max_length=50, min_length=10, num_beams=4)
-    print(f"OK: {m.BART_REPO}")
-
-
 def verify_translation():
     from huggingface_hub import try_to_load_from_cache
     from transformers import MarianMTModel, MarianTokenizer
@@ -79,7 +69,6 @@ def verify_insightface():
 def main():
     verify_whisper()
     verify_sentence_transformers()
-    verify_bart()
     verify_panns()
     verify_translation()
     verify_insightface()

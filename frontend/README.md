@@ -129,8 +129,6 @@ frontend/
 │   │       │   └── SavedTranscriptionsPanel.tsx
 │   │       ├── chat/
 │   │       │   └── ChatPanel.tsx               # RAG chat interface
-│   │       ├── summary/
-│   │       │   └── SummaryPanel.tsx            # Summary display
 │   │       ├── speakers/
 │   │       │   └── EnrolledSpeakersPanel.tsx   # Speaker management
 │   │       ├── jobs/                           # Background job UI
@@ -307,9 +305,6 @@ POST /api/speaker/transcription/{hash}/auto_identify_speakers
 // Translation & Subtitles
 POST /translate_local/               // Translate segments
 GET /subtitles/{language}            // Generate subtitle file
-
-// Summaries
-POST /generate_summary/              // Generate AI summary
 ```
 
 See the full API documentation in the [Backend README](../backend/README.md).

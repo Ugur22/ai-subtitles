@@ -3,7 +3,6 @@ import toast from "react-hot-toast";
 import { match } from "ts-pattern";
 import { useJobs } from "../../../hooks/useJobs";
 import type { TranscriptionResponse } from "../../../services/api";
-import { SummaryPanel } from "../summary/SummaryPanel";
 import { ChatPanel } from "../chat/ChatPanel";
 import React from "react";
 import { secondsToTimeString } from "../../../utils/time";
@@ -28,10 +27,6 @@ import { DEFAULT_WHISPER_MODEL, isActiveJobStatus, type WhisperModelChoice } fro
 import { useFileUpload } from "../../../hooks/useFileUpload";
 import { useVideoPlayer } from "../../../hooks/useVideoPlayer";
 import { useSubtitles } from "../../../hooks/useSubtitles";
-import { useSummaries } from "../../../hooks/useSummaries";
-import { useChapters } from "../../../hooks/useChapters";
-import { useFeatureFlags } from "../../../hooks/useFeatureFlags";
-import { ChapterPanel } from "../chapters/ChapterPanel";
 import { useBackgroundJobSubmit } from "../../../hooks/useBackgroundJobSubmit";
 import { useJobTracker } from "../../../hooks/useJobTracker";
 import { useAuth } from "../../../hooks/useAuth";
@@ -67,7 +62,7 @@ type TranscriptionUploadProps = {
   onTranscriptionChange?: (transcription: TranscriptionResponse | null) => void;
 };
 
-type TranscriptTab = "transcript" | "chat" | "chapters" | "summary";
+type TranscriptTab = "transcript" | "chat";
 
 export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
   onTranscriptionChange,
@@ -138,16 +133,6 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
     showTranslation,
   });
 
-  const summariesHook = useSummaries({
-    transcription,
-  });
-  const { summaries, setSummaries, summaryLoading, generateSummaries } =
-    summariesHook;
-
-  const chaptersHook = useChapters({
-    videoHash: transcription?.video_hash,
-  });
-  const featureFlags = useFeatureFlags();
 
 
   // Computed values
@@ -334,7 +319,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
 
             {/* Three-Column Layout */}
             <div className="flex flex-col lg:flex-row flex-grow overflow-hidden w-full" style={{ gap: '8px' }}>
-              {/* Main Column: Video and Transcript/Summary */}
+              {/* Main Column: Video and Transcript/Chat */}
               <div
                 className="watch-layout flex-grow flex flex-col overflow-hidden gap-4 w-full"
               >
@@ -348,7 +333,6 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
                   setVideoDuration={setVideoDuration}
                   showTranslation={showTranslation}
                   onVideoError={handleVideoError}
-                  chapters={featureFlags.chapters ? chaptersHook.chapters.map(ch => ({ start: ch.start, title: ch.title })) : []}
                   jumpModalOpen={jumpModalOpen}
                   setJumpModalOpen={setJumpModalOpen}
                 />
@@ -360,9 +344,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
                     {([
                       { key: 'transcript', label: 'Transcript' },
                       { key: 'chat',       label: 'Chat' },
-                      { key: 'chapters',   label: 'Chapters',   count: chaptersHook.chapters.length },
-                      { key: 'summary',    label: 'Summary' },
-                    ] satisfies Array<{ key: TranscriptTab; label: string; count?: number }>).filter(({ key }) => (key !== 'chapters' || featureFlags.chapters) && (key !== 'summary' || featureFlags.summary)).map(({ key, label, count }) => (
+                    ] satisfies Array<{ key: TranscriptTab; label: string }>).map(({ key, label }) => (
                       <button
                         key={key}
                         onClick={() => {
@@ -371,9 +353,6 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
                         className={`rp-tab ${activeTab === key ? 'on' : ''}`}
                       >
                         {label}
-                        {typeof count === 'number' && count > 0 && (
-                          <span className="ct mono">{count}</span>
-                        )}
                       </button>
                     ))}
                   </div>
@@ -409,30 +388,6 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
                             onEnrollSpeaker={handleEnrollSpeaker}
                           />
                         </>
-                      ))
-                      .with('chapters', () => featureFlags.chapters && (
-                        <div style={{ position: 'absolute', inset: 0 }}>
-                          <ChapterPanel
-                            chapters={chaptersHook.chapters}
-                            loading={chaptersHook.loading}
-                            error={chaptersHook.error}
-                            onGenerate={chaptersHook.generate}
-                            onSeekTo={seekToTimestamp}
-                          />
-                        </div>
-                      ))
-                      .with('summary', () => featureFlags.summary && (
-                        <div style={{ position: 'absolute', inset: 0 }}>
-                          <SummaryPanel
-                            isVisible
-                            onSeekTo={seekToTimestamp}
-                            summaries={summaries}
-                            setSummaries={setSummaries}
-                            loading={summaryLoading}
-                            generateSummaries={generateSummaries}
-                            videoHash={transcription?.video_hash}
-                          />
-                        </div>
                       ))
                       .exhaustive()}
 

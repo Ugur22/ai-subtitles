@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { getFeatureFlags, type FeatureFlags } from '../services/api';
 
 // Fail closed: hidden while loading or on error, so unfinished tabs never flash.
-const ALL_OFF: FeatureFlags = { chapters: false, summary: false };
+const ALL_OFF: FeatureFlags = {};
 
 export const useFeatureFlags = (): FeatureFlags => {
   const { data } = useQuery({

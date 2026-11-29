@@ -261,22 +261,6 @@ Translate transcript segments to another language.
 }
 ```
 
-### Generate Summary
-
-```
-POST /generate_summary/
-```
-
-Generate AI summary of the transcript.
-
-**Request Body:**
-```json
-{
-  "video_hash": "abc123",
-  "provider": "local"
-}
-```
-
 ## Interactive Documentation
 
 When running locally, visit:

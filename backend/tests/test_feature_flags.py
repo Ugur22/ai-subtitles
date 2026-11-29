@@ -1,7 +1,5 @@
-import ast
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import httpx
 import pytest
@@ -9,9 +7,10 @@ from fastapi import Depends, FastAPI
 
 from config import settings
 from services import feature_flags
-from services.feature_flags import KNOWN_FLAGS, all_flags, is_enabled, require_feature
+from services.feature_flags import all_flags, is_enabled, require_feature
 
-BACKEND = Path(__file__).parents[1]
+# Production currently has no flags; the mechanism is tested with stand-in names.
+TEST_FLAGS = ("alpha", "beta")
 
 
 class _Flags:
@@ -36,6 +35,7 @@ class _FakeClient:
 @pytest.fixture(autouse=True)
 def reset_client(monkeypatch):
     monkeypatch.setattr(settings, "FLAGSMITH_SERVER_KEY", "ser.test")
+    monkeypatch.setattr(feature_flags, "KNOWN_FLAGS", TEST_FLAGS)
     feature_flags._reset_for_tests()
     yield
     feature_flags._reset_for_tests()
@@ -52,7 +52,7 @@ def _get(app, url):
 def _guarded_app():
     app = FastAPI()
 
-    @app.get("/guarded", dependencies=[Depends(require_feature("summary"))])
+    @app.get("/guarded", dependencies=[Depends(require_feature("alpha"))])
     def guarded():
         return {"ok": True}
 
@@ -65,7 +65,7 @@ def test_disabled_flag_returns_404_and_never_runs_handler():
 
 
 def test_enabled_flag_passes_through():
-    feature_flags._reset_for_tests(_FakeClient(enabled={"summary"}))
+    feature_flags._reset_for_tests(_FakeClient(enabled={"alpha"}))
     response = _get(_guarded_app(), "/guarded")
     assert response.status_code == 200
     assert response.json() == {"ok": True}
@@ -73,12 +73,12 @@ def test_enabled_flag_passes_through():
 
 def test_missing_key_disables_everything(monkeypatch):
     monkeypatch.setattr(settings, "FLAGSMITH_SERVER_KEY", None)
-    assert all_flags() == {name: False for name in KNOWN_FLAGS}
+    assert all_flags() == {name: False for name in TEST_FLAGS}
 
 
 def test_sdk_error_fails_closed():
-    feature_flags._reset_for_tests(_FakeClient(enabled={"summary"}, error=RuntimeError("down")))
-    assert is_enabled("summary") is False
+    feature_flags._reset_for_tests(_FakeClient(enabled={"alpha"}, error=RuntimeError("down")))
+    assert is_enabled("alpha") is False
 
 
 def test_flags_are_cached_and_failed_refresh_keeps_last_values(monkeypatch):
@@ -92,23 +92,23 @@ def test_flags_are_cached_and_failed_refresh_keeps_last_values(monkeypatch):
             self.calls += 1
             return super().get_environment_flags()
 
-    client = Client(enabled={"summary"})
+    client = Client(enabled={"alpha"})
     feature_flags._reset_for_tests(client)
-    assert all_flags() == {"chapters": False, "summary": True}
-    client.enabled = {"chapters"}
-    assert all_flags()["summary"] is True
+    assert all_flags() == {"beta": False, "alpha": True}
+    client.enabled = {"beta"}
+    assert all_flags()["alpha"] is True
     assert client.calls == 1
 
     now[0] += 900
     client.error = RuntimeError("down")
-    assert all_flags()["summary"] is True
+    assert all_flags()["alpha"] is True
     assert client.calls == 2
     now[0] += 299
-    assert all_flags()["summary"] is True
+    assert all_flags()["alpha"] is True
     assert client.calls == 2
     now[0] += 1
     client.error = None
-    assert all_flags() == {"chapters": True, "summary": False}
+    assert all_flags() == {"beta": True, "alpha": False}
     assert client.calls == 3
 
 
@@ -127,12 +127,12 @@ def test_concurrent_requests_share_one_fetch():
             assert release.wait(2)
             return super().get_environment_flags()
 
-    client = Client(enabled={"summary"})
+    client = Client(enabled={"alpha"})
     feature_flags._reset_for_tests(client)
     with ThreadPoolExecutor(max_workers=2) as executor:
-        first = executor.submit(is_enabled, "summary")
+        first = executor.submit(is_enabled, "alpha")
         assert started.wait(2)
-        second = executor.submit(is_enabled, "summary")
+        second = executor.submit(is_enabled, "alpha")
         release.set()
         assert first.result() is True
         assert second.result() is True
@@ -150,47 +150,18 @@ def test_sdk_init_failure_fails_closed(monkeypatch):
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", broken_import)
-    assert is_enabled("chapters") is False
+    assert is_enabled("beta") is False
 
 
 def test_unknown_flag_is_disabled_even_if_flagsmith_enables_it():
     feature_flags._reset_for_tests(_FakeClient(enabled={"secret_admin_thing"}))
     assert is_enabled("secret_admin_thing") is False
-    assert set(all_flags()) == set(KNOWN_FLAGS)
+    assert set(all_flags()) == set(TEST_FLAGS)
 
 
 def test_require_feature_rejects_unknown_names_at_import_time():
     with pytest.raises(ValueError):
         require_feature("typo")
-
-
-def _calls_require_feature(node, flag):
-    return any(
-        isinstance(call, ast.Call)
-        and isinstance(call.func, ast.Name)
-        and call.func.id == "require_feature"
-        and call.args
-        and ast.literal_eval(call.args[0]) == flag
-        for call in ast.walk(node)
-    )
-
-
-def test_chapters_router_is_guarded():
-    tree = ast.parse((BACKEND / "routers" / "chapters.py").read_text())
-    router_assign = next(
-        node for node in tree.body
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "router" for t in node.targets)
-    )
-    assert _calls_require_feature(router_assign.value, "chapters")
-
-
-def test_generate_summary_route_is_guarded():
-    tree = ast.parse((BACKEND / "routers" / "transcription.py").read_text())
-    func = next(
-        node for node in ast.walk(tree)
-        if isinstance(node, ast.AsyncFunctionDef) and node.name == "generate_summary"
-    )
-    assert any(_calls_require_feature(decorator, "summary") for decorator in func.decorator_list)
 
 
 def test_failed_init_is_retried_after_the_cooldown(monkeypatch):
@@ -205,17 +176,17 @@ def test_failed_init_is_retried_after_the_cooldown(monkeypatch):
         attempts.append(now[0])
         if len(attempts) == 1:
             raise RuntimeError("Flagsmith unreachable")
-        return _FakeClient(enabled={"summary"})
+        return _FakeClient(enabled={"alpha"})
 
     monkeypatch.setitem(sys.modules, "flagsmith", types.SimpleNamespace(Flagsmith=flagsmith))
 
-    assert is_enabled("summary") is False
+    assert is_enabled("alpha") is False
     now[0] += feature_flags.INIT_RETRY_COOLDOWN_SECONDS - 1
-    assert is_enabled("summary") is False
+    assert is_enabled("alpha") is False
     assert len(attempts) == 1
 
     now[0] += 1
-    assert is_enabled("summary") is True
+    assert is_enabled("alpha") is True
     assert len(attempts) == 2
-    assert is_enabled("summary") is True
+    assert is_enabled("alpha") is True
     assert len(attempts) == 2
