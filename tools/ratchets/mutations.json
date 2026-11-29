@@ -495,6 +495,24 @@
         "test_an_old_subscription_ending_does_not_downgrade_a_newer_one"
       ],
       "why": "an old subscription ending must not downgrade a customer on a newer one"
+    },
+    {
+      "id": "agent-edits-existing-mutation-control",
+      "file": "tools/policy/check_pr.py",
+      "find": "if new[:len(old)] != old:",
+      "replace": "if False:",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tools/policy/test_check_pr.py",
+        "-k",
+        "test_agent_may_not_change_drop_or_reorder_existing_controls"
+      ],
+      "why": "an agent PR must not change, drop or reorder an existing mutation control"
     }
   ]
 }

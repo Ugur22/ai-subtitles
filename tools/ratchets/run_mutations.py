@@ -1,5 +1,6 @@
 """Mutation controls: proof that a critical test catches the bug it exists for (`make mutation-check`, CI job
-`mutation-controls`). Owner-only, like the rest of tools/ratchets.
+`mutation-controls`). Owner-only, like the rest of tools/ratchets; agents may only append controls to
+mutations.json (tools/policy/check_pr.py).
 
 mutations.json lists named mutations: {id, file, find, replace, test: [argv...], cwd?, why}. For each one:
 1. the test must pass on the unmodified code (otherwise it's broken, not protective);
