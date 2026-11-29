@@ -13,10 +13,11 @@ Terraform is being introduced in three phases. Phase 1 (this one) creates only n
 | Runtime SAs `ai-subs-api`, `ai-subs-worker` and their IAM bindings | Terraform `infra/terraform/iam.tf` | Bindings sit on the bucket, secret or job, not the project |
 | CI deployer `ai-subs-deployer`, Workload Identity pool `github`, bucket `gs://ai-subs-poc-build-staging` | Terraform `wif.tf` | Keyless GitHub Actions deploys |
 | Email channel, `job_failed` metric, alerts, uptime check, billing budget | Terraform `monitoring.tf` | |
+| Artifact Registry `ai-subs-repo` and its cleanup policies (delete after 1 day unless among the newest `image_keep_count`, default 5) | Terraform `artifact_registry.tf` | Imported; `prevent_destroy`. Tag immutability stays off: `-dirty` tags are overwritten by design |
 | Project APIs used below | Terraform `apis.tf` | `disable_on_destroy = false`, so a destroy never switches an API off |
 | Terraform state bucket `gs://ai-subs-poc-tfstate` | `infra/bootstrap_state_bucket.sh` | Versioned; Terraform cannot create its own backend |
 | Cloud Run Service `ai-subs-backend`, worker Job `ai-subs-worker` | `infra/scripts/deploy_image.sh` | Resources, env vars, secret mounts and the image. Run by `backend/deploy.sh`, `infra/scripts/rollback.sh` and `.github/workflows/deploy.yml`. Terraform import in a later phase |
-| Bucket `ai-subs-uploads`, Artifact Registry `ai-subs-repo`, Secret Manager secrets, Scheduler jobs | Manual (Console / gcloud) | Terraform import in a later phase |
+| Bucket `ai-subs-uploads`, Secret Manager secrets, Scheduler jobs | Manual (Console / gcloud) | Terraform import in a later phase |
 | Secret **values** | Manual (`gcloud secrets versions add`) | Never in Terraform, tfvars or state |
 
 ## GCP API audit
@@ -157,11 +158,16 @@ Its rollback deletes that row: `DELETE FROM public.schema_migrations WHERE versi
   ```
   The next `deploy_image.sh` run switches them back to the new SAs, so fix the missing grant in `iam.tf` first.
 - **A bad Terraform change:** revert the commit and apply again. Bindings and SAs that phase 1 creates can be removed by an apply without affecting existing resources, except that the Service and Job would lose their runtime permissions. Roll the Service back first (`--service-account` of the previous revision) when removing SAs.
+- **Artifact Registry:** never revert `artifact_registry.tf` and apply; that plans a destroy of the repo and every image. First take it out of state, then revert; the repo stays as it is, unmanaged:
+  ```bash
+  terraform state rm google_artifact_registry_repository.images
+  ```
+  On Terraform >= 1.7 a `removed` block with `lifecycle { destroy = false }` does the same through a reviewed plan.
 - **Corrupted state:** the state bucket is versioned. List versions with `gcloud storage ls -a gs://ai-subs-poc-tfstate/terraform/state/`, then copy a previous generation over `default.tfstate` (`gcloud storage cp gs://…/default.tfstate#<generation> gs://…/default.tfstate`). Run `terraform plan` to confirm the state matches reality.
 
 ## Later phases
 
-- **Phase 2:** import the bucket `ai-subs-uploads`, Artifact Registry `ai-subs-repo` (then turn on tag immutability), the Secret Manager secrets (containers only, never versions) and the Scheduler jobs with `import` blocks. Then switch the `*_name` and `*_secret_ids` variables in `iam.tf` and `wif.tf` to resource references. The Scheduler jobs carry `X-Internal-Key` in their headers, which would land in state; move them to OIDC auth first or keep them out of Terraform.
+- **Phase 2:** import the bucket `ai-subs-uploads` (Artifact Registry `ai-subs-repo` is done), the Secret Manager secrets (containers only, never versions) and the Scheduler jobs with `import` blocks. Then switch the `*_name` and `*_secret_ids` variables in `iam.tf` and `wif.tf` to resource references. The Scheduler jobs carry `X-Internal-Key` in their headers, which would land in state; move them to OIDC auth first or keep them out of Terraform.
 - **Phase 3:** import the Cloud Run Service and Job. Terraform then owns resources, env vars and secret mounts, `deploy_image.sh` only updates the image (`lifecycle { ignore_changes = [template[0].containers[0].image] }`), and the `allUsers` invoker binding moves into Terraform.
 
 Every import must plan with no changes before anything else is edited. Status, steps and risks per phase: [TERRAFORM_PHASES_HANDOFF.md](TERRAFORM_PHASES_HANDOFF.md).
@@ -171,6 +177,6 @@ Every import must plan with no changes before anything else is edited. Status, s
 - The GitHub environment `production` (required reviewers, deployment branches and tags) and the three repository variables.
 - Applying SQL migrations, including 023.
 - The `allUsers` invoker binding on the Service. It exists today; deploys no longer re-assert it, so a recreated Service needs it again (`gcloud run services add-iam-policy-binding ai-subs-backend --member=allUsers --role=roles/run.invoker`).
-- Tag immutability on `ai-subs-repo` (an Artifact Registry repository setting; it belongs to the phase that imports the repository).
+- Tag immutability on `ai-subs-repo`: off, because `deploy_image.sh --allow-dirty` overwrites `-dirty` tags.
 - Error Reporting notification settings (see Monitoring above).
 - Removing `roles/editor` from the default compute SA `1052285886390-compute@developer.gserviceaccount.com`, once the new SAs are verified in production.
