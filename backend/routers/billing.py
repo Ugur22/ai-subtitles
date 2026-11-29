@@ -16,7 +16,7 @@ Required env vars:
 """
 
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -213,37 +213,51 @@ async def create_portal_session(request: Request):
 
 # ─── Webhook ────────────────────────────────────────────────────────────────
 
+# Stripe statuses that keep Pro; canceled, unpaid, incomplete, incomplete_expired and paused don't.
+ENTITLING_STATUSES = ("active", "trialing", "past_due")
+
+
+def _period_end(subscription: dict) -> Optional[str]:
+    """The current period's end as UTC ISO. Since API 2025-03-31 it lives on the subscription item."""
+    items = (subscription.get("items") or {}).get("data") or []
+    timestamp = (items[0].get("current_period_end") if items else None) or subscription.get("current_period_end")
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat() if timestamp else None
+
+
 def _apply_subscription_to_profile(subscription: dict) -> Optional[str]:
     """
-    Mirrors a Stripe subscription's state to user_profiles. Returns the
-    user_id we updated, or None if no matching customer was found.
+    Mirrors a Stripe subscription's state (a plain dict) to user_profiles.
+    Returns the user_id we updated, or None if nothing was written.
     """
     customer_id = subscription.get("customer")
     if not customer_id:
         return None
 
     client = supabase()
-    res = client.table("user_profiles").select("id").eq(
+    res = client.table("user_profiles").select("id, stripe_subscription_id").eq(
         "stripe_customer_id", customer_id
     ).execute()
     if not res.data:
         print(f"[billing] webhook: unknown customer {customer_id}")
         return None
     user_id = res.data[0]["id"]
+    current_subscription_id = res.data[0].get("stripe_subscription_id")
 
-    status = subscription.get("status")  # active|past_due|canceled|incomplete|trialing
-    plan = "pro" if status in ("active", "trialing", "past_due") else "free"
+    status = subscription.get("status")
+    plan = "pro" if status in ENTITLING_STATUSES else "free"
 
-    period_end_ts = subscription.get("current_period_end")
-    period_end_iso = (
-        datetime.utcfromtimestamp(period_end_ts).isoformat() if period_end_ts else None
-    )
+    # A customer can hold more than one subscription: an old one ending must not
+    # downgrade the user while the subscription on their profile is another one.
+    if plan == "free" and current_subscription_id and current_subscription_id != subscription.get("id"):
+        print(f"[billing] webhook: ignored {status} for subscription {subscription.get('id')}, "
+              f"profile is on {current_subscription_id}")
+        return None
 
     client.table("user_profiles").update({
         "subscription_plan": plan,
         "subscription_status": status,
         "stripe_subscription_id": subscription.get("id"),
-        "current_period_end": period_end_iso,
+        "current_period_end": _period_end(subscription),
     }).eq("id", user_id).execute()
 
     print(f"[billing] webhook: user {user_id} → plan={plan}, status={status}")
@@ -276,14 +290,24 @@ async def stripe_webhook(request: Request):
         raise HTTPException(status_code=400, detail="Invalid signature")
 
     event_type = event["type"]
-    obj = event["data"]["object"]
+    # SDK objects are not dicts (.get raises); work on a plain copy.
+    obj = event["data"]["object"].to_dict()
 
-    if event_type in (
-        "customer.subscription.created",
-        "customer.subscription.updated",
-        "customer.subscription.deleted",
-    ):
+    if event_type == "customer.subscription.deleted":
+        # Final: an ended subscription never becomes active again, so the event's copy can't be stale.
         _apply_subscription_to_profile(obj)
+    elif event_type in ("customer.subscription.created", "customer.subscription.updated"):
+        # Stripe doesn't deliver events in order: mirror the subscription as it is now,
+        # not the event's copy, so a late "active" can't undo a later cancellation.
+        try:
+            current = stripe.Subscription.retrieve(obj["id"]).to_dict()
+        except stripe.InvalidRequestError as e:
+            if e.code != "resource_missing":
+                raise
+            # Permanent: retrying would fail forever, and Stripe disables endpoints that keep failing.
+            print(f"[billing] webhook: subscription {obj['id']} no longer exists, ignored")
+        else:
+            _apply_subscription_to_profile(current)
     elif event_type == "invoice.payment_failed":
         # Mirror status to past_due via subscription update event that follows;
         # log here for visibility.
