@@ -13,7 +13,8 @@
 #   ai-subs-agent shell | down | destroy     debug shell / stop (revokes the token) / remove everything
 #
 # Config, outside the repo: ~/.config/ai-subs-agent/config with APP_ID=, INSTALLATION_ID= and optionally
-# REPO_DIR= (default ~/projects/ai-subs); the App's private key at ~/.config/ai-subs-agent/app.pem (mode 600).
+# REPO_DIR= (default ~/projects/ai-subs) and INBOX_DIR= (default ~/agent-inbox, mounted read-only at the same
+# path so pasted image paths resolve inside); the App's private key at ~/.config/ai-subs-agent/app.pem (mode 600).
 # The key never enters the container: the host mints 1-hour installation tokens for this repository only,
 # passes them on stdin (never argv, env or disk on the host) and revokes them when they're no longer needed.
 # Claude auth for sessions: export CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or log in inside.
@@ -142,9 +143,13 @@ cmd_up() { # [--allow-unreviewed]
   fi
   if ! running; then
     docker rm -f "$NAME" >/dev/null 2>&1 || true
+    # Same path inside as on the host, so dragged-in file paths resolve; read-only keeps the boundary one-way.
+    local inbox; inbox=$(conf_value INBOX_DIR || true); inbox=${inbox:-$HOME/agent-inbox}
+    mkdir -p "$inbox"
     run_container "$NAME" "$IMG" \
       --mount type=volume,src=$NAME-work,dst=/work \
-      --mount type=volume,src=$NAME-claude,dst=/home/node/.claude
+      --mount type=volume,src=$NAME-claude,dst=/home/node/.claude \
+      --mount type=bind,src="$inbox",dst="$inbox",readonly
     firewall "$NAME" "$IMG" || { docker rm -f "$NAME" >/dev/null; die "firewall setup failed; container removed"; }
   fi
   docker exec -u node "$NAME" bash -euc '
