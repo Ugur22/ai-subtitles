@@ -13,5 +13,6 @@ describe("ToolCallChips", () => {
     expect(screen.getByText("Reading transcript 00:01:00-00:02:00")).toBeTruthy();
     expect(screen.getByText('Searching transcript: "<b>why</b>"')).toBeTruthy();
     expect(document.querySelector("b")).toBeNull();
+    expect(screen.getByRole("list", { name: "Looked at:" }).querySelectorAll("li")).toHaveLength(2);
   });
 });

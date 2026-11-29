@@ -94,9 +94,9 @@ export const ChatMessage = memo(function ChatMessage({
           </div>
         </div>
       )}
-    {message.role === "assistant" && message.tool_calls && message.tool_calls.length > 0 && (
-      <ToolCallChips calls={message.tool_calls} />
-    )}
+      {message.role === "assistant" && message.tool_calls && message.tool_calls.length > 0 && (
+        <ToolCallChips calls={message.tool_calls} />
+      )}
 
     <div
       className={

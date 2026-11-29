@@ -121,4 +121,19 @@ describe("useVideoSummary", () => {
     await flush();
     expect(advance.mock.calls).toEqual([["vh", "openai"], ["other", "openai"]]);
   });
+
+  it("drops a late result for the previous video", async () => {
+    let settleFirst!: (value: VideoSummaryStatus) => void;
+    advance
+      .mockImplementationOnce(() => new Promise((resolve) => { settleFirst = resolve; }))
+      .mockResolvedValueOnce(status("ready"));
+    const { rerender, result } = render();
+    await flush();
+    rerender({ videoHash: "other", provider: "openai", enabled: true });
+    await flush();
+    await act(async () => settleFirst(status("generating")));
+    for (let i = 0; i < 6; i += 1) await advanceBy(10000);
+    expect(advance.mock.calls).toEqual([["vh", "openai"], ["other", "openai"]]);
+    expect(result.current?.status).toBe("ready");
+  });
 });
