@@ -657,6 +657,42 @@
         "test_a_sees_only_their_own_summary_of_a_shared_file"
       ],
       "why": "the summary read must run with the caller's own JWT so RLS returns only their row"
+    },
+    {
+      "id": "chat-summary-ignores-flag",
+      "file": "backend/services/chat/agent.py",
+      "find": "    if not feature_flags.is_enabled_for(FLAG, ctx.user_id):",
+      "replace": "    if False:",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_chat_agent.py",
+        "-k",
+        "test_without_a_ready_current_summary_retrieval_is_unchanged"
+      ],
+      "why": "users the video_summaries flag leaves out must get today's chat, unchanged"
+    },
+    {
+      "id": "chat-summary-trusts-unvalidated-tree",
+      "file": "backend/services/chat/agent.py",
+      "find": "    return tree if _valid_tree(tree) else None",
+      "replace": "    return tree",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_chat_agent.py",
+        "-k",
+        "test_without_a_ready_current_summary_retrieval_is_unchanged"
+      ],
+      "why": "a malformed stored tree must fail the gate cleanly instead of breaking the chat answer"
     }
   ]
 }

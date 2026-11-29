@@ -228,9 +228,19 @@ def _tools_refused(provider: "BaseLLMProvider") -> bool:
     return refused_at is not None and time.monotonic() - refused_at < _TOOLS_REFUSED_SECONDS
 
 
+_TOOL_REFUSAL_PHRASES = (
+    "does not support tools", "doesn't support tools", "tools are not supported", "tools is not supported",
+    "tool use is not supported", "does not support tool", "tool calling is not supported",
+    "function calling is not supported", "does not support function calling",
+)
+
+
 def _remember_tool_refusal(provider: "BaseLLMProvider", response: httpx.Response) -> None:
-    if response.status_code == 400 and "tool" in response.text.lower():
-        _TOOLS_REFUSED[(type(provider).__name__, getattr(provider, "model", ""))] = time.monotonic()
+    body = response.text.lower()
+    if response.status_code == 400 and any(phrase in body for phrase in _TOOL_REFUSAL_PHRASES):
+        key = (type(provider).__name__, getattr(provider, "model", ""))
+        _TOOLS_REFUSED[key] = time.monotonic()
+        print(f"[LLM] {key[0]} model {key[1]} refused tools; skipping tool calls for an hour on this instance")
 
 
 def _parse_arguments(raw: Any) -> Dict[str, Any]:

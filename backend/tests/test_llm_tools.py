@@ -113,6 +113,14 @@ def test_errors_carry_the_status_and_a_tool_refusal_is_remembered(http):
     assert provider("groq", model="other-model").supports_tools()
 
 
+def test_other_400s_are_not_taken_as_a_tool_refusal(http):
+    http["status"], http["reply"] = 400, '{"error": "invalid tool_choice value"}'
+    groq = provider("groq", model="third-model")
+    with pytest.raises(Exception, match=r"^HTTP 400: "):
+        asyncio.run(groq.generate_with_tools(HISTORY[:2], TOOLS))
+    assert groq.supports_tools()
+
+
 def test_tool_support_by_provider_and_model():
     assert provider("deepseek", model="deepseek-reasoner").supports_tools() is False
     assert provider("deepseek", model="deepseek-chat").supports_tools() is True

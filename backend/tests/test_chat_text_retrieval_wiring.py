@@ -167,3 +167,21 @@ def test_a_causal_question_reads_further_after_the_hit(retrieval):
     plain_last = max(s["start"] for s in plain_sources if s["tier"] != "lexical")
     causal_last = max(s["start"] for s in causal_sources if s["tier"] != "lexical")
     assert causal_last > plain_last
+
+
+def test_passed_segments_are_used_for_reindexing_without_a_transcript_lookup(retrieval):
+    owned = _segments()
+    store, lookups, _, _run = retrieval([[], [_hit(owned[4])]], segments=[])
+
+    async def go():
+        token = _chat_user_id.set("user-a")
+        try:
+            return await text_retrieval._retrieve_text_context(HASH, "what failed this morning?", 5, segments=owned)
+        finally:
+            _chat_user_id.reset(token)
+
+    _results, context, _sources = asyncio.run(go())
+
+    assert lookups == []
+    assert store.indexed == [(HASH, len(owned), "user-a")]
+    assert "the reactor coolant pump failed this morning" in context

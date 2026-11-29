@@ -4,6 +4,7 @@ import json
 import math
 import re
 import time
+from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple, Union
 
@@ -154,7 +155,10 @@ def _top_similarity(sources: list) -> float:
 
 
 def wants_lookups(question: str, sources: list) -> bool:
-    return bool(_BROAD_QUESTION.search(question or "")) or _top_similarity(sources) < STRONG_MATCH_SIMILARITY
+    if _BROAD_QUESTION.search(question or ""):
+        return True
+    scored = any(isinstance(s.get("similarity"), (int, float)) for s in sources)
+    return scored and _top_similarity(sources) < STRONG_MATCH_SIMILARITY
 
 
 def _parse_time(value: Any) -> Optional[float]:
@@ -237,7 +241,8 @@ async def _search_transcript(ctx, segments: list, args: Dict[str, Any]) -> Tuple
     _results, context, sources = await _retrieve_text_context(
         ctx.chat_request.video_hash, query, 8, segments=segments
     )
-    label_query = query if len(query) <= LABEL_QUERY_CHARS else query[:LABEL_QUERY_CHARS] + "..."
+    printable = "".join(ch for ch in query if ch.isprintable())
+    label_query = printable if len(printable) <= LABEL_QUERY_CHARS else printable[:LABEL_QUERY_CHARS] + "..."
     tagged = [{**s, "tier": "tool_search"} for s in sources]
     return f'Searching transcript: "{label_query}"', context[:TOOL_OUTPUT_MAX_CHARS] or "No matches.", tagged
 
@@ -291,11 +296,14 @@ async def _run_loop(ctx, provider, tree: Tree, overview: str, retrieved, state: 
             planner.generate_with_tools(messages, TOOLS, max_tokens=PLANNER_MAX_TOKENS), timeout=remaining
         ))
         try:
-            async for beat in _await_round(task, ctx.report_progress):
-                yield beat
+            async with aclosing(_await_round(task, ctx.report_progress)) as beats:
+                async for beat in beats:
+                    yield beat
         finally:
             if not task.done():
                 task.cancel()
+        if task.cancelled():
+            return
         turn = task.result()
         state.rounds += 1
         calls = turn.tool_calls[:MAX_CALLS_PER_ROUND]
@@ -327,16 +335,16 @@ async def _run_loop(ctx, provider, tree: Tree, overview: str, retrieved, state: 
             seen.add(key)
             output = _escape_angle_brackets(output)
             messages.append({"role": "tool", "tool_call_id": call.id, "name": call.name, "content": output})
-            if label not in ("Repeated lookup", "Unknown tool") and not output.startswith("Error:"):
+            usable = label not in ("Repeated lookup", "Unknown tool") and not output.startswith("Error:")
+            if usable and used_chars + len(output) <= LOOKUPS_MAX_CHARS:
                 state.tool_calls.append({"name": call.name, "label": label})
-                if used_chars + len(output) <= LOOKUPS_MAX_CHARS:
-                    state.lookups.append(f"[{label}]\n{output}")
-                    used_chars += len(output)
-            for source in sources:
-                source_key = (round(source["start"], 2), round(source["end"], 2))
-                if source_key not in seen_sources:
-                    seen_sources.add(source_key)
-                    state.sources.append(source)
+                state.lookups.append(f"[{label}]\n{output}")
+                used_chars += len(output)
+                for source in sources:
+                    source_key = (round(source["start"], 2), round(source["end"], 2))
+                    if source_key not in seen_sources:
+                        seen_sources.add(source_key)
+                        state.sources.append(source)
             if ctx.report_progress:
                 yield _phase(label)
 
@@ -360,8 +368,9 @@ async def augment(ctx, provider, retrieved) -> AsyncIterator[Union[Dict[str, str
     state = _Gathered()
     if ctx.report_progress and provider.supports_tools() and wants_lookups(retrieved.question, retrieved.sources):
         try:
-            async for event in _run_loop(ctx, provider, tree, overview, retrieved, state):
-                yield event
+            async with aclosing(_run_loop(ctx, provider, tree, overview, retrieved, state)) as events:
+                async for event in events:
+                    yield event
         except Exception as e:
             print(f"[ChatAgent] lookup loop stopped: {type(e).__name__}")
     print(f"[ChatAgent] overview added; rounds={state.rounds} lookups={len(state.tool_calls)}")

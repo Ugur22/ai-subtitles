@@ -266,6 +266,32 @@ def test_closing_the_stream_cancels_the_planner_call(gate, monkeypatch):
     assert cancelled == [True] and planner.calls == 1
 
 
+def test_closing_the_stream_cancels_at_once_and_raises_nothing(gate, monkeypatch):
+    monkeypatch.setattr(agent, "HEARTBEAT_SECONDS", 0.05)
+    planner = Planner(hang=True)
+    observed = {}
+
+    async def close_mid_round():
+        stream = agent.augment(ctx(), planner, retrieved())
+        await stream.__anext__()
+        await stream.__anext__()
+        tasks_before = {t for t in asyncio.all_tasks() if t is not asyncio.current_task()}
+        await stream.aclose()  # must not raise
+        await asyncio.sleep(0.05)
+        observed["pending"] = [t for t in tasks_before if not t.done()]
+        observed["cancelled"] = all(t.cancelled() for t in tasks_before)
+
+    asyncio.run(close_mid_round())
+    assert observed["pending"] == [] and observed["cancelled"]
+
+
+def test_specific_questions_without_a_similarity_score_skip_the_loop():
+    unscored = [{**CLASSIC_SOURCES[0], "similarity": None, "tier": "keyword_match"}]
+    assert agent.wants_lookups("Who said line 1?", unscored) is False
+    assert agent.wants_lookups("Who said line 1?", []) is False
+    assert agent.wants_lookups("What is this episode about?", []) is True
+
+
 def test_the_planner_runs_at_low_reasoning_effort():
     provider = SimpleNamespace(reasoning_effort="high")
     planner = agent._planner(provider)
@@ -293,3 +319,11 @@ def test_tool_sources_and_calls_reach_both_endpoints(chat_env, monkeypatch):  # 
     assert sources_event["tool_calls"] == [{"name": "read_transcript", "label": "Reading transcript"}]
     assert "planning" in [e["phase"] for e in _of_type(events, "phase")]
     assert extra in _run_json()["sources"]
+
+
+def test_lookups_over_the_budget_add_no_sources_or_chips(gate, monkeypatch):
+    monkeypatch.setattr(agent, "LOOKUPS_MAX_CHARS", 10)
+    planner = Planner([ToolTurn("", [ToolCall("1", "read_transcript", {"start": "0", "end": "300"})])])
+    _events, result = run(ctx(), planner)
+    assert result.tool_calls == [] and result.sources == CLASSIC_SOURCES
+    assert "EXTRA LOOKUPS" not in result.overview_context
