@@ -120,31 +120,30 @@ def _children_material(nodes: List[Dict[str, Any]]) -> str:
     return "\n".join(f"[{_range_label(n['start'], n['end'])}] {n['text']}" for n in nodes)
 
 
-def _next_jobs(provider, scenes: List[Dict], tree: Dict[str, Any]) -> Dict[tuple, Any]:
+def _parent_job(provider, kind: str, children: List[Dict[str, Any]]):
+    return _summarize(provider, kind, children[0]["start"], children[-1]["end"], _children_material(children))
+
+
+def _next_jobs(provider, scenes: List[Dict], tree: Dict[str, Any]) -> List[tuple]:
+    """[(container, key, coroutine)]; each result is stored as container[key]."""
     pending_scenes = [i for i, node in enumerate(tree["scenes"]) if not node]
     if pending_scenes:
-        return {
-            ("scenes", i): _summarize(
+        return [
+            (tree["scenes"], i, _summarize(
                 provider, "scene", scenes[i]["start"], scenes[i]["end"], scene_text(scenes[i])
-            )
+            ))
             for i in pending_scenes[:CONCURRENCY]
-        }
+        ]
     ranges = act_ranges(len(scenes))
     pending_acts = [j for j, node in enumerate(tree["acts"]) if not node]
     if pending_acts:
-        jobs = {}
-        for j in pending_acts[:CONCURRENCY]:
-            children = [tree["scenes"][i] for i in ranges[j]]
-            jobs[("acts", j)] = _summarize(
-                provider, "act", children[0]["start"], children[-1]["end"], _children_material(children)
-            )
-        return jobs
+        return [
+            (tree["acts"], j, _parent_job(provider, "act", [tree["scenes"][i] for i in ranges[j]]))
+            for j in pending_acts[:CONCURRENCY]
+        ]
     if not tree["episode"]:
-        acts = tree["acts"]
-        return {("episode", None): _summarize(
-            provider, "episode", acts[0]["start"], acts[-1]["end"], _children_material(acts)
-        )}
-    return {}
+        return [(tree, "episode", _parent_job(provider, "episode", tree["acts"]))]
+    return []
 
 
 async def run_step(provider, scenes: List[Dict], tree: Dict[str, Any], deadline: float) -> StepResult:
@@ -165,11 +164,11 @@ async def run_step(provider, scenes: List[Dict], tree: Dict[str, Any], deadline:
 
     remaining = deadline - time.monotonic()
     if remaining < MIN_CALL_SECONDS:
-        for coro in jobs.values():
+        for _container, _key, coro in jobs:
             coro.close()
         return result
 
-    tasks = {asyncio.ensure_future(coro): slot for slot, coro in jobs.items()}
+    tasks = {asyncio.ensure_future(coro): (container, key) for container, key, coro in jobs}
     try:
         finished, _pending = await asyncio.wait(tasks, timeout=remaining)
     finally:
@@ -184,11 +183,8 @@ async def run_step(provider, scenes: List[Dict], tree: Dict[str, Any], deadline:
         if error is not None:
             result.errors.append(error)
             continue
-        level, index = tasks[task]
-        if level == "episode":
-            tree["episode"] = task.result()
-        else:
-            tree[level][index] = task.result()
+        container, key = tasks[task]
+        container[key] = task.result()
         result.progressed = True
     result.done = bool(tree.get("episode"))
     return result

@@ -21,6 +21,9 @@ class _Flags:
     def is_feature_enabled(self, name):
         return name in self.enabled
 
+    def get_feature_value(self, name):
+        return None
+
 
 class _FakeClient:
     def __init__(self, enabled=(), error=None):

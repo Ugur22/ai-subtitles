@@ -13,7 +13,7 @@ user ids. No identity calls are made.
 import logging
 import threading
 import time
-from typing import Dict, Optional
+from typing import Dict, FrozenSet, Optional, Tuple
 
 from fastapi import HTTPException
 
@@ -29,15 +29,22 @@ FLAG_CACHE_SECONDS = 900
 
 _client = None
 _client_lock = threading.Lock()
-_cached_flags: Optional[Dict[str, bool]] = None
-_cached_values: Dict[str, object] = {}
+# name -> (enabled, allowlist of user ids); None until the first successful fetch.
+_cached: Optional[Dict[str, Tuple[bool, FrozenSet[str]]]] = None
 _next_refresh_at = 0.0
 
 
-def all_flags() -> Dict[str, bool]:
-    global _client, _cached_flags, _cached_values, _next_refresh_at
+def _allowlist(value: object) -> FrozenSet[str]:
+    if value is None:
+        return frozenset()
+    return frozenset(part.strip() for part in str(value).replace("\n", ",").split(",") if part.strip())
+
+
+def _snapshot() -> Dict[str, Tuple[bool, FrozenSet[str]]]:
+    global _client, _cached, _next_refresh_at
+    off = dict.fromkeys(KNOWN_FLAGS, (False, frozenset()))
     if not settings.FLAGSMITH_SERVER_KEY:
-        return dict.fromkeys(KNOWN_FLAGS, False)
+        return off
     with _client_lock:
         if time.monotonic() >= _next_refresh_at:
             try:
@@ -46,10 +53,9 @@ def all_flags() -> Dict[str, bool]:
 
                     _client = Flagsmith(environment_key=settings.FLAGSMITH_SERVER_KEY)
                 flags = _client.get_environment_flags()
-                _cached_flags = {name: bool(flags.is_feature_enabled(name)) for name in KNOWN_FLAGS}
-                get_value = getattr(flags, "get_feature_value", None)
-                _cached_values = {
-                    name: get_value(name) if get_value else None for name in KNOWN_FLAGS
+                _cached = {
+                    name: (bool(flags.is_feature_enabled(name)), _allowlist(flags.get_feature_value(name)))
+                    for name in KNOWN_FLAGS
                 }
                 _next_refresh_at = time.monotonic() + FLAG_CACHE_SECONDS
             except Exception:
@@ -59,7 +65,11 @@ def all_flags() -> Dict[str, bool]:
                     INIT_RETRY_COOLDOWN_SECONDS,
                     exc_info=True,
                 )
-        return dict(_cached_flags) if _cached_flags is not None else dict.fromkeys(KNOWN_FLAGS, False)
+        return dict(_cached) if _cached is not None else off
+
+
+def all_flags() -> Dict[str, bool]:
+    return {name: enabled for name, (enabled, _allowed) in _snapshot().items()}
 
 
 def is_enabled(name: str) -> bool:
@@ -68,18 +78,13 @@ def is_enabled(name: str) -> bool:
     return all_flags()[name]
 
 
-def _allowlist(value: object) -> set:
-    if value is None:
-        return set()
-    return {part.strip() for part in str(value).replace("\n", ",").split(",") if part.strip()}
-
-
 def is_enabled_for(name: str, user_id: Optional[str]) -> bool:
     """The flag is on and, if its value lists user ids, `user_id` is one of them."""
-    if not user_id or not is_enabled(name):
+    if not user_id or name not in KNOWN_FLAGS:
         return False
-    with _client_lock:
-        allowed = _allowlist(_cached_values.get(name))
+    enabled, allowed = _snapshot()[name]
+    if not enabled:
+        return False
     return not allowed or str(user_id) in allowed
 
 
@@ -96,8 +101,7 @@ def require_feature(name: str):
 
 
 def _reset_for_tests(client: Optional[object] = None) -> None:
-    global _client, _cached_flags, _cached_values, _next_refresh_at
+    global _client, _cached, _next_refresh_at
     _client = client
-    _cached_flags = None
-    _cached_values = {}
+    _cached = None
     _next_refresh_at = 0.0

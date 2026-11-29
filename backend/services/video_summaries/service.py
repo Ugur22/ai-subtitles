@@ -42,11 +42,11 @@ TRANSIENT_ERRORS = {"llm_rate_limited", "llm_unavailable"}
 
 
 def _status(status: str, tree: Optional[Dict[str, Any]] = None, scene_total: int = 0) -> Dict[str, Any]:
-    scenes = (tree or {}).get("scenes") or []
+    tree = tree or {}
     return {
         "status": status,
-        "scenes_done": sum(1 for node in scenes if node),
-        "scenes_total": len(scenes) or scene_total,
+        "scenes_done": generator.scenes_done(tree),
+        "scenes_total": len(tree.get("scenes") or []) or scene_total,
     }
 
 
@@ -144,13 +144,12 @@ async def _finish_step(user_id: str, video_hash: str, token: str, result, scene_
     if result.errors:
         error = result.errors[0]
         code = _classify_provider_error(error)
-        if code in TRANSIENT_ERRORS:
-            await asyncio.to_thread(repository.release, user_id, video_hash, token)
-            return _status("generating", tree, scene_total)
-        print(f"[VideoSummaries] step failed: {code} ({type(error).__name__})")
-        # Code and type only: provider error text can echo part of the key.
-        await asyncio.to_thread(repository.fail, user_id, video_hash, token, code, type(error).__name__)
-        return _status("failed", tree, scene_total)
+        if code not in TRANSIENT_ERRORS:
+            print(f"[VideoSummaries] step failed: {code} ({type(error).__name__})")
+            # Code and type only: provider error text can echo part of the key.
+            await asyncio.to_thread(repository.fail, user_id, video_hash, token, code, type(error).__name__)
+            return _status("failed", tree, scene_total)
 
+    # No progress, or only transient errors: give the lease back for the next poll.
     await asyncio.to_thread(repository.release, user_id, video_hash, token)
     return _status("generating", tree, scene_total)

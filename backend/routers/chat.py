@@ -2,12 +2,14 @@
 Chat and RAG (Retrieval-Augmented Generation) endpoints
 """
 import json
+import time
 from typing import AsyncIterator, Dict, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from middleware.auth import require_auth
+from middleware.quota import check_can_chat
 from models import (
     ChatRequest,
     ChatResponse,
@@ -21,6 +23,7 @@ from models import (
     VideoSummaryRequest,
     VideoSummaryStatus,
 )
+from services import feature_flags
 from services.image_embedding_service import image_embedding_service
 from services.model_catalog import list_models, reasoning_effort_options
 from services.transcript_embedding_service import transcript_embedding_service
@@ -58,6 +61,7 @@ from services.chat.providers import (
     llm_manager,
 )
 from services.chat.visual_refs import _load_speaker_reference_embedding
+from services.video_summaries import service as video_summaries
 
 
 def _authorize_video(request: Request, video_hash: Optional[str]) -> tuple[str, Dict]:
@@ -159,12 +163,6 @@ async def index_video_for_chat(request: Request, video_hash: str = None) -> Inde
 )
 @require_auth
 async def advance_video_summary(request: Request, summary_request: VideoSummaryRequest) -> Dict:
-    import time
-
-    from middleware.quota import check_can_chat
-    from services import feature_flags
-    from services.video_summaries import service as video_summaries
-
     started = time.monotonic()
     caller_id = authenticated_user_id(request)
     # Per-user flag, checked after auth: a disabled feature looks like a missing route.

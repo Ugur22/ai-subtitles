@@ -37,24 +37,23 @@ def claim(user_id: str, video_hash: str, fingerprint: str, provider: str, model:
     return Claim(row.get("claim_token"), row.get("status"), row.get("summary"))
 
 
+def _fenced(name: str, user_id: str, video_hash: str, token: str, **extra: Any) -> bool:
+    """A write that only lands while `token` still holds the lease (False otherwise)."""
+    params = {"p_user_id": user_id, "p_video_hash": video_hash, "p_claim_token": token}
+    params.update({f"p_{key}": value for key, value in extra.items()})
+    return _rpc(name, params) is True
+
+
 def save_step(user_id: str, video_hash: str, token: str, tree: Dict[str, Any], done: bool) -> bool:
-    return _rpc("save_video_summary_step", {
-        "p_user_id": user_id, "p_video_hash": video_hash, "p_claim_token": token,
-        "p_summary": tree, "p_done": done,
-    }) is True
+    return _fenced("save_video_summary_step", user_id, video_hash, token, summary=tree, done=done)
 
 
 def release(user_id: str, video_hash: str, token: str) -> bool:
-    return _rpc("release_video_summary", {
-        "p_user_id": user_id, "p_video_hash": video_hash, "p_claim_token": token,
-    }) is True
+    return _fenced("release_video_summary", user_id, video_hash, token)
 
 
 def fail(user_id: str, video_hash: str, token: str, error_code: str, error: str) -> bool:
-    return _rpc("fail_video_summary", {
-        "p_user_id": user_id, "p_video_hash": video_hash, "p_claim_token": token,
-        "p_error_code": error_code, "p_error": error[:500],
-    }) is True
+    return _fenced("fail_video_summary", user_id, video_hash, token, error_code=error_code, error=error[:500])
 
 
 def request_access_token(request: Request) -> Optional[str]:
