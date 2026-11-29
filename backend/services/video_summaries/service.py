@@ -31,8 +31,12 @@ from services.video_summaries import generator, repository
 from services.video_summaries.models import LISTING_TIMEOUT_SECONDS, cheap_model
 from services.video_summaries.windows import build_scenes, fingerprint
 
-# Under Netlify's proxy timeout, counted from the start of the request.
-REQUEST_BUDGET_SECONDS = 22.0
+# Under Netlify's proxy timeout (~26 s), counted from the handler's start; auth and the
+# pre-checks run before that, so this leaves them a few seconds.
+REQUEST_BUDGET_SECONDS = 18.0
+# Fixed salt: key_version must not change when a server secret is rotated (that would
+# look like every user changing their key and lift every retry limit at once).
+_KEY_VERSION_SALT = b"ai-subs/video-summaries/key-version/v1"
 # Errors where retrying soon may work: release the lease, don't count a failure.
 TRANSIENT_ERRORS = {"llm_rate_limited", "llm_unavailable"}
 
@@ -48,8 +52,7 @@ def _status(status: str, tree: Optional[Dict[str, Any]] = None, scene_total: int
 
 def key_version(api_key: str) -> str:
     """A stable id for "the saved key changed", not reversible to the key."""
-    secret = (settings.SUPABASE_SERVICE_KEY or "video-summaries").encode()
-    return hmac.new(secret, api_key.encode(), hashlib.sha256).hexdigest()[:16]
+    return hmac.new(_KEY_VERSION_SALT, api_key.encode(), hashlib.sha256).hexdigest()[:16]
 
 
 def _segments(transcription: Dict[str, Any]) -> list:
@@ -95,8 +98,9 @@ async def run_step(
         print(f"[VideoSummaries] model selection failed, retry later: {type(e).__name__}")
         return _status("generating", scene_total=len(scenes))
 
-    lease = repository.claim(
-        user_id, video_hash, fingerprint(segments), catalog_provider, model, key_version(api_key)
+    lease = await asyncio.to_thread(
+        repository.claim,
+        user_id, video_hash, fingerprint(segments), catalog_provider, model, key_version(api_key),
     )
     if not lease.token:
         return _status(lease.status or "generating", lease.summary, len(scenes))
@@ -113,21 +117,40 @@ async def run_step(
             print(f"[VideoSummaries] release after interruption failed: {type(release_error).__name__}")
         raise
 
+    try:
+        return await _finish_step(user_id, video_hash, lease.token, result, len(scenes))
+    except Exception as e:
+        # A failed save/fail RPC must not keep the lease for 90 s; the next poll retries.
+        print(f"[VideoSummaries] finishing the step failed: {type(e).__name__}")
+        await _release_quietly(user_id, video_hash, lease.token)
+        return _status("generating", result.tree, len(scenes))
+
+
+async def _release_quietly(user_id: str, video_hash: str, token: str) -> None:
+    try:
+        await asyncio.to_thread(repository.release, user_id, video_hash, token)
+    except Exception as e:
+        print(f"[VideoSummaries] release failed: {type(e).__name__}")
+
+
+async def _finish_step(user_id: str, video_hash: str, token: str, result, scene_total: int) -> Dict[str, Any]:
+    tree = result.tree
     if result.progressed:
-        saved = repository.save_step(user_id, video_hash, lease.token, result.tree, result.done)
+        saved = await asyncio.to_thread(repository.save_step, user_id, video_hash, token, tree, result.done)
         if not saved:
-            return _status("generating", result.tree, len(scenes))
-        return _status("ready" if result.done else "generating", result.tree, len(scenes))
+            return _status("generating", tree, scene_total)
+        return _status("ready" if result.done else "generating", tree, scene_total)
 
     if result.errors:
         error = result.errors[0]
         code = _classify_provider_error(error)
         if code in TRANSIENT_ERRORS:
-            repository.release(user_id, video_hash, lease.token)
-            return _status("generating", tree, len(scenes))
+            await asyncio.to_thread(repository.release, user_id, video_hash, token)
+            return _status("generating", tree, scene_total)
         print(f"[VideoSummaries] step failed: {code} ({type(error).__name__})")
-        repository.fail(user_id, video_hash, lease.token, code, f"{type(error).__name__}: {error}")
-        return _status("failed", tree, len(scenes))
+        # Code and type only: provider error text can echo part of the key.
+        await asyncio.to_thread(repository.fail, user_id, video_hash, token, code, type(error).__name__)
+        return _status("failed", tree, scene_total)
 
-    repository.release(user_id, video_hash, lease.token)
-    return _status("generating", tree, len(scenes))
+    await asyncio.to_thread(repository.release, user_id, video_hash, token)
+    return _status("generating", tree, scene_total)

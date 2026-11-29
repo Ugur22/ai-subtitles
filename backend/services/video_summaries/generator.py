@@ -89,6 +89,11 @@ def _clean(text: Optional[str], max_chars: int) -> str:
     return text
 
 
+def _as_data(material: str) -> str:
+    """Transcript and child summaries can't close or open the <transcript> data block."""
+    return material.replace("<", "\u2039").replace(">", "\u203a")
+
+
 def _range_label(start: float, end: float) -> str:
     return f"{_format_segment_time(start)}-{_format_segment_time(end)}"
 
@@ -101,7 +106,7 @@ async def _summarize(provider, kind: str, start: float, end: float, material: st
             "role": "user",
             "content": (
                 f"Summarize this {kind} of the video ({_range_label(start, end)}).\n"
-                f"<transcript>\n{material}\n</transcript>"
+                f"<transcript>\n{_as_data(material)}\n</transcript>"
             ),
         },
     ]

@@ -268,3 +268,26 @@ def test_the_user_client_sends_the_callers_jwt_and_the_anon_key(monkeypatch):
     monkeypatch.setattr(settings, "SUPABASE_ANON_KEY", "")
     with pytest.raises(RuntimeError):
         SupabaseService.user_postgrest("jwt-of-a")
+
+
+def test_a_failing_save_gives_the_lease_back(env, monkeypatch):
+    def broken_save(*_args):
+        raise RuntimeError("supabase 503")
+
+    monkeypatch.setattr(repository, "save_step", broken_save)
+    assert run()["status"] == "generating"
+    assert names(env)[-1] == "release"
+
+
+def test_the_stored_error_is_the_code_and_type_never_the_provider_text(env):
+    env.provider = FakeProvider(error=RuntimeError("HTTP 401: Incorrect API key provided: sk-abc...xyz"))
+    run()
+    fail = next(c for c in env.calls if c[0] == "fail")
+    assert fail[4:] == ("llm_config", "RuntimeError")
+
+
+def test_key_version_does_not_depend_on_server_secrets(monkeypatch):
+    first = service.key_version("sk-user")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_KEY", "rotated")
+    assert service.key_version("sk-user") == first
+    assert service.key_version("sk-other") != first
