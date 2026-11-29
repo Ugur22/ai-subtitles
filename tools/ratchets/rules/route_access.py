@@ -5,8 +5,6 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from starlette.routing import Mount
-
 ROOT = Path(__file__).resolve().parents[3]
 CLASSES = ("public", "job-token", "job-token-or-owner", "webhook", "framework")
 
@@ -47,6 +45,7 @@ class Route(NamedTuple):
 
 
 def _flatten(routes, prefix=""):
+    from starlette.routing import Mount  # the tooling CI job runs tighten.py without the backend installed
     for r in routes:
         if isinstance(r, Mount) and r.routes:
             yield from _flatten(r.routes, prefix + r.path)
