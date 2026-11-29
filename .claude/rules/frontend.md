@@ -11,7 +11,7 @@ paths:
 React 19, Vite 6, TypeScript 5.7, Tailwind 3, TanStack Query 5, axios, react-router 7, ESLint 9, Vitest 3.
 
 ## Layout (`frontend/src`)
-- `components/features/<domain>/` holds feature UI (chat, transcription, speakers, jobs, search, summary, chapters, face-tagging); shared pieces are in `components/{common,layout,pages}`, and auth, admin and settings have their own folders.
+- `components/features/<domain>/` holds feature UI (chat, transcription, speakers, jobs, search, face-tagging); shared pieces are in `components/{common,layout,pages}`, and auth, admin and settings have their own folders.
 - `hooks/use*.ts(x)` hold data and behavior; `services/api.ts` and `services/auth.ts` make the backend calls; `contexts/`, `types/`, `utils/` and `lib/` hold the rest. Query keys live in `lib/queryKeys.ts`.
 - `services/api.ts`, `config.ts` and `App.tsx` are core modules: touching them makes the change Review tier.
 

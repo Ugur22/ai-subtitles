@@ -128,7 +128,7 @@
     },
     {
       "id": "heavy-import-at-module-level",
-      "file": "backend/routers/chapters.py",
+      "file": "backend/routers/face_tags.py",
       "find": "\nimport asyncio\n",
       "replace": "\nimport torch\nimport asyncio\n",
       "test": [
@@ -164,7 +164,7 @@
     },
     {
       "id": "heavy-module-imported-at-module-level",
-      "file": "backend/routers/chapters.py",
+      "file": "backend/routers/face_tags.py",
       "find": "\nimport asyncio\n",
       "replace": "\nimport asyncio\nfrom services.translation_service import TranslationService\n",
       "test": [
