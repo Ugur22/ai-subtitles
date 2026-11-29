@@ -16,15 +16,15 @@ const status = (s: VideoSummaryStatus["status"], done = 0): VideoSummaryStatus =
   status: s, scenes_done: done, scenes_total: 10,
 });
 
-function render(videoHash: string | null = "vh", provider = "openai", enabled = true) {
+function render(videoHash: string | null = "vh", provider: string | null = "openai") {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   return renderHook(
-    (props: { videoHash: string | null; provider: string; enabled: boolean }) =>
-      useVideoSummary(props.videoHash, props.provider, props.enabled),
-    { wrapper, initialProps: { videoHash, provider, enabled } },
+    (props: { videoHash: string | null; provider: string | null }) =>
+      useVideoSummary(props.videoHash, props.provider),
+    { wrapper, initialProps: { videoHash, provider } },
   );
 }
 
@@ -52,7 +52,7 @@ afterEach(() => {
 
 describe("useVideoSummary", () => {
   it("does nothing until providers are loaded", async () => {
-    render("vh", "openai", false);
+    render("vh", null);
     await advanceBy(60000);
     expect(advance).not.toHaveBeenCalled();
   });
@@ -63,7 +63,7 @@ describe("useVideoSummary", () => {
       .mockResolvedValueOnce(status("generating", 10))
       .mockResolvedValueOnce(status("generating", 10))
       .mockResolvedValueOnce(status("ready", 10));
-    const { result } = render();
+    render();
     await flush();
     expect(advance).toHaveBeenCalledTimes(1);
     expect(advance).toHaveBeenLastCalledWith("vh", "openai");
@@ -77,7 +77,6 @@ describe("useVideoSummary", () => {
 
     for (let i = 0; i < 6; i += 1) await advanceBy(10000);
     expect(advance).toHaveBeenCalledTimes(4);
-    expect(result.current?.status).toBe("ready");
   });
 
   it.each(["skipped", "failed", "ready"] as const)("makes one call when the first answer is %s", async (first) => {
@@ -117,7 +116,7 @@ describe("useVideoSummary", () => {
     advance.mockResolvedValue(status("ready"));
     const { rerender } = render();
     await flush();
-    rerender({ videoHash: "other", provider: "openai", enabled: true });
+    rerender({ videoHash: "other", provider: "openai" });
     await flush();
     expect(advance.mock.calls).toEqual([["vh", "openai"], ["other", "openai"]]);
   });
@@ -127,13 +126,12 @@ describe("useVideoSummary", () => {
     advance
       .mockImplementationOnce(() => new Promise((resolve) => { settleFirst = resolve; }))
       .mockResolvedValueOnce(status("ready"));
-    const { rerender, result } = render();
+    const { rerender } = render();
     await flush();
-    rerender({ videoHash: "other", provider: "openai", enabled: true });
+    rerender({ videoHash: "other", provider: "openai" });
     await flush();
     await act(async () => settleFirst(status("generating")));
     for (let i = 0; i < 6; i += 1) await advanceBy(10000);
     expect(advance.mock.calls).toEqual([["vh", "openai"], ["other", "openai"]]);
-    expect(result.current?.status).toBe("ready");
   });
 });

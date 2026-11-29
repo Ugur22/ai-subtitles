@@ -5,7 +5,7 @@ import { AssistantMessageContent } from "./AssistantMessageContent";
 import { ErrorMessageDisplay } from "./ErrorMessageDisplay";
 import { MessageSources } from "./MessageSources";
 import { PhaseIndicator } from "./PhaseIndicator";
-import { ToolCallChips } from "./ToolCallChips";
+import { ChipPanel, SEARCH_ICON, SHIELD_CHECK_ICON } from "./ChipPanel";
 import type { Message, PersonComparisonData, ScreenshotModalState, TimelineFrame } from "./types";
 
 interface ChatMessageProps {
@@ -61,41 +61,15 @@ export const ChatMessage = memo(function ChatMessage({
         (message.visual_query_used &&
           message.original_question &&
           message.visual_query_used !== message.original_question)) && (
-        <div
-          className="px-3 py-2 rounded-lg text-xs flex items-start gap-2 border"
-          style={{ background: "var(--bg-overlay)", borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
-        >
-          <svg className="w-4 h-4 flex-shrink-0 mt-px" style={{ color: "var(--accent)" }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-          </svg>
-          <div className="min-w-0">
-            <span className="font-medium" style={{ color: "var(--text-primary)" }}>
-              Searched scenes:
-            </span>
-            {message.visual_query_variants &&
-            message.visual_query_variants.length > 0 ? (
-              <div className="mt-1 flex flex-wrap gap-1">
-                {message.visual_query_variants.slice(0, 5).map((variant) => (
-                  <span
-                    key={variant}
-                    className="rounded-full px-2 py-0.5"
-                    style={{
-                      background: "var(--accent-dim)",
-                      color: "var(--accent)",
-                    }}
-                  >
-                    {variant}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <span> "{message.visual_query_used}"</span>
-            )}
-          </div>
-        </div>
+        <ChipPanel
+          iconPath={SHIELD_CHECK_ICON}
+          heading="Searched scenes:"
+          chips={message.visual_query_variants?.slice(0, 5) ?? []}
+          fallback={<span> "{message.visual_query_used}"</span>}
+        />
       )}
-      {message.role === "assistant" && message.tool_calls && message.tool_calls.length > 0 && (
-        <ToolCallChips calls={message.tool_calls} />
+      {message.role === "assistant" && !!message.tool_calls?.length && (
+        <ChipPanel iconPath={SEARCH_ICON} heading="Looked at:" chips={message.tool_calls.map((call) => call.label)} />
       )}
 
     <div
