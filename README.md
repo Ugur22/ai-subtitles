@@ -1,6 +1,16 @@
 # AI Subtitles
 
 AI video transcription with speaker diarization, translation, and RAG-powered chat grounded in the transcript, visuals, faces and audio. Heavy processing runs on a Cloud Run GPU job; the API stays on a cheap CPU service.
+
+**How changes are made.** Claude Code agents build features in a container with no production credentials. The risk tier, computed from the diff, decides which reviews are required, and only the owner can merge, apply migrations or deploy. The rules are in [CLAUDE.md](CLAUDE.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-workflow-dark.png">
+  <img src="docs/images/agent-workflow.png" alt="Agent workflow: Claude Code builds and checks a change in the agent container, with advisor and reviewer reviews as the risk tier requires, then opens a pull request. CI and the policy check run on GitHub; only the owner merges and deploys to Cloud Run and Netlify.">
+</picture>
+
+Diagram source: [docs/diagrams/agent-workflow.html](docs/diagrams/agent-workflow.html), made with [stack-diagram](https://github.com/caru-ini/stack-diagram).
+
 <img width="1056" alt="AI Subs upload screen" src="docs/images/app-screenshot.png" />
 
 ## Features
