@@ -459,6 +459,42 @@
         "backend/tests/invariants/test_ownerless_share_token.py"
       ],
       "why": "require_job_access must refuse an ownerless job even with its token (/video_url, /screenshot_url, GET /{id})"
+    },
+    {
+      "id": "webhook-mirrors-stale-event",
+      "file": "backend/routers/billing.py",
+      "find": "current = stripe.Subscription.retrieve(obj[\"id\"]).to_dict()",
+      "replace": "current = obj",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_billing_webhook.py",
+        "-k",
+        "test_a_late_active_event_does_not_undo_a_cancellation"
+      ],
+      "why": "a late 'active' event must not undo a later cancellation"
+    },
+    {
+      "id": "old-subscription-downgrades-newer",
+      "file": "backend/routers/billing.py",
+      "find": "if plan == \"free\" and current_subscription_id and current_subscription_id != subscription.get(\"id\"):",
+      "replace": "if False:",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_billing_webhook.py",
+        "-k",
+        "test_an_old_subscription_ending_does_not_downgrade_a_newer_one"
+      ],
+      "why": "an old subscription ending must not downgrade a customer on a newer one"
     }
   ]
 }
