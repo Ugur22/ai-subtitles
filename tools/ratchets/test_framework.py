@@ -93,6 +93,15 @@ def test_mutation_killed_survived_stale_broken_and_restored(repo):
     assert run_mutations.check(mutation(), repo)[0] == "broken"
 
 
+def test_find_alternatives_let_a_control_survive_a_rewrite(repo):
+    assert run_mutations.check(mutation(find=["user is owner", "user == owner"]), repo) == ("killed", "")
+    assert run_mutations.check(mutation(find=["user is owner", "user == owner"],
+                                        replace=["True", "user == owner or False"]), repo)[0] == "survived"
+    assert run_mutations.check(mutation(find=["user is owner", "user != owner"]), repo)[0] == "stale"
+    assert run_mutations.check(mutation(find=["user == owner", "return user"]), repo)[0] == "stale", "two match"
+    assert run_mutations.check(mutation(find=["user == owner"], replace=["True", "False"]), repo)[0] == "stale"
+
+
 def test_mutation_refuses_a_file_with_local_changes(repo):
     (repo / "guard.py").write_text("def allowed(user, owner):\n    return user == owner  # wip\n")
     assert run_mutations.check(mutation(), repo)[0] == "dirty"

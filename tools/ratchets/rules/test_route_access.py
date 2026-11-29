@@ -178,6 +178,37 @@ def test_a_new_unprotected_route_fails_and_a_protected_one_passes(tmp_path):
         ratchet.assert_no_new(RULE, current, FIX, empty)
 
 
+def test_routes_inside_a_mount_are_checked_like_any_other(tmp_path):
+    from fastapi import APIRouter, FastAPI, Request
+    from middleware.auth import require_auth
+    from starlette.staticfiles import StaticFiles
+    sub = FastAPI()
+    router = APIRouter()
+
+    @sub.get("/open")
+    async def sub_open(request: Request):
+        return {}
+
+    @sub.get("/closed")
+    @require_auth
+    async def sub_closed(request: Request):
+        return {}
+
+    @router.post("/deep")
+    async def deep_open(request: Request):
+        return {}
+
+    sub.include_router(router, prefix="/r")
+    probe = FastAPI()
+    probe.mount("/api/sub", sub)
+    probe.mount("/static", StaticFiles(directory=tmp_path))
+
+    current = route_access.collect(application=probe)
+    assert {"GET /api/sub/open", "POST /api/sub/r/deep", "MOUNT /static"} <= set(current)
+    assert "GET /api/sub/closed" not in current and "MOUNT /api/sub" not in current
+    assert current["MOUNT /static"].endswith("StaticFiles")
+
+
 def test_user_routes_need_a_valid_verified_session(table):
     routes = protected_by(table, "user")
     assert len(routes) >= 50
@@ -227,8 +258,8 @@ def test_webhook_rejects_an_invalid_signature(app, table, monkeypatch):
 
 
 def test_get_routes_answer_401_over_http_without_a_session(app, table):
-    picks = [r for fp, p, r in table if p in ("user", "admin") and fp.startswith("GET ")
+    picks = [fp.split(" ", 1)[1] for fp, p, r in table if p in ("user", "admin") and fp.startswith("GET ")
              and not any(p.required for p in r.dependant.query_params)]
     assert len(picks) >= 15
-    codes = http(app, *[("GET", r.path.replace("{", "").replace("}", ""), {}) for r in picks])
-    assert [(r.path, c) for r, c in zip(picks, codes) if c != 401] == []
+    codes = http(app, *[("GET", path.replace("{", "").replace("}", ""), {}) for path in picks])
+    assert [(path, c) for path, c in zip(picks, codes) if c != 401] == []

@@ -44,19 +44,34 @@ class Route(NamedTuple):
     route: object
 
 
+def _flatten(routes, prefix=""):
+    """A mounted app or router is walked, so its routes can't hide behind one MOUNT entry; only a mount with no
+    routes of its own (StaticFiles, a plain ASGI app) stays a single MOUNT entry."""
+    from starlette.routing import Mount
+    for r in routes:
+        if isinstance(r, Mount) and r.routes:
+            yield from _flatten(r.routes, prefix + r.path)
+        else:
+            yield prefix, r
+
+
 def routes(application=None):
     application = application or app()
     codes = protection_codes()
     out = []
-    for r in application.routes:
+    for prefix, r in _flatten(application.routes):
         endpoint = getattr(r, "endpoint", None)
         protection = codes.get(getattr(endpoint, "__code__", None))
         for method in sorted(getattr(r, "methods", None) or {"MOUNT"}):
             if method != "HEAD":
-                out.append(Route(f"{method} {r.path}", protection, r))
+                out.append(Route(f"{method} {prefix}{r.path}", protection, r))
     return out
 
 
 def collect(_root=None, application=None):
-    return {fp: f"{getattr(r.endpoint, '__module__', '?')}.{getattr(r.endpoint, '__name__', '?')}"
-            for fp, protection, r in routes(application) if protection is None}
+    out = {}
+    for fp, protection, r in routes(application):
+        if protection is None:
+            target = getattr(r, "endpoint", None) or getattr(r, "app", None)
+            out[fp] = f"{getattr(target, '__module__', '?')}.{getattr(target, '__name__', type(target).__name__)}"
+    return out

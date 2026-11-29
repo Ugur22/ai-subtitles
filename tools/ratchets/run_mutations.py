@@ -4,6 +4,9 @@
 mutations.json lists named mutations: {id, file, find, replace, test: [argv...], cwd?, why}. For each one:
 1. the test must pass on the unmodified code (otherwise it's broken, not protective);
 2. `find` must occur exactly once in `file` (otherwise the control is stale and must be updated);
+   `find` may be a list of alternatives (with `replace` one string or a list of the same length): exactly one of
+   them must occur, exactly once. The owner adds the new text before an agent PR that rewrites the protected code
+   lands, so neither side is stale, and drops the old text afterwards;
 3. with `find` replaced by `replace`, the test must FAIL. A mutation the test survives means the test does not
    prove what it claims.
 The file is restored afterwards, also on errors and Ctrl-C; the run refuses to touch a file with local changes.
@@ -42,9 +45,14 @@ def check(m, root, unmutated_results=None):
     if dirty(root, m["file"]):
         return "dirty", f"{m['file']} has local changes; commit or stash them first"
     original = path.read_text() if path.exists() else None
-    if original is None or original.count(m["find"]) != 1:
-        n = 0 if original is None else original.count(m["find"])
-        return "stale", f"`find` occurs {n} times in {m['file']} (needs exactly 1)"
+    finds = [m["find"]] if isinstance(m["find"], str) else list(m["find"])
+    replaces = [m["replace"]] * len(finds) if isinstance(m["replace"], str) else list(m["replace"])
+    if len(replaces) != len(finds):
+        return "stale", "`replace` must be one string or a list as long as `find`"
+    counts = [0 if original is None else original.count(f) for f in finds]
+    if sorted(counts) != [0] * (len(finds) - 1) + [1]:
+        return "stale", f"`find` occurs {counts} times in {m['file']} (needs exactly 1, of exactly one alternative)"
+    find, replace = next((f, r) for f, r, n in zip(finds, replaces, counts) if n)
     cache = {} if unmutated_results is None else unmutated_results
     key = (tuple(m["test"]), str(cwd))
     if key not in cache:
@@ -53,7 +61,7 @@ def check(m, root, unmutated_results=None):
     if code != 0:
         return "broken", f"the test fails without the mutation:\n{out}"
     try:
-        path.write_text(original.replace(m["find"], m["replace"], 1))
+        path.write_text(original.replace(find, replace, 1))
         code, out = run(m["test"], cwd)
     finally:
         path.write_text(original)
