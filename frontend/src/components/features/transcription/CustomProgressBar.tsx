@@ -12,18 +12,12 @@ interface Segment {
   is_silent?: boolean;
 }
 
-interface ChapterMarker {
-  start: number;
-  title: string;
-}
-
 interface CustomProgressBarProps {
   videoRef?: HTMLVideoElement;
   duration: number;
   currentTime: number;
   onSeek: (time: number) => void;
   segments?: Segment[];
-  chapters?: ChapterMarker[];
   getScreenshotUrlForTime?: (time: number) => string | null;
 }
 
@@ -90,7 +84,6 @@ const CustomProgressBar: React.FC<CustomProgressBarProps> = ({
   currentTime,
   onSeek,
   segments,
-  chapters,
   getScreenshotUrlForTime,
 }) => {
   const barRef = useRef<HTMLDivElement>(null);
@@ -226,37 +219,6 @@ const CustomProgressBar: React.FC<CustomProgressBarProps> = ({
                     backgroundColor,
                   }}
                 />
-              );
-            })}
-          </div>
-        )}
-        {/* Chapter markers */}
-        {chapters && chapters.length > 0 && duration > 0 && (
-          <div className="absolute inset-0 pointer-events-none z-[5]">
-            {chapters.map((ch, i) => {
-              if (i === 0) return null; // Skip first chapter (starts at 0)
-              const left = (ch.start / duration) * 100;
-              return (
-                <div
-                  key={i}
-                  className="absolute top-0 h-full group/ch pointer-events-auto"
-                  style={{ left: `${left}%` }}
-                >
-                  <div
-                    className="w-[2px] h-full"
-                    style={{ backgroundColor: 'var(--player-icon)', opacity: 0.55 }}
-                  />
-                  <div
-                    className="absolute bottom-full mb-1 left-1/2 -translate-x-1/2 px-2 py-1 text-[11px] rounded whitespace-nowrap opacity-0 group-hover/ch:opacity-100 transition-opacity pointer-events-none border"
-                    style={{
-                      background: 'var(--bg-overlay)',
-                      color: 'var(--text-primary)',
-                      borderColor: 'var(--border-subtle)',
-                    }}
-                  >
-                    {ch.title}
-                  </div>
-                </div>
               );
             })}
           </div>

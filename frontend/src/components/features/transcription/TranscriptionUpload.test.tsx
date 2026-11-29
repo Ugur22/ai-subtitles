@@ -51,11 +51,6 @@ vi.mock("../../../hooks/useVideoPlayer", () => ({
   useVideoPlayer: () => ({ videoRef: { current: null }, seek: () => {}, play: () => {} }),
 }));
 vi.mock("../../../hooks/useSubtitles", () => ({ useSubtitles: () => ({}) }));
-vi.mock("../../../hooks/useSummaries", () => ({
-  useSummaries: () => ({ summaries: [], setSummaries: () => {}, summaryLoading: false, generateSummaries: () => {} }),
-}));
-vi.mock("../../../hooks/useChapters", () => ({ useChapters: () => ({}) }));
-vi.mock("../../../hooks/useFeatureFlags", () => ({ useFeatureFlags: () => ({}) }));
 vi.mock("../../../utils/file", () => ({ getMediaDurationSeconds: async () => 60 }));
 vi.mock("./hooks/useOpenJob", () => ({
   useOpenJob: () => ({
@@ -101,9 +96,7 @@ vi.mock("./RecentTranscriptions", () => ({ RecentTranscriptions: h.nothing }));
 vi.mock("./SubmissionProgressDialog", () => ({ SubmissionProgressDialog: h.nothing }));
 vi.mock("./SpeakerEnrollModal", () => ({ SpeakerEnrollModal: h.nothing }));
 vi.mock("./AutoIdentifyConfirmDialog", () => ({ AutoIdentifyConfirmDialog: h.nothing }));
-vi.mock("../summary/SummaryPanel", () => ({ SummaryPanel: h.nothing }));
 vi.mock("../chat/ChatPanel", () => ({ ChatPanel: h.nothing }));
-vi.mock("../chapters/ChapterPanel", () => ({ ChapterPanel: h.nothing }));
 vi.mock("./VideoPlayerPanel", () => ({ VideoPlayerPanel: h.nothing }));
 vi.mock("../../common/DraggableImageModal", () => ({ DraggableImageModal: h.nothing }));
 

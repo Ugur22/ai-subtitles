@@ -15,7 +15,7 @@ flowchart LR
 
     subgraph Service["API · Cloud Run · CPU"]
         MW("Middleware<br/>auth · CSRF · quota · rate limit")
-        Routers("Routers<br/>jobs · upload · chat · speaker<br/>video · face tags · chapters<br/>keys · billing · admin")
+        Routers("Routers<br/>jobs · upload · chat · speaker<br/>video · face tags<br/>keys · billing · admin")
         Disp("Job dispatcher")
     end
 

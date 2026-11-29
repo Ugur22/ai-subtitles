@@ -18,7 +18,6 @@ interface VideoPlayerPanelProps {
   showTranslation: boolean;
   /** Called when the video fails to load, e.g. so the owner can refresh an expired URL. */
   onVideoError: () => void;
-  chapters: { start: number; title: string }[];
   jumpModalOpen: boolean;
   setJumpModalOpen: (open: boolean) => void;
 }
@@ -33,7 +32,6 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
   setVideoDuration,
   showTranslation,
   onVideoError,
-  chapters,
   jumpModalOpen,
   setJumpModalOpen,
 }) => {
@@ -202,7 +200,6 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
                 : null;
             }}
             onSeek={seek}
-            chapters={chapters}
           />
           </div>
           <div className="flex justify-end px-4 pb-2">

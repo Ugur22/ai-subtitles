@@ -925,7 +925,7 @@ button.badge-default:hover { color: var(--text-primary); }
   }
 }
 
-/* ─── Right panel (transcript / chat / summary / chapters) ─────────────────── */
+/* ─── Right panel (transcript / chat) ──────────────────────────────────────── */
 @media (min-width: 1280px) {
   .watch-layout {
     display: grid;

@@ -6,12 +6,11 @@ import shutil
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Request, Query
+from typing import Dict, List
+from fastapi import APIRouter, HTTPException, Request
 
 from config import settings
 from middleware.auth import require_auth
-from services.feature_flags import require_feature
 from models import (
     TranslationRequest,
     TranslationResponse,
@@ -19,13 +18,12 @@ from models import (
 )
 from services.video_service import VideoService
 from services.translation_service import TranslationService
-from services.summarization_service import SummarizationService
 from services.media_storage import get_media_storage
 from services.transcription_access import (
     authenticated_user_id,
 )
 from services.transcription_repository import transcription_repository
-from utils.time_utils import format_timestamp, time_to_seconds, time_diff_minutes
+from utils.time_utils import format_timestamp
 
 router = APIRouter(tags=["Transcription"])
 
@@ -133,175 +131,6 @@ async def translate_local_endpoint(http_request: Request, request: TranslationRe
     except Exception as e:
         print(f"Translation error: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post(
-    "/generate_summary/",
-    response_model=Dict,
-    dependencies=[Depends(require_feature("summary"))],
-    summary="Generate video summary",
-    description="Generate section summaries from transcription using local BART model",
-    responses={
-        404: {"model": ErrorResponse, "description": "No transcription available"}
-    }
-)
-@require_auth
-async def generate_summary(
-    request: Request,
-    video_hash: Optional[str] = Query(None, description="Video hash to load from persisted jobs")
-) -> Dict:
-    """Generate section summaries from transcription using local model.
-
-    Loads the authenticated user's transcription from Supabase jobs.
-    """
-    if not video_hash:
-        raise HTTPException(status_code=400, detail="video_hash is required")
-    user_id = authenticated_user_id(request)
-    transcription = transcription_repository.get_transcription(video_hash, user_id)
-    if transcription:
-        transcription = _refresh_owned_screenshot_urls(
-            transcription, user_id, video_hash
-        )
-
-    # Error if no transcription found
-    if not transcription:
-        raise HTTPException(
-            status_code=404,
-            detail="No transcription available. Please provide video_hash or transcribe a video first."
-        )
-
-    # Include the filename in the response
-    filename = transcription.get('filename', 'unknown_filename')
-    print(f"Generating summary for: {filename}")
-
-    segments = transcription['transcription']['segments']
-    print(f"Found {len(segments)} segments for summarization")
-
-    # Debug: Check if segments have screenshot_url
-    segments_with_screenshots = sum(1 for seg in segments if seg.get('screenshot_url'))
-    print(f"[Summary Debug] Segments with screenshot_url: {segments_with_screenshots}/{len(segments)}")
-
-    # Group segments into logical sections (roughly 1-3 minutes each)
-    sections = []
-    current_section = []
-    section_start = "00:00:00"
-    min_section_duration = 1  # Minimum section duration in minutes
-    max_section_duration = 3  # Maximum section duration in minutes
-
-    for segment in segments:
-        # Create new section when we reach desired duration or significant pause
-        start_time = segment['start_time']
-        if current_section:
-            # Check if we've reached minimum duration and have a natural break
-            section_duration = time_diff_minutes(section_start, start_time)
-            if section_duration >= min_section_duration:
-                # Check for natural break (>2 second pause)
-                last_segment_end = time_to_seconds(current_section[-1]['end_time'])
-                current_segment_start = time_to_seconds(start_time)
-                pause_duration = current_segment_start - last_segment_end
-
-                # Create new section if we have a significant pause or reached max duration
-                if pause_duration > 2 or section_duration >= max_section_duration:
-                    sections.append({
-                        "start": section_start,
-                        "end": current_section[-1]['end_time'],
-                        "segments": current_section.copy()
-                    })
-                    section_start = start_time
-                    current_section = [segment]
-                    continue
-
-        current_section.append(segment)
-
-    # Add the last section
-    if current_section:
-        sections.append({
-            "start": section_start,
-            "end": current_section[-1]['end_time'],
-            "segments": current_section
-        })
-
-    print(f"Created {len(sections)} logical sections for summarization")
-
-    # Generate summary for each section
-    summaries = []
-    for section_index, section in enumerate(sections):
-        # Combine text from all segments - safely handling None values
-        section_text = " ".join(seg["text"] or "" for seg in section["segments"] if seg.get("text"))
-
-        # Fix: Safely handle translation which might be None or missing
-        translated_texts = []
-        for seg in section["segments"]:
-            if seg.get("translation"):
-                translated_texts.append(seg["translation"])
-            elif seg.get("text"):
-                translated_texts.append(seg["text"])
-            else:
-                # Skip this segment if both text and translation are missing/None
-                continue
-
-        translated_text = " ".join(translated_texts)
-
-        # Only use translation if it's different from the original
-        text_to_summarize = translated_text if (
-            translated_text != section_text and
-            transcription['transcription']['language'].lower() not in ["en", "english"]
-        ) else section_text
-
-        # Skip empty sections
-        if not text_to_summarize:
-            continue
-
-        try:
-            # Generate concise summary using local model
-            summary = SummarizationService.generate_local_summary(text_to_summarize)
-
-            # Generate descriptive title
-            title = f"Section {section['start']}-{section['end']}"
-
-            # Get screenshot_url from first segment of the section
-            screenshot_url = None
-            for seg in section["segments"]:
-                if seg.get("screenshot_url"):
-                    screenshot_url = seg["screenshot_url"]
-                    break
-
-            # Debug log for first few sections
-            if section_index < 3:
-                print(f"[Summary Debug] Section {section_index}: screenshot_url={screenshot_url}")
-
-            summaries.append({
-                "title": title,
-                "start": section["start"],
-                "end": section["end"],
-                "summary": summary,
-                "screenshot_url": screenshot_url
-            })
-        except Exception as e:
-            print(f"Error generating summary for section {section['start']}-{section['end']}: {e}")
-            # Get screenshot_url even for failed summaries
-            screenshot_url = None
-            for seg in section["segments"]:
-                if seg.get("screenshot_url"):
-                    screenshot_url = seg["screenshot_url"]
-                    break
-            # Add a placeholder for failed summaries
-            summaries.append({
-                "title": f"Section {section['start']}-{section['end']}",
-                "start": section["start"],
-                "end": section["end"],
-                "summary": "Summary generation failed. Please try again.",
-                "screenshot_url": screenshot_url
-            })
-
-    # Log summary generation results
-    print(f"Generated {len(summaries)} section summaries")
-
-    return {
-        "summaries": summaries,
-        "filename": filename,
-        "sections_count": len(sections)
-    }
 
 
 @router.post(

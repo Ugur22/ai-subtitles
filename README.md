@@ -16,14 +16,7 @@ AI video transcription with speaker diarization, translation, and RAG-powered ch
 - **Multiple LLMs** - Grok (default), Groq, OpenAI, Anthropic, DeepSeek or Ollama, with per-user encrypted API keys
 - **Accounts** - Email/password auth, invite codes, Free/Pro/Studio quotas, optional Stripe billing, admin dashboard
 
-### Behind feature flags
-
-Built but off unless enabled in [Flagsmith](https://flagsmith.com) (`FLAGSMITH_SERVER_KEY`, see [Configuration](docs/CONFIGURATION.md#feature-flags-flagsmith)). While a flag is off, the tab is hidden and its API returns `404`.
-
-| Flag | Feature |
-|------|---------|
-| `chapters` | Auto-generated chapters with LLM titles, on the timeline and in a Chapters tab |
-| `summary` | Section summaries with screenshots (local BART), in a Summary tab |
+Unfinished features can be shipped behind [Flagsmith](https://flagsmith.com) flags (`FLAGSMITH_SERVER_KEY`, see [Configuration](docs/CONFIGURATION.md#feature-flags-flagsmith)); there are none at the moment.
 
 Details per feature, with key files: [docs/FEATURES.md](docs/FEATURES.md). Pipeline stages can be switched off with `ENABLE_*` variables: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 

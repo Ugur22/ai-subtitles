@@ -16,7 +16,7 @@ FastAPI-based backend server for AI-powered video transcription, subtitle genera
 - **Faster Whisper** 1.2.1 - Local speech-to-text (OpenAI Whisper optimized)
 - **PyTorch** 2.7.0 - Deep learning framework
 - **TorchAudio** 2.7.0 - Audio processing
-- **Transformers** 4.38.2 - HuggingFace models (MarianMT translation, BART summarization)
+- **Transformers** 4.38.2 - HuggingFace models (MarianMT translation)
 - **Pyannote.audio** 3.1.1 - Speaker diarization and identification
 - **Sentence Transformers** 3.0.0 - Text embeddings for semantic search
 - **CLIP** - Visual embeddings for image search
@@ -556,21 +556,6 @@ Generate subtitle file (WebVTT or SRT format).
 - `format`: `webvtt` or `srt` (default: webvtt)
 - `include_speakers`: Boolean (default: true)
 
-### Summaries
-
-#### `POST /generate_summary/`
-
-Generate AI summary of transcription.
-
-**Request:**
-
-```json
-{
-  "video_hash": "abc123...",
-  "max_length": 200
-}
-```
-
 ### Video & Media
 
 #### `GET /video/{video_hash}`
@@ -628,7 +613,6 @@ backend/
 │   ├── speaker_service.py         # Speaker diarization
 │   ├── translation_service.py     # MarianMT translation
 │   ├── subtitle_service.py        # SRT/VTT generation
-│   ├── summarization_service.py   # AI summarization
 │   ├── audio_analysis_service.py  # PANNs audio event detection
 │   ├── gcs_service.py             # Google Cloud Storage
 │   ├── job_queue_service.py       # Supabase job management

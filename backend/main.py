@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from config import settings as app_settings
-from routers import video, chat, speaker, transcription, upload, jobs, diagnostics, auth_new, keys, admin, settings, face_tags, chapters, billing, features
+from routers import video, chat, speaker, transcription, upload, jobs, diagnostics, auth_new, keys, admin, settings, face_tags, billing, features
 from middleware.csrf import CSRFProtectionMiddleware
 from middleware.token_refresh import TokenRefreshMiddleware
 from utils.structured_log import install_excepthooks, log_exception
@@ -134,7 +134,6 @@ app.include_router(settings.router)  # User settings
 app.include_router(billing.router)   # Pricing tiers + usage snapshot (Stripe wired in Phase 1.5)
 app.include_router(diagnostics.router)
 app.include_router(face_tags.router)  # Face tagging for scene search
-app.include_router(chapters.router, prefix="/api/chapters", tags=["chapters"])  # Auto chapter markers
 app.include_router(features.router)  # Feature flags for UI visibility
 
 

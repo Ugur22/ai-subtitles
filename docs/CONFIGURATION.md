@@ -104,7 +104,7 @@ A worker execution transcribes in 5-minute chunks and checkpoints each one. When
 ### Feature Flags (Flagsmith)
 
 ```bash
-FLAGSMITH_SERVER_KEY=ser.xxx   # without it, every flag (chapters, summary) is off
+FLAGSMITH_SERVER_KEY=ser.xxx   # without it, every flag in KNOWN_FLAGS is off (none defined at the moment)
 ```
 
 ### Billing (Stripe, optional)

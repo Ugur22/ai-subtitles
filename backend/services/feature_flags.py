@@ -17,7 +17,7 @@ from config import settings
 logger = logging.getLogger(__name__)
 
 # Only these names are evaluated or exposed to clients; anything else is off.
-KNOWN_FLAGS = ("chapters", "summary")
+KNOWN_FLAGS: tuple = ()
 
 INIT_RETRY_COOLDOWN_SECONDS = 300
 FLAG_CACHE_SECONDS = 900
