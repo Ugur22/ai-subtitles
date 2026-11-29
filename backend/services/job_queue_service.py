@@ -398,10 +398,16 @@ class JobQueueService:
             token: Access token
 
         Returns:
-            True if token is valid for this job
+            True if token is valid for this job. A job without an owner is no
+            access for every caller, so its token is never valid.
         """
         client = supabase()
-        response = client.table("jobs").select("id").eq("id", job_id).eq("access_token", token).execute()
+        response = (
+            client.table("jobs").select("id")
+            .eq("id", job_id).eq("access_token", token)
+            .not_.is_("user_id", "null")
+            .execute()
+        )
 
         return response.data and len(response.data) > 0
 
