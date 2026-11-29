@@ -21,20 +21,25 @@ def _contracts(app):
 
 def test_registered_route_contracts_are_unique(app):
     # FastAPI keeps both registrations of a (method, path) and silently serves the first.
-    duplicates = {contract: n for contract, n in Counter(_contracts(app)).items() if n > 1}
+    contracts = _contracts(app)
+    duplicates = {contract: n for contract, n in Counter(contracts).items() if n > 1}
 
     assert duplicates == {}
-    assert ("GET", "/") in _contracts(app)
+    assert ("GET", "/") in contracts
 
 
 def test_legacy_transcription_routes_are_gone(app):
     assert [contract for contract in _contracts(app) if contract[1].startswith("/transcribe")] == []
 
 
-def test_no_public_file_mount_or_upload_middleware_is_installed(app):
+def test_no_public_file_mount_and_only_the_known_middleware_is_installed(app):
     # Media and screenshots are served only through owner-checked routes, never a static mount.
     assert [route.path for route in app.routes if not hasattr(route, "methods")] == []
-    assert "LargeUploadMiddleware" not in {m.cls.__name__ for m in app.user_middleware}
+    # A new middleware (e.g. one buffering upload bodies, as the removed LargeUploadMiddleware did)
+    # is a deliberate change to this list.
+    assert {m.cls.__name__ for m in app.user_middleware} == {
+        "CSRFProtectionMiddleware", "CORSMiddleware", "TokenRefreshMiddleware",
+    }
 
 
 def test_screenshot_regeneration_uses_owner_scoped_media_storage():

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_BASE_URL } from "../config";
 import { shouldSendUploadCredentials, uploadMedia } from "./gcsUpload";
 
@@ -65,6 +65,9 @@ function intent(uploadUrl: string, method: "PUT" | "POST") {
 }
 
 describe("uploadMedia", () => {
+  beforeEach(() => {
+    vi.stubGlobal("XMLHttpRequest", FakeXhr);
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
     FakeXhr.last = null;
@@ -73,7 +76,6 @@ describe("uploadMedia", () => {
   const file = new File(["data"], "talk.mp4", { type: "video/mp4" });
 
   it("uploads to a signed storage URL without the session cookie", async () => {
-    vi.stubGlobal("XMLHttpRequest", FakeXhr);
     vi.stubGlobal("fetch", vi.fn(async () => intent(GCS_URL, "PUT")));
 
     await expect(uploadMedia(file)).resolves.toBe("uploads/user-a/intent/talk.mp4");
@@ -82,7 +84,6 @@ describe("uploadMedia", () => {
   });
 
   it("sends the session cookie to the local upload endpoint", async () => {
-    vi.stubGlobal("XMLHttpRequest", FakeXhr);
     vi.stubGlobal("fetch", vi.fn(async () => intent(LOCAL_URL, "PUT")));
 
     await uploadMedia(file);
@@ -92,18 +93,17 @@ describe("uploadMedia", () => {
 
   it("starts and sends a resumable upload without credentials", async () => {
     const session = "https://storage.googleapis.com/upload/session-1";
-    const fetchMock = vi.fn(async (url: string) =>
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) =>
       url.endsWith("/api/upload/signed-url")
         ? intent(GCS_URL, "POST")
         : new Response(null, { status: 200, headers: { Location: session } }),
     );
-    vi.stubGlobal("XMLHttpRequest", FakeXhr);
     vi.stubGlobal("fetch", fetchMock);
 
     await uploadMedia(file);
 
-    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
-    expect(init.credentials).toBeUndefined();
+    const [, init] = fetchMock.mock.calls[1];
+    expect(init?.credentials).toBeUndefined();
     expect(FakeXhr.last).toMatchObject({ url: session, withCredentials: false });
   });
 });

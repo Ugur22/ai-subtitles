@@ -6,6 +6,7 @@ tests/test_ownership_gaps.py does. The daily limit is the consume_rate_limit RPC
 tested in test_quota_ledger_postgres.py; here it answers what each test needs.
 """
 
+import asyncio
 import importlib.util
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,27 +30,21 @@ GB = 1024 ** 3
 ROUTES = ["/api/upload/signed-url", "/api/upload/resumable-url"]
 
 
-class Storage:
-    def upload_path(self, user_id, upload_intent_id, filename):
-        return f"uploads/{user_id}/{upload_intent_id}/{filename}"
-
-    def create_upload_url(self, filename, user_id, upload_intent_id, content_type, resumable=False):
-        path = self.upload_path(user_id, upload_intent_id, filename)
-        return f"https://signed.test/{path}", path, "POST" if resumable else "PUT"
-
-
 @pytest.fixture
 def uploads(world, monkeypatch):
-    """Records the consume_rate_limit calls; `uploads.allowed` is what the RPC answers."""
-    import routers.upload as upload
+    """`uploads.allowed` is what consume_rate_limit answers; world.db.rpcs records the calls."""
     from config import settings
 
     monkeypatch.setattr(settings, "ENABLE_GCS_UPLOADS", True)
-    monkeypatch.setattr(upload, "get_media_storage", lambda: Storage())
-    state = SimpleNamespace(allowed=True, calls=[], error=None)
+    # The real owner-bound upload_path runs; only signing (a GCS call) is stubbed.
+    def create_upload_url(filename, user_id, upload_intent_id, content_type, resumable=False):
+        path = world.storage.upload_path(user_id, upload_intent_id, filename)
+        return f"https://signed.test/{path}", path, "POST" if resumable else "PUT"
+    monkeypatch.setattr(world.storage, "create_upload_url", create_upload_url, raising=False)
+    state = SimpleNamespace(allowed=True, error=None)
 
     def rpc(name, params=None):
-        state.calls.append((name, dict(params or {})))
+        world.db.rpcs.append((name, dict(params or {})))
 
         def execute():
             if state.error:
@@ -70,15 +65,16 @@ def intents(world):
 
 
 @pytest.mark.parametrize("path", ROUTES)
-def test_an_upload_within_the_limits_gets_an_owner_scoped_intent(app, world, uploads, path):
-    response = request_upload(app, path, 200 * 1024 * 1024)
+@pytest.mark.parametrize("size", [200 * 1024 * 1024, 4 * GB], ids=["typical", "exactly-4gb"])
+def test_an_upload_within_the_limits_gets_an_owner_scoped_intent(app, world, uploads, path, size):
+    response = request_upload(app, path, size)
 
     assert response.status_code == 200, response.text
     [intent] = intents(world)
     assert intent["user_id"] == "user-a"
     assert intent["gcs_path"].startswith("uploads/user-a/")
     assert response.json()["gcs_path"] == intent["gcs_path"]
-    assert [name for name, _ in uploads.calls] == ["consume_rate_limit"]
+    assert [name for name, _ in world.db.rpcs] == ["consume_rate_limit"]
 
 
 @pytest.mark.parametrize("path", ROUTES)
@@ -87,12 +83,7 @@ def test_a_bad_size_is_refused_before_it_counts_against_the_limit(app, world, up
     response = request_upload(app, path, size)
 
     assert response.status_code == 400, response.text
-    assert uploads.calls == [] and intents(world) == []
-
-
-@pytest.mark.parametrize("path", ROUTES)
-def test_exactly_4gb_is_allowed(app, world, uploads, path):
-    assert request_upload(app, path, 4 * GB).status_code == 200
+    assert world.db.rpcs == [] and intents(world) == []
 
 
 @pytest.mark.parametrize("path", ROUTES)
@@ -121,15 +112,13 @@ def test_an_upload_needs_a_session(app, world, uploads, path):
     response = request_upload(app, path, 1024, cookie=None)
 
     assert response.status_code == 401, response.text
-    assert uploads.calls == [] and intents(world) == []
+    assert world.db.rpcs == [] and intents(world) == []
 
 
 def test_the_limit_is_50_per_user_per_utc_day(world, uploads):
-    import asyncio
-
     assert asyncio.run(check_upload_limit("user-a")) is True
 
-    [(name, params)] = uploads.calls
+    [(name, params)] = world.db.rpcs
     today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
     assert name == "consume_rate_limit"
     assert params == {"p_user_id": "user-a", "p_limit_type": "upload_daily", "p_limit": 50,

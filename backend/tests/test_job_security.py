@@ -86,13 +86,14 @@ def test_recoverable_finalization_migration_contract():
     worker_source = _read("services/background_worker.py")
 
     assert "ADD COLUMN IF NOT EXISTS final_media_key" in migration
-    assert "status = 'finalizing'" in migration
-    assert "WHERE id = p_job_id AND user_id = p_user_id AND status = 'processing'" in migration
-    settlement = migration[migration.index("settle_finalizing_job"):]
+    begin = live_function("begin_job_finalization")
+    assert "status = 'finalizing'" in begin
+    assert "WHERE id = p_job_id AND user_id = p_user_id AND status = 'processing'" in begin
+    settlement = live_function("settle_finalizing_job")
     assert settlement.index("status = 'completed'") < settlement.index(
         "INSERT INTO media_delete_outbox"
     )
-    assert "ON CONFLICT (media_key) DO NOTHING" in migration
+    assert "ON CONFLICT (media_key) DO NOTHING" in settlement
     assert "FROM PUBLIC, anon, authenticated" in migration
     assert "TO service_role" in migration
     assert 'rpc("claim_stale_finalizing_job"' in queue_source
@@ -101,19 +102,19 @@ def test_recoverable_finalization_migration_contract():
 
 def test_atomic_stale_finalization_recovery_contract():
     migration = _read("sql/migrations/008_atomic_finalization_recovery.sql")
+    claim = live_function("claim_stale_finalizing_job")
+    retry = live_function("retry_job_secure")
 
-    assert "claim_stale_finalizing_job" in migration
-    assert "pg_advisory_xact_lock" in migration
-    assert "FOR UPDATE" in migration
-    assert "status = 'finalizing' AND last_seen < p_cutoff" in migration
-    assert "retry_count = COALESCE(jobs.retry_count, 0) + 1" in migration
-    assert "error_code = 'finalization_retries_exhausted'" in migration
-    assert "status = 'failed'" in migration
-    assert "quota_reserved_seconds = 0" in migration
-    assert "final_media_key = NULL" in migration
-    assert "finalization_cleanup_pending" in migration
-    assert "available_at <= now()" in migration
-    assert "now() + interval '10 minutes'" in migration
+    assert claim.index("pg_advisory_xact_lock") < claim.index("FOR UPDATE")
+    assert "status = 'finalizing' AND last_seen < p_cutoff" in claim
+    assert "retry_count = COALESCE(jobs.retry_count, 0) + 1" in claim
+    assert "error_code = 'finalization_retries_exhausted'" in claim
+    assert "status = 'failed'" in claim
+    assert "quota_reserved_seconds = 0" in claim
+    assert "now() + interval '10 minutes'" in claim
+    assert "final_media_key = NULL" in retry
+    assert "finalization_cleanup_pending" in retry
+    assert "available_at <= now()" in live_function("claim_media_deletes")
     assert "TO service_role" in migration
     assert "TO authenticated" not in migration
 
@@ -135,8 +136,10 @@ def test_security_migration_contains_atomic_service_role_only_contracts():
     for function in required_functions:
         assert f"FUNCTION {function}" in sql
         assert f"FUNCTION {function}" in sql[sql.index("REVOKE ALL ON FUNCTION"):]
-    assert "FOR UPDATE" in sql
-    assert "pg_advisory_xact_lock" in sql
+    # Every function that changes a job or the quota ledger serializes per user, then locks its row.
+    for function in set(required_functions) - {"claim_job", "increment_monthly_usage", "consume_rate_limit"}:
+        body = live_function(function)
+        assert body.index("pg_advisory_xact_lock") < body.index("FOR UPDATE"), function
     assert "TO service_role" in sql
     assert "TO authenticated" not in sql[sql.index("REVOKE ALL ON FUNCTION"):]
 
