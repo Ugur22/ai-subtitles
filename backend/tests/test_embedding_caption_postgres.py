@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from sql_migrations import live_function
+
 
 BACKEND = Path(__file__).resolve().parents[1]
 BGE = "BAAI/bge-small-en-v1.5"
@@ -251,3 +253,79 @@ def test_clean_image_schema_bootstrap_supports_caption_and_clip_search(database)
         "SELECT id FROM search_images_by_caption_sentences(%s, %s::vector, 'same-hash', %s, 6)",
         (alice, str(_vector()), BGE),
     ).fetchall() == [(image_id,)]
+
+
+def _audio_events(db, owner, label, model=BGE):
+    rows = [dict(segment_id=str(i), start_time=i, end_time=i + 1, speaker="Person",
+                 description=f"{label}-{i}", embedding=_vector()) for i in range(2)]
+    db.connection.execute("SELECT replace_audio_embedding_index(%s, 'same-hash', %s, %s)",
+                          (owner, model, db.json(rows)))
+
+
+def _search_audio(db, owner, model=BGE, video_hash="same-hash"):
+    return {row[0] for row in db.connection.execute(
+        "SELECT description FROM search_audio_events_by_embedding_v2(%s, %s::vector, %s, %s, 20)",
+        (owner, str(_vector()), model, video_hash),
+    ).fetchall()}
+
+
+def test_audio_event_search_returns_only_the_callers_own_events(indexes):
+    db = indexes
+    alice, bob = db.owners
+    _audio_events(db, alice, "alice")
+    _audio_events(db, bob, "bob")
+
+    assert _search_audio(db, alice) == {"alice-0", "alice-1"}
+    assert _search_audio(db, bob) == {"bob-0", "bob-1"}
+    assert _search_audio(db, alice, model=MINILM) == set()
+    assert _search_audio(db, alice, video_hash="other-hash") == set()
+    assert _search_audio(db, uuid.uuid4()) == set()
+
+
+@pytest.fixture
+def faces(database, tmp_path):
+    """image_embeddings from the clean bootstrap, face presence in its owner-scoped shape (009),
+    and match_faces_by_embedding as the newest migration defines it."""
+    db = database
+    db.migrate("sql/image_embeddings_schema.sql")
+    db.connection.execute("""
+        CREATE TABLE image_face_presence (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id uuid NOT NULL REFERENCES user_profiles(id),
+          image_embedding_id uuid NOT NULL REFERENCES image_embeddings(id) ON DELETE CASCADE,
+          video_hash text NOT NULL, start_time double precision NOT NULL,
+          end_time double precision NOT NULL, face_embedding vector(512) NOT NULL
+        )
+    """)
+    live = tmp_path / "match_faces_by_embedding.sql"
+    live.write_text(live_function("match_faces_by_embedding"))
+    db.migrate(str(live))
+    return db
+
+
+def _face(db, owner, image_id, axis=0):
+    db.connection.execute("""
+        INSERT INTO image_face_presence (user_id, image_embedding_id, video_hash, start_time, end_time,
+                                         face_embedding)
+        VALUES (%s, %s, 'same-hash', 1, 2, %s::vector)
+    """, (owner, image_id, str(_vector(512, axis))))
+
+
+def _match_faces(db, owner, axis=0, video_hash="same-hash"):
+    return [row[0] for row in db.connection.execute(
+        "SELECT image_embedding_id FROM match_faces_by_embedding(%s, %s, %s::vector, 0.5, 500)",
+        (owner, video_hash, str(_vector(512, axis))),
+    ).fetchall()]
+
+
+def test_face_matching_returns_only_the_callers_own_frames(faces):
+    db = faces
+    alice, bob = db.owners
+    alice_frame, bob_frame = _image(db, alice, "alice"), _image(db, bob, "bob")
+    _face(db, alice, alice_frame)
+    _face(db, bob, bob_frame)
+
+    assert _match_faces(db, alice) == [alice_frame]
+    assert _match_faces(db, bob) == [bob_frame]
+    assert _match_faces(db, alice, axis=1) == []  # a different face, below the threshold
+    assert _match_faces(db, alice, video_hash="other-hash") == []
