@@ -287,7 +287,18 @@ def test_the_stored_error_is_the_code_and_type_never_the_provider_text(env):
 
 
 def test_key_version_does_not_depend_on_server_secrets(monkeypatch):
-    first = service.key_version("sk-user")
+    first = service.key_version(USER, "sk-user")
     monkeypatch.setattr(settings, "SUPABASE_SERVICE_KEY", "rotated")
-    assert service.key_version("sk-user") == first
-    assert service.key_version("sk-other") != first
+    assert service.key_version(USER, "sk-user") == first
+    assert service.key_version(USER, "sk-other") != first
+    assert service.key_version("user-b", "sk-user") != first  # not comparable across users
+
+
+def test_a_cancel_while_saving_releases_the_lease(env, monkeypatch):
+    def cancelled_save(*_args):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(repository, "save_step", cancelled_save)
+    with pytest.raises(asyncio.CancelledError):
+        run()
+    assert names(env)[-1] == "release"

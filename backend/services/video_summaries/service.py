@@ -50,9 +50,11 @@ def _status(status: str, tree: Optional[Dict[str, Any]] = None, scene_total: int
     }
 
 
-def key_version(api_key: str) -> str:
-    """A stable id for "the saved key changed", not reversible to the key."""
-    return hmac.new(_KEY_VERSION_SALT, api_key.encode(), hashlib.sha256).hexdigest()[:16]
+def key_version(user_id: str, api_key: str) -> str:
+    """A stable id for "this user's saved key changed", not reversible to the key and not
+    comparable across users."""
+    message = f"{user_id}\0{api_key}".encode()
+    return hmac.new(_KEY_VERSION_SALT, message, hashlib.sha256).hexdigest()[:16]
 
 
 def _segments(transcription: Dict[str, Any]) -> list:
@@ -100,7 +102,7 @@ async def run_step(
 
     lease = await asyncio.to_thread(
         repository.claim,
-        user_id, video_hash, fingerprint(segments), catalog_provider, model, key_version(api_key),
+        user_id, video_hash, fingerprint(segments), catalog_provider, model, key_version(user_id, api_key),
     )
     if not lease.token:
         return _status(lease.status or "generating", lease.summary, len(scenes))
@@ -124,6 +126,13 @@ async def run_step(
         print(f"[VideoSummaries] finishing the step failed: {type(e).__name__}")
         await _release_quietly(user_id, video_hash, lease.token)
         return _status("generating", result.tree, len(scenes))
+    except BaseException:
+        # Cancelled while saving: awaiting again would re-raise, so release synchronously.
+        try:
+            repository.release(user_id, video_hash, lease.token)
+        except Exception as release_error:
+            print(f"[VideoSummaries] release after interruption failed: {type(release_error).__name__}")
+        raise
 
 
 async def _release_quietly(user_id: str, video_hash: str, token: str) -> None:
