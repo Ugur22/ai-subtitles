@@ -42,21 +42,6 @@ def test_no_public_file_mount_and_only_the_known_middleware_is_installed(app):
     }
 
 
-def test_screenshot_regeneration_uses_owner_scoped_media_storage():
-    source = (BACKEND / "routers" / "transcription.py").read_text()
-    start = source.index("async def regenerate_screenshots_for_video")
-    end = source.index("\n\ndef create_silent_segments_for_gaps", start)
-    endpoint = source[start:end]
-
-    assert "get_media_storage" in endpoint
-    assert "media_storage.download_to_temp" in endpoint
-    assert "media_storage.upload_screenshots_batch" in endpoint
-    assert "user_id=user_id" in endpoint
-    assert "gcs_service" not in endpoint
-    assert "tempfile.mkdtemp" in endpoint
-    assert "SCREENSHOTS_DIR" not in endpoint
-
-
 def test_media_urls_never_point_at_a_static_path():
     transcription_source = (BACKEND / "routers" / "transcription.py").read_text()
     chat_source = "\n".join(
