@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import axios from "axios";
 import { API_BASE_URL } from "../../../../config";
 import { getFriendlyErrorMessage } from "../chatErrors";
-import { advancePhases, parseStreamSources, takeSseDataLines } from "../chatStream";
+import { advancePhases, parseStreamSources, parseToolCalls, takeSseDataLines } from "../chatStream";
 import { buildConversationHistory, newMessageId, settleStreamingMessages, updateMessageById, updateStreamingProgress } from "../messages";
 import { PHASE_LABELS, isPhaseId } from "../phases";
 import { useStableCallback } from "../../../../hooks/useStableCallback";
@@ -102,8 +102,9 @@ export function useChatConversation({
                 const variants = "visual_query_variants" in event && Array.isArray(event.visual_query_variants)
                   ? event.visual_query_variants.filter((value): value is string => typeof value === "string") : [];
                 const screenshotCount = sources.filter((source) => source.screenshot_url).length;
+                const toolCalls = parseToolCalls("tool_calls" in event ? event.tool_calls : undefined);
                 updateAssistant((message) => updateStreamingProgress(
-                  { ...message, sources, visual_query_used: visualQuery, visual_query_variants: variants },
+                  { ...message, sources, visual_query_used: visualQuery, visual_query_variants: variants, tool_calls: toolCalls },
                   () => ({ screenshotCount }),
                 ));
                 break;

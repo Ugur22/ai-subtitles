@@ -1,5 +1,5 @@
 import { isChatSource } from "./types";
-import type { PhaseEntry, PhaseId, Source } from "./types";
+import type { PhaseEntry, PhaseId, Source, ToolCallChip } from "./types";
 
 export function takeSseDataLines(buffer: string): { payloads: string[]; rest: string } {
   const payloads: string[] = [];
@@ -13,6 +13,18 @@ export function takeSseDataLines(buffer: string): { payloads: string[]; rest: st
   return { payloads, rest };
 }
 
+const MAX_TOOL_CHIPS = 8;
+
+export function parseToolCalls(raw: unknown): ToolCallChip[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is ToolCallChip => !!item && typeof item === "object"
+      && "name" in item && typeof item.name === "string"
+      && "label" in item && typeof item.label === "string")
+    .slice(0, MAX_TOOL_CHIPS)
+    .map(({ name, label }) => ({ name, label }));
+}
+
 export function parseStreamSources(rawSources: unknown[]): Source[] {
   return rawSources.map((source: unknown) => {
     const normalized: unknown = source && typeof source === "object"
@@ -23,7 +35,10 @@ export function parseStreamSources(rawSources: unknown[]): Source[] {
 }
 
 export function advancePhases(previous: PhaseEntry[], id: PhaseId, label: string, now: number): PhaseEntry[] {
-  if (previous.at(-1)?.id === id) return previous;
+  const current = previous.at(-1);
+  if (current?.id === id) {
+    return current.label === label ? previous : [...previous.slice(0, -1), { ...current, label }];
+  }
   return [...previous.map((phase): PhaseEntry => ({ ...phase, status: "done" })),
     { id, label, status: "active", startedAt: now }];
 }

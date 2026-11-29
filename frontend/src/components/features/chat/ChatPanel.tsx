@@ -6,6 +6,7 @@ import { ChatSettingsPanel } from "./ChatSettingsPanel";
 import { ChatStatusBanners } from "./ChatStatusBanners";
 import { ChatSuggestions } from "./ChatSuggestions";
 import { ScreenshotModal } from "./ScreenshotModal";
+import { VideoSummaryStepper } from "./VideoSummaryStepper";
 import { useChatConversation } from "./hooks/useChatConversation";
 import { useChatIndexing } from "./hooks/useChatIndexing";
 import { useChatProviders } from "./hooks/useChatProviders";
@@ -154,6 +155,7 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
       />
 
       <ChatStatusBanners reindexStatus={reindexStatus} indexingStatus={indexingStatus} />
+      <VideoSummaryStepper videoHash={videoHash} provider={chatProviders.activeProvider} />
 
       {/* Messages */}
       <div

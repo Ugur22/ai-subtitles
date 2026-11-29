@@ -81,6 +81,7 @@ export function useChatProviders() {
     providers,
     loadingProviders: providersQuery.isPending,
     providersLoaded,
+    activeProvider: providersLoaded ? selectedProvider : null,
     selectedProvider,
     setSelectedProvider: setProviderChoice,
     providerModels,

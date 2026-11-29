@@ -473,6 +473,23 @@ export const indexVideo = async (videoHash: string): Promise<void> => {
   await api.post('/api/index_video/', null, { params: { video_hash: videoHash } });
 };
 
+export interface VideoSummaryStatus {
+  status: 'generating' | 'ready' | 'failed' | 'skipped';
+  scenes_done: number;
+  scenes_total: number;
+}
+
+const VIDEO_SUMMARY_STEP_TIMEOUT_MS = 30000;
+
+export const advanceVideoSummary = async (videoHash: string, provider: string): Promise<VideoSummaryStatus> => {
+  const { data } = await api.post<VideoSummaryStatus>(
+    '/api/video_summary/',
+    { video_hash: videoHash, provider },
+    { timeout: VIDEO_SUMMARY_STEP_TIMEOUT_MS },
+  );
+  return data;
+};
+
 const FORCED_REINDEX_TIMEOUT_MS = 15000;
 
 export const indexImages = async (videoHash: string, forceReindex: boolean = false): Promise<void> => {
