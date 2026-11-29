@@ -149,7 +149,7 @@ cmd_up() { # [--allow-unreviewed]
     run_container "$NAME" "$IMG" \
       --mount type=volume,src=$NAME-work,dst=/work \
       --mount type=volume,src=$NAME-claude,dst=/home/node/.claude \
-      --mount type=bind,src="$inbox",dst="$inbox",readonly
+      --mount type=bind,src="$inbox",dst="$inbox",readonly -e AGENT_INBOX="$inbox"
     firewall "$NAME" "$IMG" || { docker rm -f "$NAME" >/dev/null; die "firewall setup failed; container removed"; }
   fi
   docker exec -u node "$NAME" bash -euc '
