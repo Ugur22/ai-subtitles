@@ -9,7 +9,7 @@ from config import settings
 from services import feature_flags
 from services.feature_flags import all_flags, is_enabled, require_feature
 
-# Production currently has no flags; the mechanism is tested with stand-in names.
+PRODUCTION_FLAGS = feature_flags.KNOWN_FLAGS
 TEST_FLAGS = ("alpha", "beta")
 
 
@@ -19,6 +19,9 @@ class _Flags:
 
     def is_feature_enabled(self, name):
         return name in self.enabled
+
+    def get_feature_value(self, name):
+        return None
 
 
 class _FakeClient:
@@ -190,3 +193,56 @@ def test_failed_init_is_retried_after_the_cooldown(monkeypatch):
     assert len(attempts) == 2
     assert is_enabled("alpha") is True
     assert len(attempts) == 2
+
+
+class _ValuedFlags(_Flags):
+    def __init__(self, enabled, values):
+        super().__init__(enabled)
+        self.values = values
+
+    def get_feature_value(self, name):
+        return self.values.get(name)
+
+
+class _ValuedClient(_FakeClient):
+    def __init__(self, enabled=(), values=None, error=None):
+        super().__init__(enabled, error)
+        self.values = values or {}
+
+    def get_environment_flags(self):
+        if self.error:
+            raise self.error
+        return _ValuedFlags(self.enabled, self.values)
+
+
+def test_a_flag_value_is_an_allowlist_of_user_ids():
+    from services.feature_flags import is_enabled_for
+
+    feature_flags._reset_for_tests(_ValuedClient(enabled={"alpha"}, values={"alpha": " user-a,\nuser-c "}))
+    assert is_enabled_for("alpha", "user-a") is True
+    assert is_enabled_for("alpha", "user-c") is True
+    assert is_enabled_for("alpha", "user-b") is False
+    assert is_enabled_for("alpha", None) is False
+
+
+def test_an_enabled_flag_without_a_value_is_on_for_every_user():
+    from services.feature_flags import is_enabled_for
+
+    feature_flags._reset_for_tests(_ValuedClient(enabled={"alpha"}, values={"alpha": ""}))
+    assert is_enabled_for("alpha", "user-b") is True
+    feature_flags._reset_for_tests(_FakeClient(enabled={"alpha"}))
+    assert is_enabled_for("alpha", "user-b") is True
+
+
+def test_a_disabled_unknown_or_failing_flag_is_off_for_everyone():
+    from services.feature_flags import is_enabled_for
+
+    feature_flags._reset_for_tests(_ValuedClient(enabled=set(), values={"alpha": "user-a"}))
+    assert is_enabled_for("alpha", "user-a") is False
+    assert is_enabled_for("unknown", "user-a") is False
+    feature_flags._reset_for_tests(_ValuedClient(enabled={"alpha"}, values={"alpha": "user-a"}, error=RuntimeError("x")))
+    assert is_enabled_for("alpha", "user-a") is False
+
+
+def test_video_summaries_is_a_known_flag():
+    assert "video_summaries" in PRODUCTION_FLAGS

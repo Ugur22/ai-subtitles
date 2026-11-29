@@ -8,7 +8,7 @@ Unknown flags and failures before the first successful fetch mean "disabled".
 import logging
 import threading
 import time
-from typing import Dict, Optional
+from typing import Dict, FrozenSet, NamedTuple, Optional
 
 from fastapi import HTTPException
 
@@ -17,21 +17,33 @@ from config import settings
 logger = logging.getLogger(__name__)
 
 # Only these names are evaluated or exposed to clients; anything else is off.
-KNOWN_FLAGS: tuple = ()
+KNOWN_FLAGS: tuple = ("video_summaries",)
 
 INIT_RETRY_COOLDOWN_SECONDS = 300
 FLAG_CACHE_SECONDS = 900
 
 _client = None
 _client_lock = threading.Lock()
-_cached_flags: Optional[Dict[str, bool]] = None
+class FlagState(NamedTuple):
+    enabled: bool
+    allowlist: FrozenSet[str]
+
+
+_cached: Optional[Dict[str, FlagState]] = None
 _next_refresh_at = 0.0
 
 
-def all_flags() -> Dict[str, bool]:
-    global _client, _cached_flags, _next_refresh_at
+def _allowlist(value: object) -> FrozenSet[str]:
+    if value is None:
+        return frozenset()
+    return frozenset(part.strip() for part in str(value).replace("\n", ",").split(",") if part.strip())
+
+
+def _snapshot() -> Dict[str, FlagState]:
+    global _client, _cached, _next_refresh_at
+    off = dict.fromkeys(KNOWN_FLAGS, FlagState(False, frozenset()))
     if not settings.FLAGSMITH_SERVER_KEY:
-        return dict.fromkeys(KNOWN_FLAGS, False)
+        return off
     with _client_lock:
         if time.monotonic() >= _next_refresh_at:
             try:
@@ -40,7 +52,10 @@ def all_flags() -> Dict[str, bool]:
 
                     _client = Flagsmith(environment_key=settings.FLAGSMITH_SERVER_KEY)
                 flags = _client.get_environment_flags()
-                _cached_flags = {name: bool(flags.is_feature_enabled(name)) for name in KNOWN_FLAGS}
+                _cached = {
+                    name: FlagState(bool(flags.is_feature_enabled(name)), _allowlist(flags.get_feature_value(name)))
+                    for name in KNOWN_FLAGS
+                }
                 _next_refresh_at = time.monotonic() + FLAG_CACHE_SECONDS
             except Exception:
                 _next_refresh_at = time.monotonic() + INIT_RETRY_COOLDOWN_SECONDS
@@ -49,13 +64,27 @@ def all_flags() -> Dict[str, bool]:
                     INIT_RETRY_COOLDOWN_SECONDS,
                     exc_info=True,
                 )
-        return dict(_cached_flags) if _cached_flags is not None else dict.fromkeys(KNOWN_FLAGS, False)
+        return dict(_cached) if _cached is not None else off
+
+
+def all_flags() -> Dict[str, bool]:
+    return {name: state.enabled for name, state in _snapshot().items()}
 
 
 def is_enabled(name: str) -> bool:
     if name not in KNOWN_FLAGS:
         return False
     return all_flags()[name]
+
+
+def is_enabled_for(name: str, user_id: Optional[str]) -> bool:
+    if not user_id or name not in KNOWN_FLAGS:
+        return False
+    state = _snapshot()[name]
+    if not state.enabled:
+        return False
+    allowed = state.allowlist
+    return not allowed or str(user_id) in allowed
 
 
 def require_feature(name: str):
@@ -71,7 +100,7 @@ def require_feature(name: str):
 
 
 def _reset_for_tests(client: Optional[object] = None) -> None:
-    global _client, _cached_flags, _next_refresh_at
+    global _client, _cached, _next_refresh_at
     _client = client
-    _cached_flags = None
+    _cached = None
     _next_refresh_at = 0.0

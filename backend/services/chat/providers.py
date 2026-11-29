@@ -91,35 +91,39 @@ def _stored_key_provider_name(provider_name: Optional[str]) -> Optional[str]:
     return None
 
 
-async def _get_saved_provider_key(user_id: Optional[str], provider_name: Optional[str]) -> Optional[str]:
-    """Return a user's validated saved API key for a chat provider, if present."""
+async def _load_saved_provider_key_or_raise(user_id: Optional[str], provider_name: Optional[str]) -> Optional[str]:
     key_provider = _stored_key_provider_name(provider_name)
     if not user_id or not key_provider:
         return None
 
+    from services.supabase_service import SupabaseService
+    from services.encryption import get_encryption_key, decrypt_api_key
+
+    client = SupabaseService.get_client()
+    response = (
+        client.table("user_api_keys")
+        .select("encrypted_key,is_valid")
+        .eq("user_id", user_id)
+        .eq("provider", key_provider)
+        .limit(1)
+        .execute()
+    )
+
+    if not response.data:
+        return None
+
+    row = response.data[0]
+    if row.get("is_valid") is not True:
+        return None
+
+    encryption_key = await get_encryption_key()
+    return decrypt_api_key(row["encrypted_key"], encryption_key)
+
+
+async def _get_saved_provider_key(user_id: Optional[str], provider_name: Optional[str]) -> Optional[str]:
+    """Return a user's validated saved API key for a chat provider, if present."""
     try:
-        from services.supabase_service import SupabaseService
-        from services.encryption import get_encryption_key, decrypt_api_key
-
-        client = SupabaseService.get_client()
-        response = (
-            client.table("user_api_keys")
-            .select("encrypted_key,is_valid")
-            .eq("user_id", user_id)
-            .eq("provider", key_provider)
-            .limit(1)
-            .execute()
-        )
-
-        if not response.data:
-            return None
-
-        row = response.data[0]
-        if row.get("is_valid") is not True:
-            return None
-
-        encryption_key = await get_encryption_key()
-        return decrypt_api_key(row["encrypted_key"], encryption_key)
+        return await _load_saved_provider_key_or_raise(user_id, provider_name)
     except Exception as e:
         print(f"[Chat] Could not load saved key for provider {provider_name}: {e}")
         return None

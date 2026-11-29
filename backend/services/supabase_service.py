@@ -103,6 +103,24 @@ class SupabaseService:
         )
 
     @staticmethod
+    def user_postgrest(access_token: str):
+        """A bare PostgREST client: no GoTrue session that could reset the Authorization header."""
+        from postgrest import SyncPostgrestClient
+
+        if not settings.SUPABASE_URL or not settings.SUPABASE_ANON_KEY or not access_token:
+            raise RuntimeError("user-scoped Supabase reads need SUPABASE_URL, SUPABASE_ANON_KEY and a token")
+        return SyncPostgrestClient(
+            f"{settings.SUPABASE_URL.rstrip('/')}/rest/v1",
+            headers={
+                "apikey": settings.SUPABASE_ANON_KEY,
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+            timeout=10,
+        )
+
+    @staticmethod
     def _auth_options() -> ClientOptions:
         # Auto-refresh would keep refreshing the last stored session from a timer thread.
         return ClientOptions(auto_refresh_token=False, persist_session=False)

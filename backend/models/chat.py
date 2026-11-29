@@ -224,3 +224,16 @@ class IndexImagesResponse(BaseModel):
             }
         }
     }
+
+
+class VideoSummaryRequest(BaseModel):
+    """Run the next bounded step of a video's chat summary (called when the chat panel opens)."""
+    video_hash: str = Field(..., description="Video hash the caller owns")
+    provider: Optional[str] = Field(None, description="Chat provider whose saved key pays for the summary")
+
+
+class VideoSummaryStatus(BaseModel):
+    """Where the summary stands; the panel polls with backoff while it is 'generating'."""
+    status: Literal["generating", "ready", "failed", "skipped"]
+    scenes_done: int = 0
+    scenes_total: int = 0

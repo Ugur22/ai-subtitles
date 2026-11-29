@@ -2,12 +2,14 @@
 Chat and RAG (Retrieval-Augmented Generation) endpoints
 """
 import json
+import time
 from typing import AsyncIterator, Dict, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from middleware.auth import require_auth
+from middleware.quota import check_can_chat
 from models import (
     ChatRequest,
     ChatResponse,
@@ -18,7 +20,10 @@ from models import (
     ProviderModelsResponse,
     TestLLMRequest,
     TestLLMResponse,
+    VideoSummaryRequest,
+    VideoSummaryStatus,
 )
+from services import feature_flags
 from services.image_embedding_service import image_embedding_service
 from services.model_catalog import list_models, reasoning_effort_options
 from services.transcript_embedding_service import transcript_embedding_service
@@ -56,6 +61,7 @@ from services.chat.providers import (
     llm_manager,
 )
 from services.chat.visual_refs import _load_speaker_reference_embedding
+from services.video_summaries import service as video_summaries
 
 
 def _authorize_video(request: Request, video_hash: Optional[str]) -> tuple[str, Dict]:
@@ -142,6 +148,33 @@ async def index_video_for_chat(request: Request, video_hash: str = None) -> Inde
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Failed to index video: {str(e)}")
+
+
+@router.post(
+    "/video_summary/",
+    response_model=VideoSummaryStatus,
+    summary="Advance a video's chat summary",
+    description=(
+        "Runs at most one bounded step of the video's summary tree with the caller's own "
+        "provider key and returns its status. The chat panel calls it on open and polls "
+        "with backoff while the status is 'generating'."
+    ),
+    responses={404: {"model": ErrorResponse, "description": "Not found (or feature off)"}},
+)
+@require_auth
+async def advance_video_summary(request: Request, summary_request: VideoSummaryRequest) -> Dict:
+    started = time.monotonic()
+    caller_id = authenticated_user_id(request)
+    if not feature_flags.is_enabled_for("video_summaries", caller_id):
+        raise HTTPException(status_code=404, detail="Not Found")
+    check_can_chat(getattr(request.state, "profile", None))
+    if not LLM_AVAILABLE:
+        raise HTTPException(status_code=503, detail="LLM features not available")
+    user_id, transcription = _authorize_video(request, summary_request.video_hash)
+    return await video_summaries.run_step(
+        request, user_id, transcription, summary_request.video_hash, summary_request.provider,
+        started=started,
+    )
 
 
 @router.post(

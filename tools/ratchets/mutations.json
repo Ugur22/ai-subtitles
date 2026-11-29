@@ -549,6 +549,60 @@
         "test_025_a_saved_step_releases_the_lease_only_for_its_holder"
       ],
       "why": "a step write from a holder whose lease was taken over must not overwrite the summary"
+    },
+    {
+      "id": "video-summary-read-with-service-key",
+      "file": "backend/services/video_summaries/repository.py",
+      "find": "        with SupabaseService.user_postgrest(access_token) as client:",
+      "replace": "        with SupabaseService.get_client() as client:",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_video_summary_service.py",
+        "-k",
+        "test_read_own_runs_as_the_caller_and_never_with_the_service_key"
+      ],
+      "why": "summary reads must run as the caller so Postgres RLS enforces ownership, never with the service key"
+    },
+    {
+      "id": "video-summary-route-without-owner-check",
+      "file": "backend/routers/chat.py",
+      "find": "    user_id, transcription = _authorize_video(request, summary_request.video_hash)\n    return await video_summaries.run_step(",
+      "replace": "    user_id, transcription = caller_id, {}\n    return await video_summaries.run_step(",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_video_summary_ownership.py",
+        "-k",
+        "test_b_gets_404_for_as_video_before_anything_is_spent"
+      ],
+      "why": "a summary step must not run (or spend the caller's key) for a video the caller does not own"
+    },
+    {
+      "id": "video-summary-flag-ignores-allowlist",
+      "file": "backend/services/feature_flags.py",
+      "find": "    return not allowed or str(user_id) in allowed",
+      "replace": "    return True",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_video_summary_ownership.py",
+        "-k",
+        "test_a_user_outside_the_flag_allowlist_gets_404_before_anything_is_spent"
+      ],
+      "why": "a per-user rollout must keep users outside the flag's allowlist out of the feature"
     }
   ]
 }
