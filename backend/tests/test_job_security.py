@@ -204,6 +204,8 @@ def test_retry_is_atomic_owner_scoped_and_concurrency_checked():
     assert "v_active >= p_user_concurrent_limit" in section
     assert "status = 'failed'" in section
     assert "COALESCE(v_job.retry_count, 0) >= p_max_retries" in section
+    # Only a job whose finalization ran out of retries may be retried past the cap.
+    assert "AND v_job.error_code IS DISTINCT FROM 'finalization_retries_exhausted'" in section
     assert 'rpc("retry_job_secure"' in service
     assert '"p_user_concurrent_limit": limits["max_concurrent_jobs"]' in service
     retry_method = service[service.index("def retry_job("):]
