@@ -1,19 +1,3 @@
-"""POST /api/video_summary/ through the HTTP API of the real app (main.app).
-
-A summary step spends the caller's own provider key on a video, so the route must:
-- answer another user's video exactly like a missing one, before any key lookup,
-  model listing or summary RPC;
-- claim with the authenticated user's id, never one derived from the request, also
-  when both users uploaded the same file (same video_hash);
-- look nonexistent (404) to an authenticated user the per-user flag leaves out,
-  again before anything is looked up or spent.
-
-The fakes come from tests/invariants/test_ownership.py, loaded under their own module
-name as tests/test_ownership_gaps.py does. The saved-key lookup, the model listing and
-the LLM provider are faked at the summary service's edges; the claim goes through the
-real repository into the fake Supabase client, which records every RPC. Add-only.
-"""
-
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -55,7 +39,6 @@ class _FlagClient:
 
 @pytest.fixture
 def summaries(world, monkeypatch):
-    """Flag on for user-a and user-b (an allowlist), both on a plan with chat."""
     from config import settings
     from routers import chat
     from services import feature_flags
@@ -84,8 +67,8 @@ def summaries(world, monkeypatch):
     monkeypatch.setattr(settings, "SUPABASE_ANON_KEY", "anon")
     feature_flags._reset_for_tests(_FlagClient("user-a, user-b"))
     monkeypatch.setattr(chat, "LLM_AVAILABLE", True)
-    monkeypatch.setattr(service, "_load_saved_provider_key", load_key)
-    monkeypatch.setattr(service, "cheap_model", cheap)
+    monkeypatch.setattr(service, "_load_saved_provider_key_or_raise", load_key)
+    monkeypatch.setattr(service, "cheap_model_or_raise", cheap)
     monkeypatch.setattr(service.llm_manager, "get_provider", lambda *a, **k: Provider())
     yield spent
     feature_flags._reset_for_tests()

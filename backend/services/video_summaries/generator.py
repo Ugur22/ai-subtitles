@@ -1,30 +1,48 @@
-"""One bounded generation step over the summary tree.
-
-Tree: {"v": 1, "scenes": [node|None], "acts": [node|None], "episode": node|None},
-node = {"start", "end", "text"}. A step does the next level that has work: up to
-CONCURRENCY scenes, else up to CONCURRENCY acts (once every scene is done), else the
-episode. Whatever finishes before the deadline is kept; the rest is cancelled and
-retried by a later step.
-"""
 import asyncio
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Coroutine, List, NamedTuple, Optional, TypedDict, Union
 
 from services.chat.segments import _format_segment_time
-from services.video_summaries.windows import act_ranges, scene_text
+from services.video_summaries.windows import Scene, act_ranges, scene_text
 
 TREE_VERSION = 1
 CONCURRENCY = 6
 MIN_CALL_SECONDS = 2.0
 
-# (max_tokens, max stored chars, word budget in the prompt)
+
+class Limits(NamedTuple):
+    max_tokens: int
+    max_chars: int
+    words: int
+
+
 LIMITS = {
-    "scene": (600, 1200, 120),
-    "act": (800, 1800, 180),
-    "episode": (1200, 3000, 300),
+    "scene": Limits(max_tokens=600, max_chars=1200, words=120),
+    "act": Limits(max_tokens=800, max_chars=1800, words=180),
+    "episode": Limits(max_tokens=1200, max_chars=3000, words=300),
 }
+
+
+class Node(TypedDict):
+    start: float
+    end: float
+    text: str
+
+
+class Tree(TypedDict):
+    v: int
+    scenes: List[Optional[Node]]
+    acts: List[Optional[Node]]
+    episode: Optional[Node]
+
+
+class Job(NamedTuple):
+    slots: Union[List[Optional[Node]], Tree]
+    key: Union[int, str]
+    call: Coroutine[Any, Any, Node]
+
 
 SYSTEM_PROMPT = (
     "You summarize part of a video transcript so a chat assistant can later answer broad "
@@ -38,28 +56,27 @@ SYSTEM_PROMPT = (
 
 
 class EmptySummaryError(Exception):
-    """The model returned no text; counted as a failed call, never saved as a node."""
+    pass
 
 
 @dataclass
 class StepResult:
-    tree: Dict[str, Any]
-    progressed: bool = False
+    tree: Tree
+    needs_save: bool = False
     done: bool = False
     errors: List[BaseException] = field(default_factory=list)
 
 
-def new_tree(scene_count: int) -> Dict[str, Any]:
-    return {
-        "v": TREE_VERSION,
-        "scenes": [None] * scene_count,
-        "acts": [None] * len(act_ranges(scene_count)),
-        "episode": None,
-    }
+def new_tree(scene_count: int) -> Tree:
+    return Tree(
+        v=TREE_VERSION,
+        scenes=[None] * scene_count,
+        acts=[None] * len(act_ranges(scene_count)),
+        episode=None,
+    )
 
 
-def ensure_tree(saved: Optional[Dict[str, Any]], scene_count: int) -> Dict[str, Any]:
-    """Resume a saved tree if it has this shape; anything else starts over."""
+def ensure_tree(saved: Optional[dict], scene_count: int) -> Tree:
     if (
         isinstance(saved, dict)
         and saved.get("v") == TREE_VERSION
@@ -68,16 +85,16 @@ def ensure_tree(saved: Optional[Dict[str, Any]], scene_count: int) -> Dict[str, 
         and isinstance(saved.get("acts"), list)
         and len(saved["acts"]) == len(act_ranges(scene_count))
     ):
-        return {
-            "v": TREE_VERSION,
-            "scenes": list(saved["scenes"]),
-            "acts": list(saved["acts"]),
-            "episode": saved.get("episode"),
-        }
+        return Tree(
+            v=TREE_VERSION,
+            scenes=list(saved["scenes"]),
+            acts=list(saved["acts"]),
+            episode=saved.get("episode"),
+        )
     return new_tree(scene_count)
 
 
-def scenes_done(tree: Dict[str, Any]) -> int:
+def scenes_done(tree: dict) -> int:
     return sum(1 for node in tree.get("scenes") or [] if node)
 
 
@@ -89,8 +106,7 @@ def _clean(text: Optional[str], max_chars: int) -> str:
     return text
 
 
-def _as_data(material: str) -> str:
-    """Transcript and child summaries can't close or open the <transcript> data block."""
+def _escape_angle_brackets(material: str) -> str:
     return material.replace("<", "\u2039").replace(">", "\u203a")
 
 
@@ -98,7 +114,7 @@ def _range_label(start: float, end: float) -> str:
     return f"{_format_segment_time(start)}-{_format_segment_time(end)}"
 
 
-async def _summarize(provider, kind: str, start: float, end: float, material: str) -> Dict[str, Any]:
+async def _summarize(provider, kind: str, start: float, end: float, material: str) -> Node:
     max_tokens, max_chars, words = LIMITS[kind]
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT.format(words=words)},
@@ -106,30 +122,29 @@ async def _summarize(provider, kind: str, start: float, end: float, material: st
             "role": "user",
             "content": (
                 f"Summarize this {kind} of the video ({_range_label(start, end)}).\n"
-                f"<transcript>\n{_as_data(material)}\n</transcript>"
+                f"<transcript>\n{_escape_angle_brackets(material)}\n</transcript>"
             ),
         },
     ]
     text = _clean(await provider.generate(messages, temperature=0.2, max_tokens=max_tokens), max_chars)
     if not text:
         raise EmptySummaryError(f"empty {kind} summary")
-    return {"start": start, "end": end, "text": text}
+    return Node(start=start, end=end, text=text)
 
 
-def _children_material(nodes: List[Dict[str, Any]]) -> str:
+def _children_material(nodes: List[Node]) -> str:
     return "\n".join(f"[{_range_label(n['start'], n['end'])}] {n['text']}" for n in nodes)
 
 
-def _parent_job(provider, kind: str, children: List[Dict[str, Any]]):
+def _parent_call(provider, kind: str, children: List[Node]) -> Coroutine[Any, Any, Node]:
     return _summarize(provider, kind, children[0]["start"], children[-1]["end"], _children_material(children))
 
 
-def _next_jobs(provider, scenes: List[Dict], tree: Dict[str, Any]) -> List[tuple]:
-    """[(container, key, coroutine)]; each result is stored as container[key]."""
+def _next_jobs(provider, scenes: List[Scene], tree: Tree) -> List[Job]:
     pending_scenes = [i for i, node in enumerate(tree["scenes"]) if not node]
     if pending_scenes:
         return [
-            (tree["scenes"], i, _summarize(
+            Job(tree["scenes"], i, _summarize(
                 provider, "scene", scenes[i]["start"], scenes[i]["end"], scene_text(scenes[i])
             ))
             for i in pending_scenes[:CONCURRENCY]
@@ -138,37 +153,36 @@ def _next_jobs(provider, scenes: List[Dict], tree: Dict[str, Any]) -> List[tuple
     pending_acts = [j for j, node in enumerate(tree["acts"]) if not node]
     if pending_acts:
         return [
-            (tree["acts"], j, _parent_job(provider, "act", [tree["scenes"][i] for i in ranges[j]]))
+            Job(tree["acts"], j, _parent_call(provider, "act", [tree["scenes"][i] for i in ranges[j]]))
             for j in pending_acts[:CONCURRENCY]
         ]
     if not tree["episode"]:
-        return [(tree, "episode", _parent_job(provider, "episode", tree["acts"]))]
+        return [Job(tree, "episode", _parent_call(provider, "episode", tree["acts"]))]
     return []
 
 
-async def run_step(provider, scenes: List[Dict], tree: Dict[str, Any], deadline: float) -> StepResult:
-    """Run the next level's calls until `deadline` (time.monotonic()); never raises for call errors."""
+async def run_step(provider, scenes: List[Scene], tree: Tree, monotonic_deadline: float) -> StepResult:
     result = StepResult(tree=tree)
     if not scenes:
         if not tree.get("episode"):
-            tree["episode"] = {"start": 0.0, "end": 0.0, "text": "This video has no speech to summarize."}
-            result.progressed = True
+            tree["episode"] = Node(start=0.0, end=0.0, text="This video has no speech to summarize.")
+            result.needs_save = True
         result.done = True
         return result
 
     jobs = _next_jobs(provider, scenes, tree)
     if not jobs:
         result.done = True
-        result.progressed = True  # complete tree not yet marked ready
+        result.needs_save = True
         return result
 
-    remaining = deadline - time.monotonic()
+    remaining = monotonic_deadline - time.monotonic()
     if remaining < MIN_CALL_SECONDS:
-        for _container, _key, coro in jobs:
-            coro.close()
+        for job in jobs:
+            job.call.close()
         return result
 
-    tasks = {asyncio.ensure_future(coro): (container, key) for container, key, coro in jobs}
+    tasks = {asyncio.ensure_future(job.call): job for job in jobs}
     try:
         finished, _pending = await asyncio.wait(tasks, timeout=remaining)
     finally:
@@ -183,8 +197,8 @@ async def run_step(provider, scenes: List[Dict], tree: Dict[str, Any], deadline:
         if error is not None:
             result.errors.append(error)
             continue
-        container, key = tasks[task]
-        container[key] = task.result()
-        result.progressed = True
+        job = tasks[task]
+        job.slots[job.key] = task.result()
+        result.needs_save = True
     result.done = bool(tree.get("episode"))
     return result

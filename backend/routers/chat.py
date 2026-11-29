@@ -165,7 +165,6 @@ async def index_video_for_chat(request: Request, video_hash: str = None) -> Inde
 async def advance_video_summary(request: Request, summary_request: VideoSummaryRequest) -> Dict:
     started = time.monotonic()
     caller_id = authenticated_user_id(request)
-    # Per-user flag, checked after auth: a disabled feature looks like a missing route.
     if not feature_flags.is_enabled_for("video_summaries", caller_id):
         raise HTTPException(status_code=404, detail="Not Found")
     check_can_chat(getattr(request.state, "profile", None))

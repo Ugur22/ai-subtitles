@@ -1,17 +1,12 @@
-"""video_summaries access (migration 025).
-
-Writes go through the service-role SECURITY DEFINER functions, fenced by the step
-lease token. Reads of the summary run as the caller (anon key + their JWT), so
-Postgres RLS (`select_own`) decides what they get, not the service key.
-"""
 from typing import Any, Dict, NamedTuple, Optional
 
+import httpx
 from fastapi import Request
+from postgrest.exceptions import APIError
 
 from services.supabase_service import SupabaseService
 
-# Only the columns `authenticated` may SELECT (column-level grant in 025); select("*") is refused.
-READ_COLUMNS = "user_id,video_hash,status,source_fingerprint,provider,model,attempt_count,error_code,summary,updated_at"
+AUTHENTICATED_READABLE_COLUMNS = "user_id,video_hash,status,source_fingerprint,provider,model,attempt_count,error_code,summary,updated_at"
 
 
 class Claim(NamedTuple):
@@ -38,7 +33,6 @@ def claim(user_id: str, video_hash: str, fingerprint: str, provider: str, model:
 
 
 def _fenced(name: str, user_id: str, video_hash: str, token: str, **extra: Any) -> bool:
-    """A write that only lands while `token` still holds the lease (False otherwise)."""
     params = {"p_user_id": user_id, "p_video_hash": video_hash, "p_claim_token": token}
     params.update({f"p_{key}": value for key, value in extra.items()})
     return _rpc(name, params) is True
@@ -57,7 +51,6 @@ def fail(user_id: str, video_hash: str, token: str, error_code: str, error: str)
 
 
 def request_access_token(request: Request) -> Optional[str]:
-    """The caller's JWT, as require_auth validated it (a refreshed one wins)."""
     from middleware.auth import _get_token_from_request
 
     refreshed = getattr(request.state, "refreshed_tokens", None) or {}
@@ -65,26 +58,20 @@ def request_access_token(request: Request) -> Optional[str]:
 
 
 def read_own(user_id: str, video_hash: str, access_token: Optional[str]) -> Optional[Dict[str, Any]]:
-    """The caller's summary row through RLS, or None (missing, unavailable, expired JWT)."""
     if not access_token:
         return None
     try:
         with SupabaseService.user_postgrest(access_token) as client:
             response = (
                 client.from_("video_summaries")
-                .select(READ_COLUMNS)
+                .select(AUTHENTICATED_READABLE_COLUMNS)
                 .eq("user_id", user_id)
                 .eq("video_hash", video_hash)
                 .limit(1)
                 .execute()
             )
-    except Exception as e:
-        # An expired JWT (401) or a missing anon key means "no summary": chat falls back.
+    except (APIError, httpx.HTTPError, RuntimeError) as e:
         print(f"[VideoSummaries] RLS read unavailable: {type(e).__name__}")
         return None
     rows = response.data or []
-    row = rows[0] if rows else None
-    # RLS already limits rows to auth.uid(); a row for anyone else means a misconfigured policy.
-    if row and str(row.get("user_id")) != str(user_id):
-        return None
-    return row
+    return rows[0] if rows else None

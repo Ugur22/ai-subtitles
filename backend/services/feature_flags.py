@@ -4,16 +4,11 @@ Server-side feature flags backed by Flagsmith.
 The backend is the only Flagsmith client: the browser reads flags from
 GET /api/features, so a hidden feature cannot be re-enabled from DevTools.
 Unknown flags and failures before the first successful fetch mean "disabled".
-
-Per-user rollout without sending user data to Flagsmith: `is_enabled_for` also reads
-the flag's value from the same cached environment flags. An empty value means "on
-for everyone"; otherwise the value is a comma- or newline-separated allowlist of
-user ids. No identity calls are made.
 """
 import logging
 import threading
 import time
-from typing import Dict, FrozenSet, Optional, Tuple
+from typing import Dict, FrozenSet, NamedTuple, Optional
 
 from fastapi import HTTPException
 
@@ -29,8 +24,12 @@ FLAG_CACHE_SECONDS = 900
 
 _client = None
 _client_lock = threading.Lock()
-# name -> (enabled, allowlist of user ids); None until the first successful fetch.
-_cached: Optional[Dict[str, Tuple[bool, FrozenSet[str]]]] = None
+class FlagState(NamedTuple):
+    enabled: bool
+    allowlist: FrozenSet[str]
+
+
+_cached: Optional[Dict[str, FlagState]] = None
 _next_refresh_at = 0.0
 
 
@@ -40,9 +39,9 @@ def _allowlist(value: object) -> FrozenSet[str]:
     return frozenset(part.strip() for part in str(value).replace("\n", ",").split(",") if part.strip())
 
 
-def _snapshot() -> Dict[str, Tuple[bool, FrozenSet[str]]]:
+def _snapshot() -> Dict[str, FlagState]:
     global _client, _cached, _next_refresh_at
-    off = dict.fromkeys(KNOWN_FLAGS, (False, frozenset()))
+    off = dict.fromkeys(KNOWN_FLAGS, FlagState(False, frozenset()))
     if not settings.FLAGSMITH_SERVER_KEY:
         return off
     with _client_lock:
@@ -54,7 +53,7 @@ def _snapshot() -> Dict[str, Tuple[bool, FrozenSet[str]]]:
                     _client = Flagsmith(environment_key=settings.FLAGSMITH_SERVER_KEY)
                 flags = _client.get_environment_flags()
                 _cached = {
-                    name: (bool(flags.is_feature_enabled(name)), _allowlist(flags.get_feature_value(name)))
+                    name: FlagState(bool(flags.is_feature_enabled(name)), _allowlist(flags.get_feature_value(name)))
                     for name in KNOWN_FLAGS
                 }
                 _next_refresh_at = time.monotonic() + FLAG_CACHE_SECONDS
@@ -69,7 +68,7 @@ def _snapshot() -> Dict[str, Tuple[bool, FrozenSet[str]]]:
 
 
 def all_flags() -> Dict[str, bool]:
-    return {name: enabled for name, (enabled, _allowed) in _snapshot().items()}
+    return {name: state.enabled for name, state in _snapshot().items()}
 
 
 def is_enabled(name: str) -> bool:
@@ -79,12 +78,12 @@ def is_enabled(name: str) -> bool:
 
 
 def is_enabled_for(name: str, user_id: Optional[str]) -> bool:
-    """The flag is on and, if its value lists user ids, `user_id` is one of them."""
     if not user_id or name not in KNOWN_FLAGS:
         return False
-    enabled, allowed = _snapshot()[name]
-    if not enabled:
+    state = _snapshot()[name]
+    if not state.enabled:
         return False
+    allowed = state.allowlist
     return not allowed or str(user_id) in allowed
 
 

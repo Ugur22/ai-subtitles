@@ -178,8 +178,6 @@ class Settings(BaseSettings):
     # Supabase Configuration
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_KEY: str = ""
-    # Public anon key, used only with a caller's own JWT so Postgres RLS decides
-    # what they may read (video_summaries). Unset = those reads are unavailable.
     SUPABASE_ANON_KEY: str = ""
 
     # App Password Protection

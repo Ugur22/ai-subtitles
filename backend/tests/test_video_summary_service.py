@@ -1,8 +1,3 @@
-"""One summary step per request: what is spent, claimed, saved, released or failed.
-
-The repository (Supabase RPCs), the saved-key lookup, the model listing and the
-provider are faked; the RLS read path and its real headers are pinned at the end.
-"""
 import asyncio
 from types import SimpleNamespace
 
@@ -64,8 +59,8 @@ def env(monkeypatch):
             return result() if callable(result) else result
         return fn
 
-    monkeypatch.setattr(service, "_load_saved_provider_key", load_key)
-    monkeypatch.setattr(service, "cheap_model", cheap)
+    monkeypatch.setattr(service, "_load_saved_provider_key_or_raise", load_key)
+    monkeypatch.setattr(service, "cheap_model_or_raise", cheap)
     monkeypatch.setattr(service.llm_manager, "get_provider", get_provider)
     monkeypatch.setattr(repository, "claim", record("claim", lambda: state.claim))
     monkeypatch.setattr(repository, "save_step", record("save", True))
@@ -170,9 +165,6 @@ def test_a_save_that_lost_its_lease_reports_generating(env, monkeypatch):
     assert run()["status"] == "generating"
 
 
-# --- RLS read path -----------------------------------------------------------
-
-
 class FakePostgrest:
     def __init__(self, rows):
         self.rows, self.filters, self.columns, self.table = rows, [], None, None
@@ -237,14 +229,6 @@ def test_read_own_without_a_token_or_on_an_expired_jwt_is_none(monkeypatch):
     assert repository.read_own(USER, HASH, "old-jwt") is None
 
 
-def test_read_own_drops_a_row_of_another_user(monkeypatch):
-    from services.supabase_service import SupabaseService
-
-    monkeypatch.setattr(SupabaseService, "user_postgrest",
-                        staticmethod(lambda token: FakePostgrest([{"user_id": "user-b", "summary": {}}])))
-    assert repository.read_own(USER, HASH, "jwt-of-a") is None
-
-
 def test_the_access_token_is_the_refreshed_one_when_present():
     fresh = SimpleNamespace(state=SimpleNamespace(refreshed_tokens={"access_token": "new"}), cookies={"auth_token": "old"},
                             headers={})
@@ -291,7 +275,7 @@ def test_key_version_does_not_depend_on_server_secrets(monkeypatch):
     monkeypatch.setattr(settings, "SUPABASE_SERVICE_KEY", "rotated")
     assert service.key_version(USER, "sk-user") == first
     assert service.key_version(USER, "sk-other") != first
-    assert service.key_version("user-b", "sk-user") != first  # not comparable across users
+    assert service.key_version("user-b", "sk-user") != first
 
 
 def test_a_cancel_while_saving_releases_the_lease(env, monkeypatch):

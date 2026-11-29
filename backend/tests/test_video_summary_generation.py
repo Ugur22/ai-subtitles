@@ -1,4 +1,3 @@
-"""Summary tree building: windows, fingerprint, cheap-model choice and one bounded step."""
 import asyncio
 import time
 
@@ -47,7 +46,7 @@ def test_fingerprint_changes_with_text_timing_and_a_speaker_rename():
 
 @pytest.mark.parametrize("provider,listed,expected", [
     ("openai", ["gpt-5", "gpt-5-mini", "gpt-4o-mini", "gpt-4.1-mini"], "gpt-4.1-mini"),
-    ("openai", ["gpt-5", "gpt-5-nano"], "gpt-5.6-terra"),  # reasoning-only listing -> default
+    ("openai", ["gpt-5", "gpt-5-nano"], "gpt-5.6-terra"),
     ("anthropic", ["claude-sonnet-5-5", "claude-haiku-5-5-20261001"], "claude-haiku-5-5-20261001"),
     ("xai", ["grok-code-fast-1", "grok-4.7"], "default-model"),
     ("groq", ["llama-3.1-8b-instant", "llama-3.3-70b"], "llama-3.1-8b-instant"),
@@ -83,13 +82,13 @@ def step(provider, scene_list, tree, seconds=5.0):
 
 
 def test_a_full_tree_takes_scene_act_and_episode_steps():
-    s = scenes(9)  # 9 scenes -> 2 scene steps, 1 act step (3 acts), 1 episode step
+    s = scenes(9)
     tree = generator.new_tree(len(s))
     provider = FakeProvider()
     levels = []
     while True:
         result = step(provider, s, tree)
-        assert result.progressed and not result.errors
+        assert result.needs_save and not result.errors
         levels.append((generator.scenes_done(tree), sum(1 for a in tree["acts"] if a), bool(tree["episode"])))
         if result.done:
             break
@@ -117,7 +116,7 @@ def test_the_deadline_keeps_finished_scenes_and_cancels_the_rest():
     s = scenes(6)
     tree = generator.new_tree(len(s))
     result = step(FakeProvider(per_call=per_call), s, tree, seconds=2.5)
-    assert result.progressed and not result.done
+    assert result.needs_save and not result.done
     assert generator.scenes_done(tree) == 2
     assert sorted(cancelled) == [3, 4, 5, 6]
 
@@ -126,11 +125,11 @@ def test_empty_replies_and_errors_are_never_saved_as_nodes():
     s = scenes(2)
     tree = generator.new_tree(len(s))
     result = step(FakeProvider(reply="   "), s, tree)
-    assert not result.progressed and isinstance(result.errors[0], generator.EmptySummaryError)
+    assert not result.needs_save and isinstance(result.errors[0], generator.EmptySummaryError)
     assert generator.scenes_done(tree) == 0
 
     result = step(FakeProvider(error=RuntimeError("HTTP 429 rate limit")), s, tree)
-    assert not result.progressed and len(result.errors) == 2
+    assert not result.needs_save and len(result.errors) == 2
 
 
 def test_node_text_is_plain_and_bounded():
@@ -139,14 +138,14 @@ def test_node_text_is_plain_and_bounded():
     step(FakeProvider(reply="<b>Berlin</b> " + "word " * 2000), s, tree)
     text = tree["scenes"][0]["text"]
     assert "<b>" not in text and text.startswith("Berlin word")
-    assert len(text) <= generator.LIMITS["scene"][1] + 4
+    assert len(text) <= generator.LIMITS["scene"].max_chars + 4
 
 
 def test_a_video_without_speech_is_done_without_calls():
     provider = FakeProvider()
     tree = generator.new_tree(0)
     result = step(provider, [], tree)
-    assert result.done and result.progressed and provider.calls == []
+    assert result.done and result.needs_save and provider.calls == []
 
 
 def test_a_saved_tree_of_another_shape_starts_over():

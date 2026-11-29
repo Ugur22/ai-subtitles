@@ -9,7 +9,6 @@ from config import settings
 from services import feature_flags
 from services.feature_flags import all_flags, is_enabled, require_feature
 
-# The mechanism is tested with stand-in names; the real ones are captured before the fixture swaps them.
 PRODUCTION_FLAGS = feature_flags.KNOWN_FLAGS
 TEST_FLAGS = ("alpha", "beta")
 
@@ -231,7 +230,7 @@ def test_an_enabled_flag_without_a_value_is_on_for_every_user():
 
     feature_flags._reset_for_tests(_ValuedClient(enabled={"alpha"}, values={"alpha": ""}))
     assert is_enabled_for("alpha", "user-b") is True
-    feature_flags._reset_for_tests(_FakeClient(enabled={"alpha"}))  # SDK without values
+    feature_flags._reset_for_tests(_FakeClient(enabled={"alpha"}))
     assert is_enabled_for("alpha", "user-b") is True
 
 

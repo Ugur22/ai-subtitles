@@ -104,13 +104,7 @@ class SupabaseService:
 
     @staticmethod
     def user_postgrest(access_token: str):
-        """A PostgREST client that runs as the caller (anon key + their JWT), so RLS applies.
-
-        For tables whose reads must be enforced by Postgres, not by the service key
-        (video_summaries). A bare PostgREST client: no GoTrue session that could reset
-        the Authorization header, nothing shared between requests. Close it after use
-        (`with SupabaseService.user_postgrest(token) as client:`).
-        """
+        """A bare PostgREST client: no GoTrue session that could reset the Authorization header."""
         from postgrest import SyncPostgrestClient
 
         if not settings.SUPABASE_URL or not settings.SUPABASE_ANON_KEY or not access_token:

@@ -91,8 +91,7 @@ def _stored_key_provider_name(provider_name: Optional[str]) -> Optional[str]:
     return None
 
 
-async def _load_saved_provider_key(user_id: Optional[str], provider_name: Optional[str]) -> Optional[str]:
-    """Like _get_saved_provider_key, but a failed lookup raises instead of looking like "no key"."""
+async def _load_saved_provider_key_or_raise(user_id: Optional[str], provider_name: Optional[str]) -> Optional[str]:
     key_provider = _stored_key_provider_name(provider_name)
     if not user_id or not key_provider:
         return None
@@ -124,7 +123,7 @@ async def _load_saved_provider_key(user_id: Optional[str], provider_name: Option
 async def _get_saved_provider_key(user_id: Optional[str], provider_name: Optional[str]) -> Optional[str]:
     """Return a user's validated saved API key for a chat provider, if present."""
     try:
-        return await _load_saved_provider_key(user_id, provider_name)
+        return await _load_saved_provider_key_or_raise(user_id, provider_name)
     except Exception as e:
         print(f"[Chat] Could not load saved key for provider {provider_name}: {e}")
         return None
