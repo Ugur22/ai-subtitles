@@ -42,8 +42,16 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[]' > "$RUNNER_TEMP/files.jsonl"
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --jq '.[]' | jq -s . > "$RUNNER_TEMP/reviews.json"
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '{title, body}' > "$RUNNER_TEMP/pr.json"
+          # Agents may append mutation controls; the judge compares main's copy (this checkout) with the head's,
+          # fetched as data. If the fetch fails the file is missing and the judge fails closed.
+          mutations=tools/ratchets/mutations.json
+          if jq -e --arg m "$mutations" 'select(.filename == $m)' "$RUNNER_TEMP/files.jsonl" > /dev/null; then
+            gh api -H "Accept: application/vnd.github.raw" \
+              "repos/$GITHUB_REPOSITORY/contents/$mutations?ref=$HEAD_SHA" > "$RUNNER_TEMP/head-mutations.json" \
+              || rm -f "$RUNNER_TEMP/head-mutations.json"
+          fi
           if out=$(python3 -I tools/policy/check_pr.py "$RUNNER_TEMP/files.jsonl" "$RUNNER_TEMP/reviews.json" \
-              "$AUTHOR" "$HEAD_SHA" "$RUNNER_TEMP/pr.json"); then
+              "$AUTHOR" "$HEAD_SHA" "$RUNNER_TEMP/pr.json" "$mutations" "$RUNNER_TEMP/head-mutations.json"); then
             state=success; desc="trusted policy from $(git rev-parse --short HEAD)"
           else
             state=failure; desc=$(printf '%s\n' "$out" | head -1)
