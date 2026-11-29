@@ -513,6 +513,42 @@
         "test_agent_may_not_change_drop_or_reorder_existing_controls"
       ],
       "why": "an agent PR must not change, drop or reorder an existing mutation control"
+    },
+    {
+      "id": "video-summary-claim-without-owner-job",
+      "file": "backend/sql/migrations/025_video_summaries.sql",
+      "find": "  IF NOT EXISTS (\n    SELECT 1 FROM jobs j WHERE j.user_id = p_user_id AND j.video_hash = p_video_hash\n  ) THEN",
+      "replace": "  IF FALSE THEN",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_job_migration_rollbacks.py",
+        "-k",
+        "test_025_claim_requires_a_job_of_the_same_user_under_the_delete_lock"
+      ],
+      "why": "a summary row may only be claimed for a video the same user has a job for, under the delete's per-user lock"
+    },
+    {
+      "id": "video-summary-save-without-lease-fence",
+      "file": "backend/sql/migrations/025_video_summaries.sql",
+      "find": "      claim_token = NULL, claimed_at = NULL, step_claims = 0, updated_at = now()\n  WHERE s.user_id = p_user_id AND s.video_hash = p_video_hash\n    AND s.claim_token = p_claim_token AND s.status = 'generating';",
+      "replace": "      claim_token = NULL, claimed_at = NULL, step_claims = 0, updated_at = now()\n  WHERE s.user_id = p_user_id AND s.video_hash = p_video_hash;",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_job_migration_rollbacks.py",
+        "-k",
+        "test_025_a_saved_step_releases_the_lease_only_for_its_holder"
+      ],
+      "why": "a step write from a holder whose lease was taken over must not overwrite the summary"
     }
   ]
 }
