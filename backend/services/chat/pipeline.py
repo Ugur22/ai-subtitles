@@ -12,6 +12,7 @@ from fastapi import Request
 
 from models import ChatRequest
 from services.transcript_embedding_service import transcript_embedding_service
+from services.chat.agent import augment as augment_with_summaries
 from services.chat.audio_retrieval import _retrieve_audio_context
 from services.chat.comparison.handler import _handle_person_comparison
 from services.chat.comparison.intent import _detect_comparison_intent
@@ -81,6 +82,8 @@ class Retrieved:
     visual_query_variants: list
     audio_context: str
     audio_sources: list
+    overview_context: str = ""
+    tool_calls: list = field(default_factory=list)
 
     @property
     def all_sources(self) -> list:
@@ -94,6 +97,7 @@ class Prepared:
     image_paths: list
     use_images: bool
     text_only_with_images: bool
+    retrieved: Optional[Retrieved] = None
 
 
 def phase(name: str, label: str) -> Dict[str, str]:
@@ -271,6 +275,11 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
 async def prepare_generation(ctx: ChatContext, retrieved: Retrieved) -> AsyncIterator[Union[dict, Prepared]]:
     req = ctx.chat_request
     provider = await _get_chat_provider(ctx.request, ctx.provider_name, req.model, req.reasoning_effort)
+    async for item in augment_with_summaries(ctx, provider, retrieved):
+        if isinstance(item, dict):
+            yield item
+        else:
+            retrieved = item
     provider_supports_vision = provider.supports_vision()
     has_screenshots = ctx.include_visuals and bool(retrieved.image_paths)
 
@@ -306,6 +315,7 @@ async def prepare_generation(ctx: ChatContext, retrieved: Retrieved) -> AsyncIte
         has_images=use_images,
         custom_instructions=req.custom_instructions,
         conversation_history=req.conversation_history,
+        overview_context=retrieved.overview_context,
     )
     yield Prepared(
         provider=provider,
@@ -313,6 +323,7 @@ async def prepare_generation(ctx: ChatContext, retrieved: Retrieved) -> AsyncIte
         image_paths=retrieved.image_paths,
         use_images=use_images,
         text_only_with_images=has_screenshots and not provider_supports_vision,
+        retrieved=retrieved,
     )
 
 

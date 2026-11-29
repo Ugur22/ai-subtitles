@@ -603,6 +603,60 @@
         "test_a_user_outside_the_flag_allowlist_gets_404_before_anything_is_spent"
       ],
       "why": "a per-user rollout must keep users outside the flag's allowlist out of the feature"
+    },
+    {
+      "id": "chat-summary-used-before-ready",
+      "file": "backend/services/chat/agent.py",
+      "find": "    if not row or row.get(\"status\") != \"ready\":",
+      "replace": "    if not row:",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_chat_summary_ownership.py",
+        "-k",
+        "test_a_summary_that_is_not_ready_is_never_used"
+      ],
+      "why": "chat must only use a finished summary, never a partial tree that is still being generated"
+    },
+    {
+      "id": "chat-summary-ignores-stale-fingerprint",
+      "file": "backend/services/chat/agent.py",
+      "find": "    if row.get(\"source_fingerprint\") != fingerprint(segments):",
+      "replace": "    if False:",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_chat_summary_ownership.py",
+        "-k",
+        "test_a_summary_of_an_older_transcript_is_never_used"
+      ],
+      "why": "a summary of an older transcript (re-transcribed, edited, speakers renamed) must not be shown as current"
+    },
+    {
+      "id": "chat-summary-read-with-another-token",
+      "file": "backend/services/chat/agent.py",
+      "find": "    token = repository.request_access_token(ctx.request)",
+      "replace": "    token = \"jwt-b\"",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_chat_summary_ownership.py",
+        "-k",
+        "test_a_sees_only_their_own_summary_of_a_shared_file"
+      ],
+      "why": "the summary read must run with the caller's own JWT so RLS returns only their row"
     }
   ]
 }
