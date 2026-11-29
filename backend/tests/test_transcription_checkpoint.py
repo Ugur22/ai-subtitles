@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from checkpoint_fakes import FakeCache
+from sql_migrations import live_function
 from config import settings
 from middleware import quota
 from services import job_queue_service
@@ -218,8 +219,7 @@ def test_long_files_log_a_warning_but_tier_caps_are_unchanged(monkeypatch, capsy
 
 def test_continuation_migration_contract():
     migration = (BACKEND / "sql/migrations/018_job_continuations.sql").read_text(encoding="utf-8")
-    requeue = migration[migration.index("FUNCTION requeue_job_for_continuation"):]
-    requeue = requeue[:requeue.index("CREATE OR REPLACE FUNCTION claim_job")]
+    requeue = live_function("requeue_job_for_continuation")
 
     assert "continuation_count INTEGER NOT NULL DEFAULT 0" in migration
     assert "pg_advisory_xact_lock(hashtextextended(v_user_id::text, 0))" in requeue
@@ -229,7 +229,7 @@ def test_continuation_migration_contract():
     handover = requeue[requeue.index("status = 'pending', stage = 'continuing'"):]
     assert "quota_reserved_seconds" not in handover
     assert "retry_count" not in requeue
-    assert "continuation_count = 0" in migration[migration.index("FUNCTION retry_job_secure"):]
+    assert "continuation_count = 0" in live_function("retry_job_secure")
     assert "FROM PUBLIC, anon, authenticated" in migration
     assert "TO service_role" in migration
 
