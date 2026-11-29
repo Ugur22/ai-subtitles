@@ -613,7 +613,6 @@ backend/
 │   ├── speaker_service.py         # Speaker diarization
 │   ├── translation_service.py     # MarianMT translation
 │   ├── subtitle_service.py        # SRT/VTT generation
-│   ├── summarization_service.py   # AI summarization
 │   ├── audio_analysis_service.py  # PANNs audio event detection
 │   ├── gcs_service.py             # Google Cloud Storage
 │   ├── job_queue_service.py       # Supabase job management

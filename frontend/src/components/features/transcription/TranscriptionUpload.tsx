@@ -133,8 +133,6 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
     showTranslation,
   });
 
-
-
   // Computed values
   const isTranscribing = backgroundJobSubmit.isSubmitting;
 
