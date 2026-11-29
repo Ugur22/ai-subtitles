@@ -1,5 +1,6 @@
 import ast
 from pathlib import Path
+from sql_migrations import live_function
 
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -39,16 +40,12 @@ def test_visual_rows_are_safely_backfilled_and_owner_scoped():
 
 
 def test_same_hash_search_and_face_matching_require_the_owner():
-    sql = _read("sql/migrations/009_owner_scoped_visual_embeddings.sql")
-
-    image_search = sql[sql.index("CREATE OR REPLACE FUNCTION search_images_by_embedding"):]
-    image_search = image_search[:image_search.index("CREATE OR REPLACE FUNCTION match_faces")]
+    image_search = live_function("search_images_by_embedding")
     assert "p_user_id UUID" in image_search
     assert "ie.user_id = p_user_id" in image_search
     assert "ie.video_hash = target_video_hash" in image_search
 
-    face_search = sql[sql.index("CREATE OR REPLACE FUNCTION match_faces_by_embedding"):]
-    face_search = face_search[:face_search.index("CREATE OR REPLACE FUNCTION videos_missing")]
+    face_search = live_function("match_faces_by_embedding")
     assert "p_user_id UUID" in face_search
     assert "ifp.user_id = p_user_id" in face_search
     assert "ifp.video_hash = target_video_hash" in face_search
@@ -98,8 +95,7 @@ def test_legacy_visual_rpcs_are_dropped_and_replacements_are_service_only():
         "match_faces_by_embedding": "UUID, TEXT, vector, DOUBLE PRECISION, INTEGER",
     }
     for function_name, signature in signatures.items():
-        function = sql[sql.index(f"CREATE OR REPLACE FUNCTION {function_name}"):]
-        function = function[:function.index("$$;", function.index("AS $$")) + 3]
+        function = live_function(function_name)
         assert "p_user_id UUID" in function
         assert f"REVOKE ALL ON FUNCTION {function_name}({signature}) FROM PUBLIC, authenticated" in sql
         assert f"GRANT EXECUTE ON FUNCTION {function_name}({signature}) TO service_role" in sql

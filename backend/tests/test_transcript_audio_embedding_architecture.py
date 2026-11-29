@@ -1,4 +1,5 @@
 from pathlib import Path
+from sql_migrations import live_function
 
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -25,15 +26,12 @@ def test_transcript_and_audio_tables_are_owner_scoped_from_creation():
 
 
 def test_transcript_and_audio_search_require_the_owner():
-    sql = _read("sql/migrations/010_owner_scoped_transcript_audio_embeddings.sql")
-
-    transcript_search = sql[sql.index("CREATE OR REPLACE FUNCTION search_transcript_chunks_by_embedding"):]
-    transcript_search = transcript_search[:transcript_search.index("CREATE OR REPLACE FUNCTION search_audio_events")]
+    transcript_search = live_function("search_transcript_chunks_by_embedding")
     assert "p_user_id UUID" in transcript_search
     assert "te.user_id = p_user_id" in transcript_search
     assert "te.video_hash = target_video_hash" in transcript_search
 
-    audio_search = sql[sql.index("CREATE OR REPLACE FUNCTION search_audio_events_by_embedding"):]
+    audio_search = live_function("search_audio_events_by_embedding")
     assert "p_user_id UUID" in audio_search
     assert "ae.user_id = p_user_id" in audio_search
     assert "ae.video_hash = target_video_hash" in audio_search
@@ -76,8 +74,7 @@ def test_transcript_audio_migration_drops_old_overloads_and_locks_grants():
         "search_audio_events_by_embedding": "UUID, vector, TEXT, INTEGER",
     }
     for function_name, signature in signatures.items():
-        function = sql[sql.index(f"CREATE OR REPLACE FUNCTION {function_name}"):]
-        function = function[:function.index("$$;", function.index("AS $$")) + 3]
+        function = live_function(function_name)
         assert "p_user_id UUID" in function
         assert f"REVOKE ALL ON FUNCTION {function_name}({signature}) FROM PUBLIC, authenticated" in sql
         assert f"GRANT EXECUTE ON FUNCTION {function_name}({signature}) TO service_role" in sql

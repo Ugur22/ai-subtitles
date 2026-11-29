@@ -9,6 +9,7 @@ import pytest
 
 from services import job_queue_service
 from services.job_queue_service import JobQueueService, MAX_RETRIES
+from sql_migrations import live_function
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -313,9 +314,8 @@ def test_sigterm_is_a_timeout_and_sigint_is_a_cancel(worker_main, monkeypatch):
 
 def test_timeout_migration_contract():
     migration = (BACKEND / "sql/migrations/019_worker_timeout_retry.sql").read_text(encoding="utf-8")
-    timeout = migration[migration.index("FUNCTION timeout_job_secure"):]
-    timeout = timeout[:timeout.index("CREATE OR REPLACE FUNCTION auto_retry_timed_out_job")]
-    retry = migration[migration.index("FUNCTION auto_retry_timed_out_job"):]
+    timeout = live_function("timeout_job_secure")
+    retry = live_function("auto_retry_timed_out_job")
 
     assert "v_job.status <> 'processing'" in timeout
     assert "error_code = 'worker_timeout'" in timeout
