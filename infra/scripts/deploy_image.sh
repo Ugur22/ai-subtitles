@@ -38,6 +38,13 @@ REGION="us-central1"
 SERVICE_NAME="ai-subs-backend"
 WORKER_JOB_NAME="ai-subs-worker"
 IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/ai-subs-repo/ai-subs-backend"
+# BuildKit registry layer cache (backend/cloudbuild.yaml). Its own package, because the cleanup
+# policy keeps the newest versions per package: inside IMAGE_REPO it would take a rollback slot.
+CACHE_REF="${REGION}-docker.pkg.dev/${PROJECT_ID}/ai-subs-repo/ai-subs-backend-buildcache:latest"
+# Tags that the cleanup policy always keeps (tag prefix "deployed", infra/terraform/artifact_registry.tf),
+# so A/B and -dirty builds can't push the running image or its rollback target out of the keep window.
+DEPLOYED_TAG="deployed"
+DEPLOYED_PREV_TAG="deployed-prev"
 # Least-privilege runtime identities, created by infra/terraform/iam.tf.
 API_SERVICE_ACCOUNT="ai-subs-api@${PROJECT_ID}.iam.gserviceaccount.com"
 WORKER_SERVICE_ACCOUNT="ai-subs-worker@${PROJECT_ID}.iam.gserviceaccount.com"
@@ -213,21 +220,7 @@ build_and_push() {
         return
     fi
 
-    # Layer cache: the image the Service runs now. A missing image only costs a cold build.
-    local cache_from
-    cache_from=$(gcloud run services describe "${SERVICE_NAME}" \
-        --region="${REGION}" --project="${PROJECT_ID}" \
-        --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || true)
-    cache_from="${cache_from:-${IMAGE_REF}}"
-    # Also the newest pushed image: a build that never reached the Service (an A/B
-    # job image, or a deploy that failed after the build) would otherwise be ignored,
-    # and a follow-up one-line requirements fix would rebuild every layer cold.
-    local cache_from_newest
-    cache_from_newest=$(gcloud artifacts docker images list "${IMAGE_REPO}" \
-        --project="${PROJECT_ID}" --sort-by=~CREATE_TIME --limit=1 \
-        --format='value[separator=@](package,version)' 2>/dev/null || true)
-    cache_from_newest="${cache_from_newest:-${cache_from}}"
-    print_info "Layer cache from ${cache_from} and ${cache_from_newest}"
+    print_info "Layer cache: ${CACHE_REF}"
 
     if gcloud builds submit "${BACKEND_DIR}" \
         --config="${BACKEND_DIR}/cloudbuild.yaml" \
@@ -236,7 +229,7 @@ build_and_push() {
         --service-account="projects/${PROJECT_ID}/serviceAccounts/${DEPLOYER_SERVICE_ACCOUNT}" \
         --gcs-source-staging-dir="${BUILD_STAGING_BUCKET}/source" \
         --gcs-log-dir="${BUILD_STAGING_BUCKET}/logs" \
-        --substitutions="_IMAGE=${IMAGE_REF},_CACHE_FROM=${cache_from},_CACHE_FROM_NEWEST=${cache_from_newest}"; then
+        --substitutions="_IMAGE=${IMAGE_REF},_CACHE=${CACHE_REF}"; then
         print_info "Image built and pushed"
     else
         print_error "Failed to build and push ${IMAGE_REF}"
@@ -301,6 +294,34 @@ deploy_worker_job() {
     else
         print_error "Worker Job deployment failed"
         exit 1
+    fi
+}
+
+# Moves :deployed to this image and the previous one to :deployed-prev. Runs after a successful
+# deploy, rollbacks (--tag) included. A failure here only warns: the deploy itself succeeded.
+tag_deployed_image() {
+    print_step "Tagging ${IMAGE_REF} as :${DEPLOYED_TAG}..."
+    local previous current
+    previous=$(gcloud artifacts docker images describe "${IMAGE_REPO}:${DEPLOYED_TAG}" \
+        --project="${PROJECT_ID}" --format="value(image_summary.digest)" 2>/dev/null || true)
+    current=$(gcloud artifacts docker images describe "${IMAGE_REF}" \
+        --project="${PROJECT_ID}" --format="value(image_summary.digest)" 2>/dev/null || true)
+    # A redeploy of the same image must not move :deployed-prev off the real rollback target.
+    if [ -n "${previous}" ] && [ "${previous}" != "${current}" ]; then
+        gcloud artifacts docker tags add "${IMAGE_REPO}@${previous}" \
+            "${IMAGE_REPO}:${DEPLOYED_PREV_TAG}" --project="${PROJECT_ID}" --quiet \
+            || tag_warning "Could not tag the previous image as :${DEPLOYED_PREV_TAG}"
+    fi
+    gcloud artifacts docker tags add "${IMAGE_REF}" "${IMAGE_REPO}:${DEPLOYED_TAG}" \
+        --project="${PROJECT_ID}" --quiet \
+        || tag_warning "Could not tag ${IMAGE_REF} as :${DEPLOYED_TAG}; the cleanup policy may delete it once it falls out of the keep window"
+}
+
+# The deploy already succeeded, so a lost tag only warns; in Actions it also lands on the run summary.
+tag_warning() {
+    print_warning "$1"
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then
+        echo "::warning::$1"
     fi
 }
 
@@ -378,6 +399,7 @@ main() {
     deploy_to_cloud_run
     deploy_worker_job
     verify_deployment
+    tag_deployed_image
 
     echo ""
     print_info "Deployed tag: ${IMAGE_TAG}"

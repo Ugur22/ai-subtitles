@@ -128,12 +128,12 @@ variable "artifact_registry_repository" {
 }
 
 variable "image_keep_count" {
-  description = "Newest image versions the cleanup policy always keeps; this is the rollback reach in builds."
+  description = "Newest image versions per package the cleanup policy always keeps, besides the :deployed and :deployed-prev images."
   type        = number
-  default     = 5
+  default     = 2
 
   validation {
-    condition     = var.image_keep_count >= 3 && floor(var.image_keep_count) == var.image_keep_count
-    error_message = "image_keep_count must be a whole number of at least 3, so a typo cannot delete the rollback targets."
+    condition     = var.image_keep_count >= 2 && floor(var.image_keep_count) == var.image_keep_count
+    error_message = "image_keep_count must be a whole number of at least 2 (the newest build and one before it), so a typo cannot delete the rollback targets."
   }
 }

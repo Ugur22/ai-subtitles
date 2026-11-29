@@ -110,11 +110,88 @@ def test_models_are_fetched_before_requirements_and_verified_after():
     assert fetch < torch < requirements < verify < app_copy
 
 
-def test_cloud_build_enables_inline_layer_cache():
-    cloudbuild = (BACKEND / "cloudbuild.yaml").read_text()
-    assert "BUILDKIT_INLINE_CACHE=1" in cloudbuild
-    assert "DOCKER_BUILDKIT=1" in cloudbuild
-    assert "--cache-from=" in cloudbuild
+def _cloudbuild_script():
+    import yaml
+
+    steps = yaml.safe_load((BACKEND / "cloudbuild.yaml").read_text(encoding="utf-8"))["steps"]
+    assert len(steps) == 1
+    return steps[0]["args"][-1]
+
+
+def test_cloud_build_uses_a_registry_layer_cache():
+    # Cache hits are never downloaded: no full-image pulls before the build.
+    cloudbuild = (BACKEND / "cloudbuild.yaml").read_text(encoding="utf-8")
+    script = _cloudbuild_script()
+    assert "docker pull" not in cloudbuild and "'pull'" not in cloudbuild
+    assert "--driver docker-container" in script
+    assert "docker buildx build --push" in script
+    assert "-t '${_IMAGE}'" in script
+    assert "--cache-from 'type=registry,ref=${_CACHE}'" in script
+    cache_to = script[script.index("--cache-to"):]
+    for option in ("type=registry,ref=${_CACHE}", "mode=max", "image-manifest=true", "ignore-error=true"):
+        assert option in cache_to, option
+
+
+def test_cloud_build_pushes_a_single_image_manifest():
+    # Attestations would add untagged child versions that the keep-count cleanup counts and deletes.
+    script = _cloudbuild_script()
+    assert "--provenance=false" in script
+    assert "--sbom=false" in script
+
+
+def test_cloud_build_script_has_no_bash_variables_cloud_build_would_substitute():
+    import re
+
+    assert set(re.findall(r"\$\{?\w+", _cloudbuild_script())) == {"${_IMAGE", "${_CACHE"}
+
+
+def test_deploy_passes_exactly_the_substitutions_cloud_build_declares():
+    import re
+    import yaml
+
+    declared = set(yaml.safe_load((BACKEND / "cloudbuild.yaml").read_text(encoding="utf-8"))["substitutions"])
+    script = DEPLOY_IMAGE.read_text(encoding="utf-8")
+    passed = re.search(r'--substitutions="([^"]+)"', script).group(1)
+    assert {pair.split("=", 1)[0] for pair in passed.split(",")} == declared
+
+
+def test_build_cache_lives_in_its_own_package():
+    import re
+
+    script = DEPLOY_IMAGE.read_text(encoding="utf-8")
+    image_repo = re.search(r'^IMAGE_REPO="([^"]+)"', script, re.M).group(1)
+    cache_ref = re.search(r'^CACHE_REF="([^"]+)"', script, re.M).group(1)
+    cache_package = cache_ref.rsplit(":", 1)[0]
+    assert cache_package.rsplit("/", 1)[0] == image_repo.rsplit("/", 1)[0]
+    assert cache_package != image_repo
+    assert "_CACHE=${CACHE_REF}" in script
+
+
+def _function_body(script, name):
+    body = script[script.index(f"{name}() {{"):]
+    return body[:body.index("\n}\n")]
+
+
+def test_the_running_image_is_tagged_after_a_successful_deploy():
+    script = DEPLOY_IMAGE.read_text(encoding="utf-8")
+    main = script[script.index("\nmain() {"):]
+    assert main.index("deploy_worker_job") < main.index("verify_deployment") < main.index("tag_deployed_image")
+    assert 'DEPLOYED_TAG="deployed"' in script
+    assert 'DEPLOYED_PREV_TAG="deployed-prev"' in script
+
+    tagging = _function_body(script, "tag_deployed_image")
+    assert '"${IMAGE_REPO}:${DEPLOYED_TAG}"' in tagging
+    # A same-image redeploy must not move :deployed-prev off the real rollback target.
+    assert '[ "${previous}" != "${current}" ]' in tagging
+
+
+def test_a_tagging_failure_never_fails_a_deploy_that_succeeded():
+    tagging = _function_body(DEPLOY_IMAGE.read_text(encoding="utf-8"), "tag_deployed_image")
+    assert "exit" not in tagging and "return 1" not in tagging
+    commands = tagging.split("gcloud artifacts docker tags add")[1:]
+    assert len(commands) == 2
+    for command in commands:
+        assert "|| tag_warning" in command
 
 
 def _requirement_lines(path):

@@ -12,8 +12,9 @@ resource "google_artifact_registry_repository" "images" {
   format        = "DOCKER"
   description   = "AI Subs Docker repository"
 
-  # Storage is billed per GB and images share most layers, so extra versions are cheap; the
-  # keep count is what bounds rollback reach (infra/scripts/rollback.sh).
+  # Storage is billed per GB. A build that misses the layer cache stores a full new ~15 GB copy, so
+  # the keep count stays small. Rollback reach (infra/scripts/rollback.sh) is the :deployed-prev
+  # image plus the newest image_keep_count versions.
   cleanup_policy_dry_run = false
 
   cleanup_policies {
@@ -25,8 +26,20 @@ resource "google_artifact_registry_repository" "images" {
     }
   }
 
+  # deploy_image.sh moves :deployed to the image the Service and Job run and :deployed-prev to the
+  # one before, so A/B and -dirty builds can't push either out of the keep window. KEEP wins over DELETE.
   cleanup_policies {
-    # The id must match the live policy for the import to plan clean, even if the count changes.
+    id     = "keep-deployed"
+    action = "KEEP"
+    condition {
+      tag_state    = "TAGGED"
+      tag_prefixes = ["deployed"]
+    }
+  }
+
+  cleanup_policies {
+    # The id must match the live policy for the import to plan clean, even if the count changes
+    # (it is historical: the count is var.image_keep_count, and it applies per package).
     id     = "keep-5-most-recent"
     action = "KEEP"
     most_recent_versions {

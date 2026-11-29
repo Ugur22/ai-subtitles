@@ -104,3 +104,20 @@ def test_artifact_registry_repo_matches_the_deploy_scripts():
     assert f"/repositories/{repo_id}\"" in repo_tf
     assert 'format        = "DOCKER"' in repo_tf
     assert "prevent_destroy = true" in repo_tf
+
+
+def test_cleanup_policy_keeps_the_deployed_images_and_a_bounded_count():
+    repo_tf = (TERRAFORM / "artifact_registry.tf").read_text(encoding="utf-8")
+    variables = (TERRAFORM / "variables.tf").read_text(encoding="utf-8")
+    block = variables[variables.index('variable "image_keep_count"'):]
+    block = block[:block.index("\n}\n")]
+    assert int(re.search(r"default\s*=\s*(\d+)", block).group(1)) >= 2
+    assert "var.image_keep_count >= 2" in block
+
+    keep_deployed = repo_tf[repo_tf.index('id     = "keep-deployed"'):]
+    keep_deployed = keep_deployed[:keep_deployed.index("\n  }\n")]
+    assert 'action = "KEEP"' in keep_deployed
+    assert 'tag_state    = "TAGGED"' in keep_deployed
+    assert 'tag_prefixes = ["deployed"]' in keep_deployed
+    # The live policy id; renaming it breaks the clean import plan.
+    assert 'id     = "keep-5-most-recent"' in repo_tf
