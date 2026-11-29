@@ -129,3 +129,81 @@ def test_022_rollback_restores_the_previous_functions_and_drops_the_rest():
     assert "holds_gpu_slot = true" in _function(forward, "requeue_job_for_continuation")
     for sql in (forward, rollback):
         assert sql.count("BEGIN;") == 1 and sql.rstrip().endswith("COMMIT;")
+
+
+SUMMARY_TABLES = ("video_summaries",)
+SUMMARY_FUNCTIONS = {
+    "claim_video_summary": "UUID, TEXT, TEXT, TEXT, TEXT, TEXT",
+    "save_video_summary_step": "UUID, TEXT, UUID, JSONB, BOOLEAN",
+    "release_video_summary": "UUID, TEXT, UUID",
+    "fail_video_summary": "UUID, TEXT, UUID, TEXT, TEXT",
+}
+
+
+def _replaced_delete_function(sql: str) -> str:
+    # 025 and its rollback use CREATE OR REPLACE; compare bodies against 020's CREATE.
+    return _function(sql, "delete_job_permanent_secure").replace(
+        "CREATE OR REPLACE FUNCTION", "CREATE FUNCTION", 1
+    )
+
+
+def test_025_delete_function_is_020_plus_the_summary_delete():
+    base = _delete_function(_read("020_delete_job_derived_data.sql"))
+    forward = _replaced_delete_function(_read("025_video_summaries.sql"))
+    summary_delete = (
+        "    DELETE FROM video_summaries\n"
+        "      WHERE user_id = p_user_id AND video_hash = v_job.video_hash;\n"
+    )
+
+    assert forward.count(summary_delete) == 1
+    assert forward.replace(summary_delete, "", 1) == base
+    guard = forward.index("AND id <> p_job_id")
+    assert forward.index("DELETE FROM video_summaries\n") > guard
+
+
+def test_025_rollback_restores_the_020_delete_function_before_dropping_the_table():
+    rollback = _read("025_video_summaries_rollback.sql")
+
+    assert _replaced_delete_function(rollback) == _delete_function(_read("020_delete_job_derived_data.sql"))
+    assert rollback.index("delete_job_permanent_secure(") < rollback.index("DROP TABLE IF EXISTS video_summaries;")
+    for name, args in SUMMARY_FUNCTIONS.items():
+        assert f"DROP FUNCTION IF EXISTS {name}({args});" in rollback
+    assert _created_functions(rollback) == {"delete_job_permanent_secure"}
+    assert "DELETE FROM public.schema_migrations WHERE version = '025';" in rollback
+    assert rollback.count("BEGIN;") == 1 and rollback.rstrip().endswith("COMMIT;")
+
+
+def test_025_functions_are_service_role_only_and_write_only_under_the_lease():
+    sql = _read("025_video_summaries.sql")
+
+    assert _created_functions(sql) == set(SUMMARY_FUNCTIONS) | {"delete_job_permanent_secure"}
+    for name, args in {**SUMMARY_FUNCTIONS, "delete_job_permanent_secure": "UUID, UUID"}.items():
+        assert f"REVOKE ALL ON FUNCTION {name}({args}) FROM PUBLIC, anon, authenticated;" in sql
+        assert f"GRANT EXECUTE ON FUNCTION {name}({args}) TO service_role;" in sql
+        assert "SECURITY DEFINER" in _function(sql, name)
+        assert "SET search_path = public" in _function(sql, name)
+    for name in ("save_video_summary_step", "release_video_summary", "fail_video_summary"):
+        assert "AND s.claim_token = p_claim_token AND s.status = 'generating';" in _function(sql, name)
+    assert sql.count("BEGIN;") == 1 and sql.rstrip().endswith("COMMIT;")
+
+
+def test_025_users_can_only_read_their_own_summaries():
+    sql = _read("025_video_summaries.sql")
+
+    assert "REVOKE ALL ON TABLE video_summaries FROM PUBLIC, anon, authenticated;" in sql
+    grant = re.search(r"GRANT SELECT \(([^)]*)\) ON TABLE video_summaries TO authenticated;", sql)
+    assert grant, "authenticated must get a column-level SELECT"
+    readable = {c.strip() for c in grant.group(1).split(",")}
+    # Internal columns (raw provider error, lease, key version) stay service-only.
+    assert readable.isdisjoint({"error", "claim_token", "claimed_at", "key_version", "step_claims"})
+    assert {"user_id", "video_hash", "status", "summary"} <= readable
+    assert not re.search(r"GRANT (INSERT|UPDATE|DELETE|ALL|SELECT ON)[^;]*video_summaries TO (anon|authenticated)", sql)
+    assert "ALTER TABLE video_summaries ENABLE ROW LEVEL SECURITY;" in sql
+    assert re.search(
+        r"CREATE POLICY video_summaries_select_own ON video_summaries\s+FOR SELECT TO authenticated\s+"
+        r"USING \(\(SELECT auth\.uid\(\)\) = user_id\);",
+        sql,
+    )
+    assert "DROP POLICY IF EXISTS video_summaries_select_own ON video_summaries;" in sql
+    assert "PRIMARY KEY (user_id, video_hash)" in sql
+    assert "CREATE TABLE IF NOT EXISTS video_summaries" in sql
