@@ -176,3 +176,22 @@ describe("useChatConversation newChat", () => {
     expect(result.current.loading).toBe(false);
   });
 });
+
+describe("useChatConversation lookups", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("keeps the tool calls the sources event reports", async () => {
+    mockApi([sseStream(
+      { type: "phase", phase: "planning", label: "Reading transcript 00:01:00-00:02:00" },
+      { type: "sources", sources: [], tool_calls: [{ name: "read_transcript", label: "Reading transcript 00:01:00-00:02:00" }] },
+      { type: "token", content: "answer" },
+      { type: "done" },
+    )]);
+    const { result } = renderConversation();
+    const messageId = await askFirstQuestion(result);
+
+    const message = result.current.messages.find((m) => m.id === messageId);
+    expect(message?.tool_calls).toEqual([{ name: "read_transcript", label: "Reading transcript 00:01:00-00:02:00" }]);
+    expect(message?.status).toEqual({ kind: "done" });
+  });
+});

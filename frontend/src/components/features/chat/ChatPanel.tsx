@@ -9,6 +9,7 @@ import { ScreenshotModal } from "./ScreenshotModal";
 import { useChatConversation } from "./hooks/useChatConversation";
 import { useChatIndexing } from "./hooks/useChatIndexing";
 import { useChatProviders } from "./hooks/useChatProviders";
+import { useVideoSummary } from "./hooks/useVideoSummary";
 import type { ScreenshotModalState } from "./types";
 
 interface ChatPanelProps {
@@ -32,6 +33,7 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
   const [customInstructions, setCustomInstructions] = useState<string>("");
   const chatProviders = useChatProviders();
   const { indexingStatus, reindexStatus, handleReindex } = useChatIndexing(videoHash);
+  useVideoSummary(videoHash, chatProviders.selectedProvider, chatProviders.providersLoaded);
   const conversation = useChatConversation({
     videoHash,
     selectedProvider: chatProviders.selectedProvider,

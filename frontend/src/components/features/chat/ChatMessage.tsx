@@ -5,6 +5,7 @@ import { AssistantMessageContent } from "./AssistantMessageContent";
 import { ErrorMessageDisplay } from "./ErrorMessageDisplay";
 import { MessageSources } from "./MessageSources";
 import { PhaseIndicator } from "./PhaseIndicator";
+import { ToolCallChips } from "./ToolCallChips";
 import type { Message, PersonComparisonData, ScreenshotModalState, TimelineFrame } from "./types";
 
 interface ChatMessageProps {
@@ -93,6 +94,9 @@ export const ChatMessage = memo(function ChatMessage({
           </div>
         </div>
       )}
+    {message.role === "assistant" && message.tool_calls && message.tool_calls.length > 0 && (
+      <ToolCallChips calls={message.tool_calls} />
+    )}
 
     <div
       className={

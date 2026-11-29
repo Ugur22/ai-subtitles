@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advancePhases, parseStreamSources, takeSseDataLines } from "./chatStream";
+import { advancePhases, parseStreamSources, parseToolCalls, takeSseDataLines } from "./chatStream";
 import type { PhaseEntry } from "./types";
 
 describe("takeSseDataLines", () => {
@@ -55,5 +55,35 @@ describe("advancePhases", () => {
     const phases = [searching];
 
     expect(advancePhases(phases, "searching", "Searching", 9)).toBe(phases);
+  });
+});
+
+describe("advancePhases label updates", () => {
+  const planning: PhaseEntry = { id: "planning", label: "Planning lookups", status: "active", startedAt: 1 };
+
+  it("updates the label of the current phase without restarting it", () => {
+    expect(advancePhases([planning], "planning", "Reading transcript 00:01:00-00:02:00", 9)).toEqual([
+      { ...planning, label: "Reading transcript 00:01:00-00:02:00" },
+    ]);
+  });
+});
+
+describe("parseToolCalls", () => {
+  it("keeps well-formed calls only, at most eight", () => {
+    const raw = [
+      { name: "read_transcript", label: "Reading transcript", extra: 1 },
+      { name: 3, label: "bad" },
+      null,
+      "x",
+      ...Array.from({ length: 10 }, (_, i) => ({ name: "list_scenes", label: `Scenes ${i}` })),
+    ];
+    const calls = parseToolCalls(raw);
+    expect(calls[0]).toEqual({ name: "read_transcript", label: "Reading transcript" });
+    expect(calls).toHaveLength(8);
+  });
+
+  it("ignores anything that is not a list", () => {
+    expect(parseToolCalls(undefined)).toEqual([]);
+    expect(parseToolCalls({ name: "x", label: "y" })).toEqual([]);
   });
 });

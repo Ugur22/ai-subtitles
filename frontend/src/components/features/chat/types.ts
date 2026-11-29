@@ -87,6 +87,7 @@ export interface Message {
   sources?: Source[];
   visual_query_used?: string;
   visual_query_variants?: string[];
+  tool_calls?: ToolCallChip[];
   original_question?: string;
   status: MessageStatus;
   swap?: SwapState;
@@ -109,7 +110,13 @@ export type PhaseId =
   | "matching_faces"
   | "comparing"
   | "analyzing_audio"
+  | "planning"
   | "generating";
+
+export interface ToolCallChip {
+  name: string;
+  label: string;
+}
 
 export interface PhaseEntry {
   id: PhaseId;

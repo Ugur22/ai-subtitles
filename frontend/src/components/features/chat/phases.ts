@@ -23,6 +23,7 @@ export const ORB_STATE: Record<PhaseId, OrbState> = {
   matching_faces: "connecting",
   comparing: "solving",
   analyzing_audio: "listening",
+  planning: "connecting",
   generating: "composing",
 };
 
@@ -33,5 +34,6 @@ export const PHASE_LABELS: Record<PhaseId, string> = {
   matching_faces: "Matching faces",
   comparing: "Comparing person states",
   analyzing_audio: "Scanning audio events",
+  planning: "Looking things up",
   generating: "Writing answer",
 };
