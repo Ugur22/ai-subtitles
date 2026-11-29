@@ -207,3 +207,21 @@ def test_025_users_can_only_read_their_own_summaries():
     assert "DROP POLICY IF EXISTS video_summaries_select_own ON video_summaries;" in sql
     assert "PRIMARY KEY (user_id, video_hash)" in sql
     assert "CREATE TABLE IF NOT EXISTS video_summaries" in sql
+
+
+def test_025_claim_requires_a_job_of_the_same_user_under_the_delete_lock():
+    claim = _function(_read("025_video_summaries.sql"), "claim_video_summary")
+    lock = claim.index("PERFORM pg_advisory_xact_lock(hashtextextended(p_user_id::text, 0));")
+    guard = claim.index(
+        "  IF NOT EXISTS (\n    SELECT 1 FROM jobs j WHERE j.user_id = p_user_id AND j.video_hash = p_video_hash\n  ) THEN"
+    )
+    assert lock < guard < claim.index("INSERT INTO video_summaries")
+
+
+def test_025_a_saved_step_releases_the_lease_only_for_its_holder():
+    save = _function(_read("025_video_summaries.sql"), "save_video_summary_step")
+    assert (
+        "      claim_token = NULL, claimed_at = NULL, step_claims = 0, updated_at = now()\n"
+        "  WHERE s.user_id = p_user_id AND s.video_hash = p_video_hash\n"
+        "    AND s.claim_token = p_claim_token AND s.status = 'generating';"
+    ) in save

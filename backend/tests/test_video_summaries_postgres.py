@@ -104,7 +104,9 @@ def test_a_held_lease_is_exclusive_and_an_expired_one_fences_the_old_holder():
 def test_steps_resume_from_the_saved_tree_and_ready_is_final():
     with summary_schema() as (cursor, _schema, user_a, _user_b):
         token = claim(cursor, user_a)[0]
+        cursor.execute("UPDATE video_summaries SET step_claims = 49")
         assert save(cursor, user_a, token, {"scenes": [1]}) is True
+        assert row(cursor, user_a)[2] == 0  # progress resets the step-lease count
         resumed = claim(cursor, user_a)
         assert resumed[0] is not None and resumed[2] == {"scenes": [1]}
 

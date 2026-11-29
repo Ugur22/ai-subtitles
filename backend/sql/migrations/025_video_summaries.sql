@@ -13,8 +13,9 @@
 --     only), each fenced by the lease token and status = 'generating'.
 --
 -- Spend limits (claim_video_summary), so a broken video can't drain a key:
---   * at most 50 step leases per attempt (timeouts and crashes count), then
---     the attempt fails with error_code 'step_limit';
+--   * at most 50 step leases in a row without a saved step (timeouts and
+--     crashes count; a saved step resets the count), then the attempt fails
+--     with error_code 'step_limit';
 --   * at most 3 failed attempts per source fingerprint;
 --   * a 1 hour cooldown after a failure, 24 hours after llm_provider_quota,
 --     and no retry after llm_config until the provider, model or key changes;
@@ -166,8 +167,8 @@ BEGIN
     RETURN;
   END IF;
 
-  -- Timed-out and crashed steps release (or lose) their lease without failing,
-  -- so the per-attempt lease count is what bounds them.
+  -- Timed-out and crashed steps release (or lose) their lease without failing
+  -- or saving, so the count of leases since the last saved step bounds them.
   IF v_row.status = 'generating' AND v_row.step_claims >= 50 THEN
     UPDATE video_summaries AS s
     SET status = 'failed', error_code = 'step_limit',
@@ -213,7 +214,7 @@ BEGIN
   UPDATE video_summaries AS s
   SET summary = p_summary,
       status = CASE WHEN p_done THEN 'ready' ELSE 'generating' END,
-      claim_token = NULL, claimed_at = NULL, updated_at = now()
+      claim_token = NULL, claimed_at = NULL, step_claims = 0, updated_at = now()
   WHERE s.user_id = p_user_id AND s.video_hash = p_video_hash
     AND s.claim_token = p_claim_token AND s.status = 'generating';
   RETURN FOUND;
