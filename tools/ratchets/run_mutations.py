@@ -50,7 +50,7 @@ def check(m, root, unmutated_results=None):
     if len(replaces) != len(finds):
         return "stale", "`replace` must be one string or a list as long as `find`"
     counts = [0 if original is None else original.count(f) for f in finds]
-    if sorted(counts) != [0] * (len(finds) - 1) + [1]:
+    if sum(counts) != 1:
         return "stale", f"`find` occurs {counts} times in {m['file']} (needs exactly 1, of exactly one alternative)"
     find, replace = next((f, r) for f, r, n in zip(finds, replaces, counts) if n)
     cache = {} if unmutated_results is None else unmutated_results

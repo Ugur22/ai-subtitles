@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+from starlette.routing import Mount
+
 ROOT = Path(__file__).resolve().parents[3]
 CLASSES = ("public", "job-token", "job-token-or-owner", "webhook", "framework")
 
@@ -45,9 +47,6 @@ class Route(NamedTuple):
 
 
 def _flatten(routes, prefix=""):
-    """A mounted app or router is walked, so its routes can't hide behind one MOUNT entry; only a mount with no
-    routes of its own (StaticFiles, a plain ASGI app) stays a single MOUNT entry."""
-    from starlette.routing import Mount
     for r in routes:
         if isinstance(r, Mount) and r.routes:
             yield from _flatten(r.routes, prefix + r.path)
