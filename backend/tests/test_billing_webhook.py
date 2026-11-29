@@ -29,12 +29,16 @@ world = inv.world
 SECRET = "whsec_test_secret"
 PATH = "/api/billing/webhook"
 PERIOD_END = 1798761600  # 2027-01-01T00:00:00Z
-PERIOD_END_ISO = datetime.fromtimestamp(PERIOD_END, tz=timezone.utc).isoformat()
+def iso(timestamp):
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat()
+
+
+PERIOD_END_ISO = iso(PERIOD_END)
 CUSTOMERS = {"user-a": "cus_a", "user-b": "cus_b"}  # the admin profile has no Stripe customer
 
 
 @pytest.fixture
-def billing(world, monkeypatch):
+def stripe_state(world, monkeypatch):
     import routers.billing as billing
 
     monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_dummy")
@@ -44,9 +48,9 @@ def billing(world, monkeypatch):
     for row in world.db.tables["user_profiles"]:
         row.update({"stripe_customer_id": CUSTOMERS.get(row["id"]), "stripe_subscription_id": None,
                     "subscription_plan": "free", "subscription_status": None, "current_period_end": None})
-    stripe_state = Stripe()
-    monkeypatch.setattr(stripe.Subscription, "retrieve", stripe_state.retrieve)
-    return stripe_state
+    state = Stripe()
+    monkeypatch.setattr(stripe.Subscription, "retrieve", state.retrieve)
+    return state
 
 
 class Stripe:
@@ -82,6 +86,12 @@ def send(app, event_type, obj, secret=SECRET, timestamp=None, signature=None):
                     headers={"stripe-signature": header, "content-type": "application/json"})
 
 
+def deliver(app, stripe_state, event_type, event_sub, current=None, **kwargs):
+    """Send `event_sub` in an event while Stripe holds `current` (by default the same) for it."""
+    stripe_state.subscriptions[event_sub["id"]] = current or event_sub
+    return send(app, event_type, event_sub, **kwargs)
+
+
 def profile(world, user_id):
     row = next(r for r in world.db.tables["user_profiles"] if r["id"] == user_id)
     return {k: row.get(k) for k in ("subscription_plan", "subscription_status", "stripe_subscription_id",
@@ -101,45 +111,39 @@ FREE = {"subscription_plan": "free", "subscription_status": None, "stripe_subscr
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("event_type", ["customer.subscription.created", "customer.subscription.updated"])
-def test_an_active_subscription_upgrades_only_its_customer(app, world, billing, event_type):
-    billing.subscriptions["sub_a"] = subscription()
-
-    response = send(app, event_type, subscription())
+def test_an_active_subscription_upgrades_only_its_customer(app, world, stripe_state, event_type):
+    response = deliver(app, stripe_state, event_type, subscription())
 
     assert response.status_code == 200, response.text
-    assert billing.retrieved == ["sub_a"]
+    assert stripe_state.retrieved == ["sub_a"]
     assert profile(world, "user-a") == {"subscription_plan": "pro", "subscription_status": "active",
                                         "stripe_subscription_id": "sub_a", "current_period_end": PERIOD_END_ISO}
     assert profile(world, "user-b") == FREE
     assert [w.matched[0]["id"] for w in profile_writes(world)] == ["user-a"]
 
 
-def test_a_late_active_event_does_not_undo_a_cancellation(app, world, billing):
+def test_a_late_active_event_does_not_undo_a_cancellation(app, world, stripe_state):
     # Stripe already has sub_a canceled; the "active" event was delivered after the cancellation.
-    billing.subscriptions["sub_a"] = subscription(status="canceled", period_end=PERIOD_END + 86400)
-
-    response = send(app, "customer.subscription.updated", subscription(status="active"))
+    response = deliver(app, stripe_state, "customer.subscription.updated", subscription(status="active"),
+                       current=subscription(status="canceled", period_end=PERIOD_END + 86400))
 
     assert response.status_code == 200, response.text
-    assert billing.retrieved == ["sub_a"]
-    assert profile(world, "user-a")["subscription_plan"] == "free"
-    assert profile(world, "user-a")["subscription_status"] == "canceled"
-    assert profile(world, "user-a")["current_period_end"] == datetime.fromtimestamp(
-        PERIOD_END + 86400, tz=timezone.utc).isoformat()
+    assert stripe_state.retrieved == ["sub_a"]
+    p = profile(world, "user-a")
+    assert (p["subscription_plan"], p["subscription_status"], p["current_period_end"]) == (
+        "free", "canceled", iso(PERIOD_END + 86400))
 
 
-def test_a_deleted_subscription_downgrades_from_the_events_own_copy(app, world, billing):
-    send_active = subscription()
-    billing.subscriptions["sub_a"] = send_active
-    assert send(app, "customer.subscription.created", send_active).status_code == 200
-    billing.retrieved.clear()
+def test_a_deleted_subscription_downgrades_from_the_events_own_copy(app, world, stripe_state):
+    assert deliver(app, stripe_state, "customer.subscription.created", subscription()).status_code == 200
+    stripe_state.retrieved.clear()
 
     response = send(app, "customer.subscription.deleted", subscription(status="canceled"))
 
     assert response.status_code == 200, response.text
-    assert billing.retrieved == []
-    assert profile(world, "user-a")["subscription_plan"] == "free"
-    assert profile(world, "user-a")["subscription_status"] == "canceled"
+    assert stripe_state.retrieved == []
+    p = profile(world, "user-a")
+    assert (p["subscription_plan"], p["subscription_status"]) == ("free", "canceled")
 
 
 @pytest.mark.parametrize("status,plan", [
@@ -147,44 +151,38 @@ def test_a_deleted_subscription_downgrades_from_the_events_own_copy(app, world, 
     ("canceled", "free"), ("unpaid", "free"), ("incomplete", "free"),
     ("incomplete_expired", "free"), ("paused", "free"),
 ])
-def test_every_stripe_status_maps_to_a_plan(app, world, billing, status, plan):
-    billing.subscriptions["sub_a"] = subscription(status=status)
+def test_every_stripe_status_maps_to_a_plan(app, world, stripe_state, status, plan):
+    assert deliver(app, stripe_state, "customer.subscription.updated", subscription(status=status)).status_code == 200
 
-    assert send(app, "customer.subscription.updated", subscription(status=status)).status_code == 200
-
-    assert profile(world, "user-a")["subscription_plan"] == plan
-    assert profile(world, "user-a")["subscription_status"] == status
+    p = profile(world, "user-a")
+    assert (p["subscription_plan"], p["subscription_status"]) == (plan, status)
 
 
-def test_the_period_end_falls_back_to_the_subscription_level_field(app, world, billing):
-    billing.subscriptions["sub_a"] = subscription(on_item=False)
-
-    assert send(app, "customer.subscription.updated", subscription()).status_code == 200
+def test_the_period_end_falls_back_to_the_subscription_level_field(app, world, stripe_state):
+    assert deliver(app, stripe_state, "customer.subscription.updated", subscription(),
+                   current=subscription(on_item=False)).status_code == 200
 
     assert profile(world, "user-a")["current_period_end"] == PERIOD_END_ISO
 
 
-def test_an_old_subscription_ending_does_not_downgrade_a_newer_one(app, world, billing):
-    billing.subscriptions["sub_new"] = subscription(sub_id="sub_new")
-    assert send(app, "customer.subscription.created", subscription(sub_id="sub_new")).status_code == 200
+def test_an_old_subscription_ending_does_not_downgrade_a_newer_one(app, world, stripe_state):
+    assert deliver(app, stripe_state, "customer.subscription.created", subscription(sub_id="sub_new")).status_code == 200
     writes = len(profile_writes(world))
 
     response = send(app, "customer.subscription.deleted", subscription(sub_id="sub_old", status="canceled"))
 
     assert response.status_code == 200, response.text
     assert len(profile_writes(world)) == writes
-    assert profile(world, "user-a")["subscription_plan"] == "pro"
-    assert profile(world, "user-a")["stripe_subscription_id"] == "sub_new"
+    p = profile(world, "user-a")
+    assert (p["subscription_plan"], p["stripe_subscription_id"]) == ("pro", "sub_new")
 
 
-def test_a_new_subscription_replaces_an_ended_one(app, world, billing):
+def test_a_new_subscription_replaces_an_ended_one(app, world, stripe_state):
     send(app, "customer.subscription.deleted", subscription(sub_id="sub_old", status="canceled"))
-    billing.subscriptions["sub_new"] = subscription(sub_id="sub_new")
+    assert deliver(app, stripe_state, "customer.subscription.created", subscription(sub_id="sub_new")).status_code == 200
 
-    assert send(app, "customer.subscription.created", subscription(sub_id="sub_new")).status_code == 200
-
-    assert profile(world, "user-a")["subscription_plan"] == "pro"
-    assert profile(world, "user-a")["stripe_subscription_id"] == "sub_new"
+    p = profile(world, "user-a")
+    assert (p["subscription_plan"], p["stripe_subscription_id"]) == ("pro", "sub_new")
 
 
 # ---------------------------------------------------------------------------
@@ -192,21 +190,20 @@ def test_a_new_subscription_replaces_an_ended_one(app, world, billing):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("customer", ["cus_unknown", None], ids=["unknown-customer", "no-customer"])
-def test_a_subscription_of_no_known_customer_changes_no_profile(app, world, billing, customer):
-    billing.subscriptions["sub_x"] = subscription(sub_id="sub_x", customer=customer)
-
-    response = send(app, "customer.subscription.updated", subscription(sub_id="sub_x", customer=customer))
+def test_a_subscription_of_no_known_customer_changes_no_profile(app, world, stripe_state, customer):
+    response = deliver(app, stripe_state, "customer.subscription.updated",
+                       subscription(sub_id="sub_x", customer=customer))
 
     assert response.status_code == 200, response.text
     assert profile_writes(world) == []
 
 
 @pytest.mark.parametrize("event_type", ["invoice.payment_failed", "checkout.session.completed"])
-def test_other_events_are_acknowledged_and_change_nothing(app, world, billing, event_type):
+def test_other_events_are_acknowledged_and_change_nothing(app, world, stripe_state, event_type):
     response = send(app, event_type, {"id": "in_1", "object": "invoice", "customer": "cus_a"})
 
     assert response.status_code == 200, response.text
-    assert profile_writes(world) == [] and billing.retrieved == []
+    assert profile_writes(world) == [] and stripe_state.retrieved == []
 
 
 # ---------------------------------------------------------------------------
@@ -218,41 +215,39 @@ def test_other_events_are_acknowledged_and_change_nothing(app, world, billing, e
     pytest.param({"timestamp": int(time.time()) - 3600}, id="replayed-an-hour-later"),
     pytest.param({"signature": "t=1,v1=forged"}, id="forged"),
 ])
-def test_an_unverifiable_delivery_is_refused(app, world, billing, kwargs):
-    billing.subscriptions["sub_a"] = subscription()
-
-    response = send(app, "customer.subscription.created", subscription(), **kwargs)
+def test_an_unverifiable_delivery_is_refused(app, world, stripe_state, kwargs):
+    response = deliver(app, stripe_state, "customer.subscription.created", subscription(), **kwargs)
 
     assert response.status_code == 400, response.text
-    assert profile_writes(world) == [] and billing.retrieved == []
+    assert profile_writes(world) == [] and stripe_state.retrieved == []
 
 
-def test_without_a_webhook_secret_nothing_is_accepted(app, world, billing, monkeypatch):
+def test_without_a_webhook_secret_nothing_is_accepted(app, world, stripe_state, monkeypatch):
     monkeypatch.delenv("STRIPE_WEBHOOK_SECRET")
 
     response = send(app, "customer.subscription.created", subscription())
 
     assert response.status_code == 503, response.text
-    assert profile_writes(world) == [] and billing.retrieved == []
+    assert profile_writes(world) == [] and stripe_state.retrieved == []
 
 
 # ---------------------------------------------------------------------------
 # Stripe being unreachable: retry later; a subscription that's gone: acknowledge
 # ---------------------------------------------------------------------------
 
-def test_a_stripe_outage_is_a_500_so_stripe_retries_and_nothing_is_written(app, world, billing):
-    billing.error = stripe.APIConnectionError("Stripe is unreachable")
+def test_a_stripe_outage_is_a_500_so_stripe_retries_and_nothing_is_written(app, world, stripe_state):
+    stripe_state.error = stripe.APIConnectionError("Stripe is unreachable")
 
     response = send(app, "customer.subscription.updated", subscription())
 
     assert response.status_code == 500
-    assert billing.retrieved == ["sub_a"] and profile_writes(world) == []
+    assert stripe_state.retrieved == ["sub_a"] and profile_writes(world) == []
 
 
-def test_a_subscription_stripe_no_longer_has_is_acknowledged(app, world, billing):
-    billing.error = stripe.InvalidRequestError("No such subscription: 'sub_a'", "id", code="resource_missing")
+def test_a_subscription_stripe_no_longer_has_is_acknowledged(app, world, stripe_state):
+    stripe_state.error = stripe.InvalidRequestError("No such subscription: 'sub_a'", "id", code="resource_missing")
 
     response = send(app, "customer.subscription.updated", subscription())
 
     assert response.status_code == 200, response.text
-    assert billing.retrieved == ["sub_a"] and profile_writes(world) == []
+    assert stripe_state.retrieved == ["sub_a"] and profile_writes(world) == []

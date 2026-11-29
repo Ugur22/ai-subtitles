@@ -213,6 +213,7 @@ async def create_portal_session(request: Request):
 
 # ─── Webhook ────────────────────────────────────────────────────────────────
 
+# Stripe statuses that keep Pro; canceled, unpaid, incomplete, incomplete_expired and paused don't.
 ENTITLING_STATUSES = ("active", "trialing", "past_due")
 
 
@@ -242,7 +243,6 @@ def _apply_subscription_to_profile(subscription: dict) -> Optional[str]:
     user_id = res.data[0]["id"]
     current_subscription_id = res.data[0].get("stripe_subscription_id")
 
-    # active|trialing|past_due keep Pro; canceled|unpaid|incomplete|incomplete_expired|paused don't.
     status = subscription.get("status")
     plan = "pro" if status in ENTITLING_STATUSES else "free"
 
@@ -302,12 +302,12 @@ async def stripe_webhook(request: Request):
         try:
             current = stripe.Subscription.retrieve(obj["id"]).to_dict()
         except stripe.InvalidRequestError as e:
-            if getattr(e, "code", None) != "resource_missing":
+            if e.code != "resource_missing":
                 raise
             # Permanent: retrying would fail forever, and Stripe disables endpoints that keep failing.
             print(f"[billing] webhook: subscription {obj['id']} no longer exists, ignored")
-            return {"received": True}
-        _apply_subscription_to_profile(current)
+        else:
+            _apply_subscription_to_profile(current)
     elif event_type == "invoice.payment_failed":
         # Mirror status to past_due via subscription update event that follows;
         # log here for visibility.
