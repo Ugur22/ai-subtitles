@@ -36,6 +36,8 @@ from models.chat import (
     ProviderModelsResponse,
     TestLLMResponse,
     IndexImagesResponse,
+    VideoSummaryRequest,
+    VideoSummaryStatus,
 )
 from models.video import (
     CleanupScreenshotsResponse,
@@ -68,6 +70,8 @@ __all__ = [
     "AutoIdentifySpeakersResponse",
     # Chat
     "IndexVideoRequest",
+    "VideoSummaryRequest",
+    "VideoSummaryStatus",
     "IndexVideoResponse",
     "ChatRequest",
     "ChatResponse",
