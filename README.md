@@ -9,8 +9,6 @@ AI video transcription with speaker diarization, translation, and RAG-powered ch
   <img src="docs/images/agent-workflow.png" alt="Agent workflow: Claude Code builds and checks a change in the agent container, with advisor and reviewer reviews as the risk tier requires, then opens a pull request. CI and the policy check run on GitHub; only the owner merges and deploys to Cloud Run and Netlify.">
 </picture>
 
-Diagram source: [docs/diagrams/agent-workflow.html](docs/diagrams/agent-workflow.html), made with [stack-diagram](https://github.com/caru-ini/stack-diagram).
-
 <img width="1056" alt="AI Subs upload screen" src="docs/images/app-screenshot.png" />
 
 ## Features
