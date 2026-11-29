@@ -13,7 +13,7 @@ Terraform is being introduced in three phases. Phase 1 (this one) creates only n
 | Runtime SAs `ai-subs-api`, `ai-subs-worker` and their IAM bindings | Terraform `infra/terraform/iam.tf` | Bindings sit on the bucket, secret or job, not the project |
 | CI deployer `ai-subs-deployer`, Workload Identity pool `github`, bucket `gs://ai-subs-poc-build-staging` | Terraform `wif.tf` | Keyless GitHub Actions deploys |
 | Email channel, `job_failed` metric, alerts, uptime check, billing budget | Terraform `monitoring.tf` | |
-| Artifact Registry `ai-subs-repo` and its cleanup policies (delete after 1 day unless among the newest `image_keep_count`, default 5) | Terraform `artifact_registry.tf` | Imported; `prevent_destroy`. Tag immutability stays off: `-dirty` tags are overwritten by design |
+| Artifact Registry `ai-subs-repo` and its cleanup policies (delete after 1 day unless tagged `deployed*` or among the newest `image_keep_count` per package, default 2) | Terraform `artifact_registry.tf` | Imported; `prevent_destroy`. Tag immutability stays off: `-dirty`, `deployed` and `deployed-prev` tags are moved by design. The package `ai-subs-backend-buildcache` holds the BuildKit layer cache (`backend/cloudbuild.yaml`) |
 | Project APIs used below | Terraform `apis.tf` | `disable_on_destroy = false`, so a destroy never switches an API off |
 | Terraform state bucket `gs://ai-subs-poc-tfstate` | `infra/bootstrap_state_bucket.sh` | Versioned; Terraform cannot create its own backend |
 | Cloud Run Service `ai-subs-backend`, worker Job `ai-subs-worker` | `infra/scripts/deploy_image.sh` | Resources, env vars, secret mounts and the image. Run by `backend/deploy.sh`, `infra/scripts/rollback.sh` and `.github/workflows/deploy.yml`. Terraform import in a later phase |
