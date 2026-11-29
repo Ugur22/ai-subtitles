@@ -122,7 +122,18 @@ variable "api_service_name" {
 }
 
 variable "artifact_registry_repository" {
-  description = "Existing Artifact Registry Docker repository (not managed here yet)."
+  description = "Artifact Registry Docker repository (artifact_registry.tf); deploy_image.sh and rollback.sh hard-code the same id."
   type        = string
   default     = "ai-subs-repo"
+}
+
+variable "image_keep_count" {
+  description = "Newest image versions the cleanup policy always keeps; this is the rollback reach in builds."
+  type        = number
+  default     = 5
+
+  validation {
+    condition     = var.image_keep_count >= 3 && floor(var.image_keep_count) == var.image_keep_count
+    error_message = "image_keep_count must be a whole number of at least 3, so a typo cannot delete the rollback targets."
+  }
 }

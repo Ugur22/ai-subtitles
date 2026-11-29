@@ -91,3 +91,16 @@ def test_the_deployer_cannot_change_iam_policies_so_deploys_do_not_try():
     assert "roles/run.admin" not in wif
     assert "google_service_account_key" not in wif
 
+
+def test_artifact_registry_repo_matches_the_deploy_scripts():
+    repo_tf = (TERRAFORM / "artifact_registry.tf").read_text(encoding="utf-8")
+    variables = (TERRAFORM / "variables.tf").read_text(encoding="utf-8")
+    block = variables[variables.index('variable "artifact_registry_repository"'):]
+    repo_id = re.search(r'default\s*=\s*"([^"]+)"', block).group(1)
+
+    for script in (DEPLOY_SCRIPT, REPO / "infra" / "scripts" / "rollback.sh"):
+        image_repo = re.search(r'^IMAGE_REPO="([^"]+)"', script.read_text(encoding="utf-8"), re.M).group(1)
+        assert image_repo.split("/")[-2] == repo_id, script.name
+    assert f"/repositories/{repo_id}\"" in repo_tf
+    assert 'format        = "DOCKER"' in repo_tf
+    assert "prevent_destroy = true" in repo_tf
