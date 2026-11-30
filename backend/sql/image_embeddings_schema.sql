@@ -247,3 +247,92 @@ GRANT EXECUTE ON FUNCTION public.caption_frames_to_process(UUID, TEXT, TEXT, INT
 GRANT EXECUTE ON FUNCTION public.search_images_by_caption_sentences(UUID, vector, TEXT, TEXT, INTEGER) TO service_role;
 GRANT EXECUTE ON FUNCTION public.videos_missing_captions(TEXT, INTEGER) TO service_role;
 GRANT EXECUTE ON FUNCTION public.store_image_caption(UUID, TEXT, UUID, TEXT, vector, TEXT, JSONB) TO service_role;
+
+-- Caption claims spread across the video (migration 026). videos_missing_captions_recent
+-- lives only in the migration: it reads jobs, which this file doesn't create.
+ALTER TABLE public.image_embeddings
+  ADD COLUMN IF NOT EXISTS caption_attempted_at TIMESTAMPTZ;
+ALTER TABLE public.image_embeddings
+  ADD COLUMN IF NOT EXISTS caption_attempts SMALLINT NOT NULL DEFAULT 0;
+
+CREATE OR REPLACE FUNCTION public.claim_caption_frames(
+  p_user_id UUID, target_video_hash TEXT, target_embedding_model TEXT,
+  batch_limit INTEGER DEFAULT 120, include_existing BOOLEAN DEFAULT false,
+  max_attempts INTEGER DEFAULT 3, lease_seconds INTEGER DEFAULT 600
+)
+RETURNS TABLE (id UUID, segment_id TEXT, screenshot_url TEXT, caption TEXT, claimed_at TIMESTAMPTZ)
+LANGUAGE sql VOLATILE SET search_path = public AS $$
+  WITH settings AS (
+    SELECT LEAST(GREATEST(COALESCE(batch_limit, 0), 0), 1000) AS lim,
+           LEAST(GREATEST(COALESCE(max_attempts, 3), 1), 10) AS attempts,
+           make_interval(secs => LEAST(GREATEST(COALESCE(lease_seconds, 600), 60), 3600)) AS lease
+  ),
+  candidates AS (
+    SELECT ie.id, ie.start_time
+    FROM image_embeddings ie, settings s
+    WHERE p_user_id IS NOT NULL AND s.lim > 0
+      AND ie.user_id = p_user_id AND ie.video_hash = target_video_hash
+      AND (include_existing OR ie.caption IS NULL OR ie.caption_embedding IS NULL
+           OR ie.caption_embedding_model IS DISTINCT FROM target_embedding_model)
+      AND (include_existing OR ie.caption_attempts < s.attempts)
+      AND (ie.caption_attempted_at IS NULL OR ie.caption_attempted_at < now() - s.lease)
+    FOR UPDATE OF ie SKIP LOCKED
+  ),
+  ranked AS (
+    SELECT c.id, c.start_time,
+           count(*) OVER () AS n,
+           min(c.start_time) OVER () AS t0,
+           max(c.start_time) OVER () AS t1
+    FROM candidates c
+  ),
+  -- Buckets are equal slices of time, not of frame count, so dialogue-heavy
+  -- stretches (more segment screenshots) don't take most of the budget.
+  bucketed AS (
+    SELECT r.id, r.start_time, r.n,
+           CASE WHEN r.t1 > r.t0
+             THEN LEAST(floor((r.start_time - r.t0) / (r.t1 - r.t0) * s.lim)::INTEGER, s.lim - 1)
+             ELSE 0
+           END AS bucket
+    FROM ranked r, settings s
+  ),
+  picked AS (
+    SELECT b.id FROM bucketed b, settings s WHERE b.n <= s.lim
+    UNION ALL
+    (SELECT DISTINCT ON (b.bucket) b.id
+     FROM bucketed b, settings s WHERE b.n > s.lim
+     ORDER BY b.bucket, b.start_time, b.id)
+  )
+  UPDATE image_embeddings AS ie
+  SET caption_attempted_at = now(),
+      caption_attempts = LEAST(ie.caption_attempts + 1, 32767)
+  FROM picked
+  WHERE ie.id = picked.id AND ie.user_id = p_user_id AND ie.video_hash = target_video_hash
+  RETURNING ie.id, ie.segment_id, ie.screenshot_url, ie.caption, ie.caption_attempted_at;
+$$;
+
+REVOKE ALL ON FUNCTION public.claim_caption_frames(UUID, TEXT, TEXT, INTEGER, BOOLEAN, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_caption_frames(UUID, TEXT, TEXT, INTEGER, BOOLEAN, INTEGER, INTEGER) TO service_role;
+
+-- Hands back frames a caller claimed but never sent to the vision API (it hit
+-- its deadline or was cancelled first), so they keep their attempt and can be
+-- claimed again right away. p_claimed_at is the claimed_at its claim returned:
+-- a frame re-claimed by someone else after the lease ran out is left alone.
+CREATE OR REPLACE FUNCTION public.release_caption_frames(
+  p_user_id UUID, target_video_hash TEXT, image_ids UUID[], p_claimed_at TIMESTAMPTZ
+)
+RETURNS INTEGER
+LANGUAGE sql VOLATILE SET search_path = public AS $$
+  WITH released AS (
+    UPDATE image_embeddings AS ie
+    SET caption_attempts = GREATEST(ie.caption_attempts - 1, 0),
+        caption_attempted_at = NULL
+    WHERE ie.user_id = p_user_id AND ie.video_hash = target_video_hash
+      AND ie.id = ANY(COALESCE(image_ids, '{}'::UUID[]))
+      AND ie.caption_attempted_at = p_claimed_at
+    RETURNING 1
+  )
+  SELECT count(*)::INTEGER FROM released;
+$$;
+
+REVOKE ALL ON FUNCTION public.release_caption_frames(UUID, TEXT, UUID[], TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.release_caption_frames(UUID, TEXT, UUID[], TIMESTAMPTZ) TO service_role;
