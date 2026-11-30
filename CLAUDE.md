@@ -31,7 +31,7 @@ The tier comes from what the change touches, computed from the diff (`tools/harn
 - `backend-developer` (`backend/`), `frontend-developer` (`frontend/`), `bug-fixer` (a failing test or error): scoped changes. Work that spans both starts with the API shape (route, request and response fields) fixed in the plan.
 - `reviewer` (Sonnet, read-only): reviews the finished diff before the PR. Required for Review and Sensitive changes, whoever wrote the code, and for any diff a subagent wrote.
 - `advisor` (Opus, read-only): before implementing a Sensitive plan, before a significant architectural decision, and after the same failure twice. It advises; the lead decides.
-- Repo-wide searches: the built-in Explore agent.
+- Repo-wide searches: `graphify query` first when `graphify-out/graph.json` exists (see graphify below); the built-in Explore agent for broad sweeps, or when there is no graph or it doesn't answer.
 - Scale to the task. An Ordinary change needs no delegation and no review agent; delegate when work spans modules.
 - Every delegation prompt states, so nothing depends on the agent guessing:
   - **Goal**: one sentence.
@@ -118,4 +118,4 @@ Rules:
 - For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
-- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+- After modifying code, run `graphify update .` when `graphify-out/` exists, to keep the graph current (AST-only, no API cost).
