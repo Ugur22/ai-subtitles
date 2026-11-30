@@ -1,4 +1,7 @@
 {
+  "enabledPlugins": {
+    "claude-mem@thedotmack": true
+  },
   "hooks": {
     "PreToolUse": [
       {
@@ -87,9 +90,5 @@
         ]
       }
     ]
-  },
-  "enabledPlugins": {
-    "claude-mem@thedotmack": true,
-    "ponytail@ponytail": true
   }
 }
