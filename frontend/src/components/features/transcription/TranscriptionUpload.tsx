@@ -347,7 +347,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
         )}
 
         {transcription && (
-          <div className="h-[calc(100vh-3.5rem)] flex flex-col overflow-hidden" style={{ gap: '8px' }}>
+          <div className="h-screen flex flex-col overflow-hidden" style={{ gap: '8px' }}>
             <TranscriptHeader
               transcription={transcription}
               onClose={closeJob}

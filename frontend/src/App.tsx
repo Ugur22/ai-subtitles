@@ -89,7 +89,14 @@ function App() {
                     </MainLayout>
                   }
                 />
-                <Route path="/admin" element={<AdminDashboard />} />
+                <Route
+                  path="/admin"
+                  element={
+                    <MainLayout>
+                      <AdminDashboard />
+                    </MainLayout>
+                  }
+                />
               </Route>
 
               {/* Catch all - redirect to home */}

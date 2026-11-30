@@ -41,7 +41,7 @@ export const UsersList: React.FC<UsersListProps> = ({
   }
 
   return (
-    <div className="rounded-md overflow-hidden" style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+    <div className="overflow-hidden rounded-xl border border-black/[0.08] bg-white/75 backdrop-blur-xl dark:border-white/[0.09] dark:bg-[#141419]/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
       <div className="px-5 py-4" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
         <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Users</h3>
         <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>Total: {users.length}</p>
