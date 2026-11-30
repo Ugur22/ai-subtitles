@@ -28,45 +28,52 @@ const WarningIcon = () => (
 );
 
 const IndexingBanner: React.FC<{ icon: React.ReactNode; color: string; message: string }> = ({ icon, color, message }) => (
-  <div className="mt-3 px-3 py-2 rounded-lg flex items-center gap-2 border" style={{ background: "var(--bg-overlay)", borderColor: "var(--border-subtle)" }}>
+  <div className="px-2.5 py-1.5 rounded-md flex items-center gap-2 border" style={{ background: "var(--bg-overlay)", borderColor: "var(--border-subtle)" }}>
     {icon}
-    <p className="text-sm" style={{ color }}>{message}</p>
+    <p className="text-xs" style={{ color }}>{message}</p>
   </div>
 );
 
 const ReindexBanner: React.FC<{ tone: React.CSSProperties; message: string }> = ({ tone, message }) => (
-  <div className="mt-2 px-3 py-2 rounded-lg flex items-center gap-2 text-sm border" style={tone}>
+  <div className="px-2.5 py-1.5 rounded-md flex items-center gap-2 text-xs border" style={tone}>
     <span>{message}</span>
   </div>
 );
 
-export const ChatStatusBanners: React.FC<ChatStatusBannersProps> = ({ reindexStatus, indexingStatus }) => (
-  <div className="px-4 py-2" style={{ background: "var(--bg-surface)" }}>
-    {match(reindexStatus)
-      .with("idle", "running", () => null)
-      .with("started", () => (
-        <ReindexBanner tone={SUCCESS_TONE} message="Re-indexing started — visual search will update in a few minutes." />
-      ))
-      .with("failed", () => (
-        <ReindexBanner tone={FAILURE_TONE} message="Re-indexing failed. Please try again." />
-      ))
-      .exhaustive()}
+export const ChatStatusBanners: React.FC<ChatStatusBannersProps> = ({ reindexStatus, indexingStatus }) => {
+  const reindexBanner = match(reindexStatus)
+    .with("idle", "running", () => null)
+    .with("started", () => (
+      <ReindexBanner tone={SUCCESS_TONE} message="Re-indexing started — visual search will update in a few minutes." />
+    ))
+    .with("failed", () => (
+      <ReindexBanner tone={FAILURE_TONE} message="Re-indexing failed. Please try again." />
+    ))
+    .exhaustive();
 
-    {match(indexingStatus)
-      .with({ kind: "idle" }, () => null)
-      .with({ kind: "indexing" }, () => (
-        <IndexingBanner icon={<Spinner />} color="var(--text-secondary)" message="Indexing video for chat…" />
-      ))
-      .with({ kind: "done" }, ({ imagesIndexed }) => (
-        <IndexingBanner
-          icon={<CheckIcon />}
-          color="var(--c-success)"
-          message={imagesIndexed ? "Video and images indexed" : "Video indexed, images skipped"}
-        />
-      ))
-      .with({ kind: "failed" }, () => (
-        <IndexingBanner icon={<WarningIcon />} color="var(--c-error)" message="Indexing failed" />
-      ))
-      .exhaustive()}
-  </div>
-);
+  const indexingBanner = match(indexingStatus)
+    .with({ kind: "idle" }, () => null)
+    .with({ kind: "indexing" }, () => (
+      <IndexingBanner icon={<Spinner />} color="var(--text-secondary)" message="Indexing video for chat…" />
+    ))
+    .with({ kind: "done" }, ({ imagesIndexed }) => (
+      <IndexingBanner
+        icon={<CheckIcon />}
+        color="var(--c-success)"
+        message={imagesIndexed ? "Video and images indexed" : "Video indexed, images skipped"}
+      />
+    ))
+    .with({ kind: "failed" }, () => (
+      <IndexingBanner icon={<WarningIcon />} color="var(--c-error)" message="Indexing failed" />
+    ))
+    .exhaustive();
+
+  if (!reindexBanner && !indexingBanner) return null;
+
+  return (
+    <div className="px-3 pt-2 flex flex-col gap-1.5 shrink-0" style={{ background: "var(--bg-surface)" }}>
+      {reindexBanner}
+      {indexingBanner}
+    </div>
+  );
+};

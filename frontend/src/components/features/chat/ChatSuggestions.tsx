@@ -17,21 +17,41 @@ interface ChatSuggestionsProps {
 }
 
 export const ChatSuggestions: React.FC<ChatSuggestionsProps> = ({ sendMessage }) => (
+  <div className="chat-empty">
+    <div className="chat-empty-intro">
+      <div className="chat-empty-title">
+        <span className="chat-empty-spark" aria-hidden="true">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M12 2v4m6.364.636l-2.828 2.828M22 12h-4m-.636 6.364l-2.828-2.828M12 22v-4m-6.364-.636l2.828-2.828M2 12h4m.636-6.364l2.828 2.828"
+            />
+          </svg>
+        </span>
+        <h3>Ask this transcript</h3>
+      </div>
+      <p>Answers cite exact moments in the video — click any timestamp to jump.</p>
+    </div>
+
     <div className="sug-list">
       <div className="sug-list-label">Try asking</div>
-      {quickQuestions.map((question, index) => {
-        return (
-          <button
-            key={index}
-            onClick={() => sendMessage(question)}
-            className="sug"
-          >
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.8}>
-              <path strokeLinecap="round" strokeLinejoin="round" d={SUGGESTION_ICONS[index % SUGGESTION_ICONS.length]} />
-            </svg>
-            {question}
-          </button>
-        );
-      })}
+      {quickQuestions.map((question, index) => (
+        <button
+          key={index}
+          type="button"
+          onClick={() => sendMessage(question)}
+          className="sug"
+        >
+          <svg className="sug-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.8} aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d={SUGGESTION_ICONS[index % SUGGESTION_ICONS.length]} />
+          </svg>
+          <span className="flex-1 min-w-0">{question}</span>
+          <svg className="sug-arrow" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 12h14m-6-6l6 6-6 6" />
+          </svg>
+        </button>
+      ))}
     </div>
+  </div>
 );

@@ -7,9 +7,9 @@ export const EFFORT_LABELS: Record<ReasoningEffort, string> = {
   xhigh: "Extra high · most thinking",
 };
 
-export const FIELD_LABEL_CLASS = "text-xs font-medium w-[4.5rem] shrink-0";
+export const FIELD_LABEL_CLASS = "text-xs font-medium shrink-0";
 
-export const FIELD_WIDTH_CLASS = "w-56";
+export const FIELD_WIDTH_CLASS = "w-full min-w-0";
 
 export const PROVIDER_LABELS: Record<string, string> = {
   grok: "Grok (xAI)",

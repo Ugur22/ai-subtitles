@@ -165,8 +165,10 @@ export function renderWithTimestamps(
     parts.push(
       <button
         key={`ts-${match.index}`}
+        type="button"
         onClick={() => onTimestampClick?.(startTs)}
         className="tc mx-0.5"
+        title={`Jump to ${displayTimestamp(startTs)}`}
       >
         {label}
       </button>,
@@ -207,7 +209,7 @@ export function buildMarkdownComponents(
       const icon = getSectionIcon(text);
       return (
         <h2
-          className="flex items-center gap-2 text-base font-medium mt-5 mb-2 pb-2 border-b"
+          className="flex items-center gap-1.5 text-[13.5px] font-semibold mt-3.5 mb-1.5 pb-1 border-b"
           style={{ color: "var(--text-primary)", borderColor: "var(--border-subtle)" }}
         >
           {icon}
@@ -217,21 +219,35 @@ export function buildMarkdownComponents(
     },
     h3({ children }) {
       return (
-        <h3 className="text-sm font-medium mt-3 mb-1" style={{ color: "var(--text-primary)" }}>
+        <h3 className="text-[13px] font-semibold mt-2.5 mb-1" style={{ color: "var(--text-primary)" }}>
           {children}
         </h3>
       );
     },
     p({ children }) {
       return (
-        <p className="text-sm my-1.5 leading-relaxed" style={{ color: "var(--text-primary)" }}>
+        <p className="text-[13.5px] my-1.5 leading-relaxed first:mt-0 last:mb-0" style={{ color: "var(--text-primary)" }}>
           {processChildren(children, onTimestampClick)}
         </p>
       );
     },
+    ul({ children }) {
+      return (
+        <ul className="my-1.5 pl-4 space-y-1 list-disc" style={{ color: "var(--text-primary)" }}>
+          {children}
+        </ul>
+      );
+    },
+    ol({ children }) {
+      return (
+        <ol className="my-1.5 pl-4 space-y-1 list-decimal" style={{ color: "var(--text-primary)" }}>
+          {children}
+        </ol>
+      );
+    },
     li({ children }) {
       return (
-        <li className="text-sm leading-relaxed" style={{ color: "var(--text-primary)" }}>
+        <li className="text-[13.5px] leading-relaxed" style={{ color: "var(--text-primary)" }}>
           {processChildren(children, onTimestampClick)}
         </li>
       );
@@ -239,16 +255,53 @@ export function buildMarkdownComponents(
     blockquote({ children }) {
       return (
         <blockquote
-          className="border-l-2 px-4 py-2 my-3 not-italic"
-          style={{ borderLeftColor: "var(--accent)", background: "var(--bg-subtle)" }}
+          className="border-l-2 px-3 py-1.5 my-2.5 not-italic rounded-r"
+          style={{ borderLeftColor: "var(--accent)", background: "var(--bg-subtle)", color: "var(--text-secondary)" }}
         >
           {children}
         </blockquote>
       );
     },
+    code({ children, className }) {
+      const isBlock = Boolean(className);
+      if (isBlock) {
+        return <code className={`${className} mono text-xs`}>{children}</code>;
+      }
+      return (
+        <code
+          className="mono text-[12px] px-1 py-0.5 rounded"
+          style={{ background: "var(--bg-subtle)", color: "var(--text-primary)" }}
+        >
+          {children}
+        </code>
+      );
+    },
+    pre({ children }) {
+      return (
+        <pre
+          className="my-2 p-2.5 rounded-md overflow-x-auto text-xs border"
+          style={{ background: "var(--bg-subtle)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
+        >
+          {children}
+        </pre>
+      );
+    },
+    a({ children, href }) {
+      return (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          className="underline underline-offset-2 transition-colors"
+          style={{ color: "var(--accent)" }}
+        >
+          {children}
+        </a>
+      );
+    },
     strong({ children }) {
       return (
-        <strong className="font-medium" style={{ color: "var(--text-primary)" }}>{children}</strong>
+        <strong className="font-semibold" style={{ color: "var(--text-primary)" }}>{children}</strong>
       );
     },
   };
