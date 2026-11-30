@@ -44,6 +44,7 @@ export default {
         'c-success':  'var(--c-success)',
         'c-error':    'var(--c-error)',
         'c-warning':  'var(--c-warning)',
+        'tech-green': '#00FF66',
       },
       fontFamily: {
         sans: ['DM Sans', 'system-ui', '-apple-system', 'sans-serif'],
@@ -60,7 +61,11 @@ export default {
         xs: 'var(--shadow-xs)',
         sm: 'var(--shadow-sm)',
         md: 'var(--shadow-md)',
-        lg: 'var(--shadow-lg)',      },
+        lg: 'var(--shadow-lg)',
+        'hard-sm': '2px 2px 0px 0px #000000',
+        'hard': '4px 4px 0px 0px #000000',
+        'hard-green': '3px 3px 0px 0px #00FF66',
+      },
       typography: {
         DEFAULT: {
           css: {
@@ -181,8 +186,9 @@ export default {
         },
       },
       animation: {
-        'fade-in': 'fadeIn 0.2s ease-out',
-        'slide-in': 'slideIn 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+        'fade-in': 'fadeIn 0.16s ease-out',
+        'slide-in': 'slideIn 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
+        'slide-in-right': 'slideInRight 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
         'progress-indeterminate': 'progressIndeterminate 1.5s ease-in-out infinite',
       },
       keyframes: {
@@ -193,6 +199,10 @@ export default {
         slideIn: {
           '0%':   { transform: 'translateY(8px)', opacity: '0' },
           '100%': { transform: 'translateY(0)',   opacity: '1' },
+        },
+        slideInRight: {
+          '0%':   { transform: 'translateX(28px)', opacity: '0' },
+          '100%': { transform: 'translateX(0)',    opacity: '1' },
         },
         progressIndeterminate: {
           '0%':   { transform: 'translateX(-100%)' },

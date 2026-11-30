@@ -1,228 +1,188 @@
-/**
- * Header - Main application header
- */
-
 import React, { Fragment } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Menu, Transition } from '@headlessui/react';
+import {
+  ArrowRightStartOnRectangleIcon,
+  Bars3Icon,
+  Cog6ToothIcon,
+  MoonIcon,
+  ShieldCheckIcon,
+  SunIcon,
+  UserIcon,
+} from '@heroicons/react/24/outline';
 import { useAuth } from '../../hooks/useAuth';
 import { useSettings } from '../../hooks/useSettings';
-import { useJobs } from '../../hooks/useJobs';
 import { useTheme } from '../../hooks/useTheme';
 
-export const Header: React.FC = () => {
+export interface HeaderProps {
+  onOpenMobileMenu?: () => void;
+}
+
+export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
   const { user, logout } = useAuth();
   const { openSettings } = useSettings();
-  const { activeJobCount, setShowJobPanel } = useJobs();
   const { theme, toggleTheme } = useTheme();
+  const location = useLocation();
+
+  const isAdminRoute = location.pathname.startsWith('/admin');
+  const pageTitle = isAdminRoute ? 'Admin' : 'New transcription';
+  const themeLabel = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+
+  const initials = (user?.display_name || user?.email || 'U')
+    .split(/\s+/)
+    .map((s) => s.charAt(0).toUpperCase())
+    .slice(0, 2)
+    .join('');
 
   return (
-    <>
-      <header
-        style={{
-          backgroundColor: 'var(--bg-subtle)',
-          borderBottom: '1px solid var(--border-subtle)',
-        }}
-      >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-12">
+    <header className="sticky top-0 z-20 h-14 shrink-0 border-b border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
+      <div className="flex h-full items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+        <div className="flex min-w-0 items-center gap-3">
+          {onOpenMobileMenu && (
+            <button
+              type="button"
+              onClick={onOpenMobileMenu}
+              aria-label="Open navigation menu"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-slate-200 bg-white text-slate-700 transition-colors hover:border-black hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green active:bg-slate-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-600 dark:hover:text-white lg:hidden"
+            >
+              <Bars3Icon className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
 
-            {/* Logo */}
-            <Link to="/" className="flex items-center">
-              <span
-                style={{
-                  fontWeight: 600,
-                  fontSize: '15px',
-                  letterSpacing: '-0.01em',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                AI Subs
-              </span>
+          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm">
+            <Link
+              to="/"
+              className="font-mono text-xs uppercase tracking-[0.1em] text-slate-500 transition-colors hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green rounded-sm dark:text-zinc-400 dark:hover:text-white"
+            >
+              Workspace
             </Link>
-
-            {/* Right side */}
-            <div className="flex items-center gap-1">
-
-              {/* Jobs indicator */}
-              <button
-                onClick={() => setShowJobPanel(true)}
-                style={{ color: 'var(--text-secondary)', position: 'relative' }}
-                className="btn-ghost p-2 rounded-md"
-                title="Transcription history"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-                    d="M12 8v4l2.5 2.5M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                {activeJobCount > 0 && (
-                  <span
-                    style={{
-                      position: 'absolute',
-                      top: '4px',
-                      right: '4px',
-                      width: '8px',
-                      height: '8px',
-                      borderRadius: '50%',
-                      backgroundColor: 'var(--accent)',
-                    }}
-                  />
-                )}
-              </button>
-
-              {/* Settings */}
-              <button
-                onClick={() => openSettings()}
-                style={{ color: 'var(--text-secondary)' }}
-                className="btn-ghost p-2 rounded-md"
-                title="Settings"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-                    d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                </svg>
-              </button>
-
-              {/* Theme toggle */}
-              <button
-                onClick={toggleTheme}
-                style={{ color: 'var(--text-secondary)' }}
-                className="btn-ghost p-2 rounded-md"
-                aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              >
-                {theme === 'dark' ? (
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-                      d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364-.707.707M6.343 17.657l-.707.707M17.657 17.657l-.707-.707M6.343 6.343l-.707-.707M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z" />
-                  </svg>
-                ) : (
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-                      d="M21.752 15.002A9.72 9.72 0 0 1 18 15.75 9.75 9.75 0 0 1 8.25 6c0-1.33.266-2.597.748-3.752A9.754 9.754 0 0 0 3 12c0 5.385 4.365 9.75 9.75 9.75 4.771 0 8.757-3.43 9.748-8z" />
-                  </svg>
-                )}
-              </button>
-
-              {/* User menu */}
-              <Menu as="div" className="relative ml-1">
-                <Menu.Button
-                  className="flex items-center gap-2 px-2 py-1.5 rounded-md transition-colors duration-150 hover:bg-[var(--bg-surface)]"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  <div
-                    style={{
-                      width: '26px',
-                      height: '26px',
-                      borderRadius: '50%',
-                      backgroundColor: 'var(--bg-surface)',
-                      border: '1px solid var(--border-default)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '11px',
-                      fontWeight: 600,
-                      color: 'var(--text-primary)',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {user?.email?.charAt(0).toUpperCase()}
-                  </div>
-                  <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                  </svg>
-                </Menu.Button>
-
-                <Transition
-                  as={Fragment}
-                  enter="transition ease-out duration-100"
-                  enterFrom="transform opacity-0 scale-95"
-                  enterTo="transform opacity-100 scale-100"
-                  leave="transition ease-in duration-75"
-                  leaveFrom="transform opacity-100 scale-100"
-                  leaveTo="transform opacity-0 scale-95"
-                >
-                  <Menu.Items
-                    className="absolute right-0 mt-1 w-52 origin-top-right rounded-md z-50 py-1"
-                    style={{
-                      backgroundColor: 'var(--bg-overlay)',
-                      border: '1px solid var(--border-subtle)',
-                      boxShadow: 'var(--shadow-overlay)',
-                    }}
-                  >
-                    <div
-                      className="px-3 py-2 mb-1"
-                      style={{ borderBottom: '1px solid var(--border-subtle)' }}
-                    >
-                      <p style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                        {user?.display_name || 'User'}
-                      </p>
-                      <p style={{ fontSize: '12px', color: 'var(--text-tertiary)' }} className="truncate">
-                        {user?.email}
-                      </p>
-                    </div>
-
-                    {user?.is_admin && (
-                      <Menu.Item>
-                        {({ active }) => (
-                          <Link
-                            to="/admin"
-                            className="block px-3 py-1.5 text-sm transition-colors duration-100"
-                            style={{
-                              color: 'var(--text-secondary)',
-                              backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
-                            }}
-                          >
-                            Admin Dashboard
-                          </Link>
-                        )}
-                      </Menu.Item>
-                    )}
-
-                    <Menu.Item>
-                      {({ active }) => (
-                        <button
-                          onClick={() => openSettings('profile')}
-                          className="block w-full text-left px-3 py-1.5 text-sm transition-colors duration-100"
-                          style={{
-                            color: 'var(--text-secondary)',
-                            backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
-                          }}
-                        >
-                          Profile settings
-                        </button>
-                      )}
-                    </Menu.Item>
-
-                    <div style={{ borderTop: '1px solid var(--border-subtle)', marginTop: '4px', paddingTop: '4px' }}>
-                      <Menu.Item>
-                        {({ active }) => (
-                          <button
-                            onClick={() => logout()}
-                            className="flex items-center gap-2 w-full text-left px-3 py-1.5 text-sm transition-colors duration-100"
-                            style={{
-                              color: 'var(--text-secondary)',
-                              backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
-                            }}
-                          >
-                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-                                d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                            </svg>
-                            Sign out
-                          </button>
-                        )}
-                      </Menu.Item>
-                    </div>
-                  </Menu.Items>
-                </Transition>
-              </Menu>
-            </div>
-          </div>
+            <span className="font-mono text-xs text-slate-300 dark:text-zinc-700" aria-hidden="true">
+              /
+            </span>
+            <span className="flex items-center gap-2 truncate font-medium text-black dark:text-white">
+              <span className="h-1.5 w-1.5 shrink-0 bg-tech-green" aria-hidden="true" />
+              <span className="truncate">{pageTitle}</span>
+            </span>
+          </nav>
         </div>
-      </header>
 
-    </>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => openSettings()}
+            aria-label="Settings"
+            title="Settings"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-transparent text-slate-600 transition-colors duration-150 hover:border-slate-200 hover:bg-slate-50 hover:text-black active:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-900 dark:hover:text-white"
+          >
+            <Cog6ToothIcon className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={themeLabel}
+            title={themeLabel}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-transparent text-slate-600 transition-colors duration-150 hover:border-slate-200 hover:bg-slate-50 hover:text-black active:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-900 dark:hover:text-white"
+          >
+            {theme === 'dark' ? (
+              <SunIcon className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <MoonIcon className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+
+          <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-zinc-800" aria-hidden="true" />
+
+          <Menu as="div" className="relative">
+            <Menu.Button
+              aria-label="Account menu"
+              className="group flex h-8 w-8 items-center justify-center rounded-full border border-black bg-black font-mono text-[11px] font-semibold tracking-tight text-tech-green transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green focus-visible:ring-offset-2 dark:border-zinc-600"
+            >
+              {initials}
+            </Menu.Button>
+
+            <Transition
+              as={Fragment}
+              enter="transition ease-out duration-100"
+              enterFrom="transform opacity-0 translate-y-1"
+              enterTo="transform opacity-100 translate-y-0"
+              leave="transition ease-in duration-75"
+              leaveFrom="transform opacity-100 translate-y-0"
+              leaveTo="transform opacity-0 translate-y-1"
+            >
+              <Menu.Items className="absolute right-0 mt-2 w-56 origin-top-right rounded-sm border border-black bg-white py-1 shadow-hard-sm focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 z-50">
+                <div className="border-b border-slate-200 px-3 py-2 dark:border-zinc-800">
+                  <p className="truncate text-xs font-semibold text-black dark:text-white">
+                    {user?.display_name || 'User'}
+                  </p>
+                  {user?.email && (
+                    <p className="truncate font-mono text-[11px] text-slate-500 dark:text-zinc-400">
+                      {user.email}
+                    </p>
+                  )}
+                </div>
+
+                {user?.is_admin && (
+                  <Menu.Item>
+                    {({ active }) => (
+                      <Link
+                        to="/admin"
+                        className={[
+                          'flex items-center gap-2 px-3 py-2 text-xs font-medium transition-colors',
+                          active
+                            ? 'bg-slate-100 text-black dark:bg-zinc-900 dark:text-tech-green'
+                            : 'text-slate-700 dark:text-zinc-300',
+                        ].join(' ')}
+                      >
+                        <ShieldCheckIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        Admin Dashboard
+                      </Link>
+                    )}
+                  </Menu.Item>
+                )}
+
+                <Menu.Item>
+                  {({ active }) => (
+                    <button
+                      type="button"
+                      onClick={() => openSettings('profile')}
+                      className={[
+                        'flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium transition-colors',
+                        active
+                          ? 'bg-slate-100 text-black dark:bg-zinc-900 dark:text-tech-green'
+                          : 'text-slate-700 dark:text-zinc-300',
+                      ].join(' ')}
+                    >
+                      <UserIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      Profile
+                    </button>
+                  )}
+                </Menu.Item>
+
+                <div className="mt-1 border-t border-slate-200 pt-1 dark:border-zinc-800">
+                  <Menu.Item>
+                    {({ active }) => (
+                      <button
+                        type="button"
+                        onClick={() => logout()}
+                        className={[
+                          'flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium transition-colors',
+                          active
+                            ? 'bg-slate-100 text-black dark:bg-zinc-900 dark:text-white'
+                            : 'text-slate-700 dark:text-zinc-300',
+                        ].join(' ')}
+                      >
+                        <ArrowRightStartOnRectangleIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        Sign out
+                      </button>
+                    )}
+                  </Menu.Item>
+                </div>
+              </Menu.Items>
+            </Transition>
+          </Menu>
+        </div>
+      </div>
+    </header>
   );
 };
