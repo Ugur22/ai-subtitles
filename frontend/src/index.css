@@ -46,18 +46,16 @@
   --c-error:   oklch(52% 0.22 25);
   --c-warning: oklch(44% 0.16 65);
 
-  /* Radii */
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 20px;
+  --radius-xs: 2px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
 
-  /* Elevation */
-  --shadow-xs: 0 1px 2px oklch(0% 0 0 / 0.04);
-  --shadow-sm: 0 1px 2px oklch(0% 0 0 / 0.04), 0 2px 4px oklch(0% 0 0 / 0.04);
-  --shadow-md: 0 4px 12px oklch(0% 0 0 / 0.08), 0 1px 3px oklch(0% 0 0 / 0.05);
-  --shadow-lg: 0 16px 40px oklch(0% 0 0 / 0.14), 0 2px 6px oklch(0% 0 0 / 0.05);
+  --shadow-xs: 1px 1px 0px 0px rgba(0, 0, 0, 0.08);
+  --shadow-sm: 2px 2px 0px 0px rgba(0, 0, 0, 0.10);
+  --shadow-md: 3px 3px 0px 0px rgba(0, 0, 0, 0.14);
+  --shadow-lg: 4px 4px 0px 0px rgba(0, 0, 0, 0.22);
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -186,25 +184,17 @@ body {
 
   /* Buttons */
   .btn-primary {
-    @apply inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-md
-           transition-all duration-150
-           focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2
+    @apply inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-sm border border-black
+           bg-black text-tech-green transition-colors duration-150
+           hover:bg-zinc-900 active:translate-y-px
+           focus:outline-none focus-visible:ring-2 focus-visible:ring-tech-green focus-visible:ring-offset-2
            disabled:opacity-40 disabled:cursor-not-allowed;
-    background-color: var(--accent);
-    color: var(--accent-text);
-  }
-  .btn-primary:hover:not(:disabled) {
-    filter: brightness(1.08);
-  }
-  .btn-primary:active:not(:disabled) {
-    filter: brightness(0.95);
-    transform: scale(0.98);
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-md
-           transition-all duration-150
-           focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2
+    @apply inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-sm
+           transition-colors duration-150
+           focus:outline-none focus-visible:ring-2 focus-visible:ring-tech-green focus-visible:ring-offset-2
            disabled:opacity-40 disabled:cursor-not-allowed;
     background-color: transparent;
     color: var(--text-primary);
@@ -212,16 +202,16 @@ body {
   }
   .btn-secondary:hover:not(:disabled) {
     background-color: var(--bg-surface);
-    border-color: var(--border-default);
+    border-color: var(--text-primary);
   }
   .btn-secondary:active:not(:disabled) {
-    transform: scale(0.98);
+    transform: translateY(1px);
   }
 
   .btn-ghost {
-    @apply inline-flex items-center justify-center px-3 py-2 text-sm font-medium rounded-md
-           transition-all duration-150
-           focus:outline-none focus-visible:ring-2
+    @apply inline-flex items-center justify-center px-3 py-2 text-sm font-medium rounded-sm
+           transition-colors duration-150
+           focus:outline-none focus-visible:ring-2 focus-visible:ring-tech-green
            disabled:opacity-40 disabled:cursor-not-allowed;
     background-color: transparent;
     color: var(--text-secondary);
@@ -231,7 +221,7 @@ body {
     color: var(--text-primary);
   }
   .btn-ghost:active:not(:disabled) {
-    transform: scale(0.97);
+    transform: translateY(1px);
   }
 
   .btn-danger {

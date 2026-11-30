@@ -37,7 +37,7 @@ const baseProps = () => ({
 });
 
 describe("UploadZone", () => {
-  it("adapts heading and preview visibility between new and returning users", () => {
+  it("adapts heading between new and returning users and opens helper modals", () => {
     const { rerender } = render(
       <UploadZone {...baseProps()} hasHistory={false}>
         <div>Recent slot</div>
@@ -45,8 +45,6 @@ describe("UploadZone", () => {
     );
 
     expect(screen.getByRole("heading", { level: 1, name: "Every word. Every speaker." })).toBeTruthy();
-    expect(screen.queryByText(/your next transcript starts here/i)).toBeNull();
-    expect(screen.queryByText("VIDEO / AUDIO → TRANSCRIPT")).toBeNull();
 
     rerender(
       <UploadZone {...baseProps()} hasHistory={true}>
@@ -55,25 +53,27 @@ describe("UploadZone", () => {
     );
 
     expect(screen.getByRole("heading", { level: 1, name: "New transcription" })).toBeTruthy();
-    const toggle = screen.getByRole("button", { name: "See an example" });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
-    const helpToggle = screen.getByRole("button", { name: "How transcription works" });
-    expect(helpToggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(helpToggle);
-    expect(helpToggle.getAttribute("aria-expanded")).toBe("true");
+    const howCard = screen.getByRole("button", { name: /How transcription works/i });
+    fireEvent.click(howCard);
+
+    expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByText("Bring your footage")).toBeTruthy();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("makes OutputPreview rows and play button interactive", () => {
+  it("opens the interactive OutputPreview inside the See an example modal", () => {
     vi.useFakeTimers();
     render(
       <UploadZone {...baseProps()} hasHistory={false}>
         <div />
       </UploadZone>,
     );
+
+    fireEvent.click(screen.getByRole("button", { name: /See an example/i }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
 
     const luciaRow = screen.getByRole("button", { name: /00:11:58.*Lucía/i });
     const martaRow = screen.getByRole("button", { name: /00:12:04.*Marta/i });
@@ -93,6 +93,9 @@ describe("UploadZone", () => {
       vi.advanceTimersByTime(2600);
     });
     expect(screen.getByRole("button", { name: /00:12:04.*Marta/i }).getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close modal" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("lets users remove a selected file and blocks over-limit files inline", () => {
