@@ -24,7 +24,7 @@ screenshots → analysis. Runs as async jobs on Cloud Run workers.
 
 Runtime: torch / torchaudio 2.8.0, numpy 2.2.6.
 
-Feature flags: none are defined at the moment. Flags are listed in `KNOWN_FLAGS` (`services/feature_flags.py`, flagsmith 6.3.0); the backend is the only Flagsmith client and caches values (`FLAG_CACHE_SECONDS`), the browser reads them from `GET /api/features` and hides flagged tabs until they load, and flagged routes return 404 while off.
+Feature flags: `video_summaries` (hierarchical video summaries via `POST /api/video_summary/` and summary overview + capped planner lookups in chat; Flagsmith feature value optionally holds a comma/newline-separated allowlist of user IDs, empty = all users). Flags are listed in `KNOWN_FLAGS` (`services/feature_flags.py`, flagsmith 6.3.0); the backend is the only Flagsmith client and caches values (`FLAG_CACHE_SECONDS`), the browser reads them from `GET /api/features` and hides flagged tabs until they load, and flagged routes return 404 while off.
 
 ## LLM chat (RAG)
 Streaming chat grounded in a video: multi-modal retrieval (text + CLIP visual + captions +

@@ -18,6 +18,7 @@ from evals.evaluate_chat import (  # noqa: E402
     answer_terms_ok,
     citation_overlap,
     forbidden_claims_ok,
+    parse_sse_stream,
     run_case,
     validate_case,
 )
@@ -228,3 +229,109 @@ def test_request_failures_do_not_store_session_material():
     result = run_case(_case(), BrokenClient(), provider=None)
     assert result["passed"] is False
     assert result["error"] == "Request failed (RuntimeError)"
+
+
+# --- SSE / --stream mode --------------------------------------------------
+
+
+def _sse_lines(events):
+    lines = []
+    for event in events:
+        lines.append(f"data: {json.dumps(event)}")
+        lines.append("")
+    return lines
+
+
+def test_parse_sse_stream_assembles_tokens_sources_tool_calls_and_handles_reset():
+    lines = [
+        ": keepalive",
+        *_sse_lines([
+            {"type": "phase", "phase": "planning", "label": "Planning lookups"},
+            {
+                "type": "sources",
+                "sources": [{"start": 102.0, "end": 105.0, "text": "hit"}],
+                "tool_calls": [{"name": "read_transcript", "label": "Reading transcript 00:01:40-00:01:50"}],
+            },
+            {"type": "token", "content": "partial"},
+            {"type": "reset"},
+            {"type": "token", "content": "because "},
+            {"type": "token", "content": "reasons"},
+            {"type": "done", "provider_used": "grok", "video_hash": "hash-1"},
+        ]),
+    ]
+    parsed = parse_sse_stream(lines)
+    assert parsed == {
+        "answer": "because reasons",
+        "sources": [{"start": 102.0, "end": 105.0, "text": "hit"}],
+        "provider_used": "grok",
+        "tool_calls": [{"name": "read_transcript", "label": "Reading transcript 00:01:40-00:01:50"}],
+    }
+
+
+def test_parse_sse_stream_reports_safe_error_without_leaking_details():
+    lines = _sse_lines([
+        {"type": "error", "code": "rate_limited", "detail": "secret auth_token=xyz"},
+    ])
+    parsed = parse_sse_stream(lines)
+    assert parsed == {"error": "Stream error (rate_limited)"}
+    assert "xyz" not in parsed["error"]
+
+
+def test_parse_sse_stream_fails_when_done_event_missing():
+    lines = _sse_lines([
+        {"type": "token", "content": "incomplete"},
+    ])
+    assert parse_sse_stream(lines) == {"error": "Stream ended without done event"}
+
+
+def test_run_case_stream_mode_uses_stream_endpoint_and_scores_answer():
+    class _FakeStreamResponse:
+        status_code = 200
+
+        def __init__(self, lines):
+            self._lines = lines
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def iter_lines(self):
+            return iter(self._lines)
+
+    class _FakeStreamClient:
+        def __init__(self, lines, status_code=200):
+            self._lines = lines
+            self._status_code = status_code
+            self.last_url = None
+            self.last_payload = None
+
+        def stream_post(self, url, json):
+            self.last_url = url
+            self.last_payload = json
+            resp = _FakeStreamResponse(self._lines)
+            resp.status_code = self._status_code
+            return resp
+
+    lines = _sse_lines([
+        {
+            "type": "sources",
+            "sources": [{"start": 101.0, "end": 108.0}],
+            "tool_calls": [{"name": "list_scenes", "label": "Reading scene summaries"}],
+        },
+        {"type": "token", "content": "because reasons"},
+        {"type": "done", "provider_used": "grok"},
+    ])
+    client = _FakeStreamClient(lines)
+    result = run_case(_case(), client, provider="grok", top_k=5, stream=True)
+    assert client.last_url == "/api/chat/stream"
+    assert client.last_payload["n_results"] == 5
+    assert result["passed"] is True
+    assert result["provider_used"] == "grok"
+    assert result["tool_calls"] == [{"name": "list_scenes", "label": "Reading scene summaries"}]
+
+    err_client = _FakeStreamClient([], status_code=503)
+    err_result = run_case(_case(), err_client, provider="grok", stream=True)
+    assert err_result["passed"] is False
+    assert err_result["error"] == "HTTP 503"

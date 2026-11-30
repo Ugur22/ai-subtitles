@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 from urllib.parse import urlsplit
 
 # Direct CLI runs and package imports must resolve the same history module.
@@ -233,12 +233,89 @@ class _AuthenticatedHTTPClient:
     def post(self, url: str, json: Dict[str, Any]):
         return self._client.post(url, json=json)
 
+    def stream_post(self, url: str, json: Dict[str, Any]):
+        return self._client.stream("POST", url, json=json)
+
     def close(self) -> None:
         self._client.close()
 
 
+def parse_sse_stream(lines: Iterable[str]) -> Dict[str, Any]:
+    """Assemble answer, sources, tool_calls and provider from /api/chat/stream SSE lines."""
+    tokens: List[str] = []
+    sources: List[Dict[str, Any]] = []
+    tool_calls: List[Dict[str, Any]] = []
+    provider_used: Optional[str] = None
+    done = False
+    stream_error: Optional[str] = None
+
+    for raw_line in lines:
+        line = raw_line.rstrip("\r\n")
+        if not line.startswith("data:"):
+            continue
+        payload_text = line[5:].strip()
+        if not payload_text:
+            continue
+        try:
+            event = json.loads(payload_text)
+        except json.JSONDecodeError:
+            return {"error": "Malformed SSE JSON event"}
+        if not isinstance(event, dict):
+            return {"error": "Malformed SSE event"}
+
+        event_type = event.get("type")
+        if event_type == "token":
+            content = event.get("content")
+            if isinstance(content, str):
+                tokens.append(content)
+        elif event_type == "reset":
+            tokens.clear()
+        elif event_type == "sources":
+            if isinstance(event.get("sources"), list):
+                sources = event["sources"]
+            if isinstance(event.get("tool_calls"), list):
+                tool_calls = event["tool_calls"]
+        elif event_type == "done":
+            done = True
+            provider_used = event.get("provider_used")
+        elif event_type == "error":
+            code = event.get("code")
+            stream_error = f"Stream error ({code})" if isinstance(code, str) and code.strip() else "Stream error"
+
+    if stream_error:
+        return {"error": stream_error}
+    if not done:
+        return {"error": "Stream ended without done event"}
+    return {
+        "answer": "".join(tokens),
+        "sources": sources,
+        "provider_used": provider_used,
+        "tool_calls": tool_calls,
+    }
+
+
+def _error_result(case_id: str, question: str, duration_seconds: float, error: str) -> Dict[str, Any]:
+    return {
+        "id": case_id,
+        "question": question,
+        "answer": None,
+        "sources": None,
+        "provider_used": None,
+        "duration_seconds": duration_seconds,
+        "citation_ok": False,
+        "terms_ok": False,
+        "forbidden_ok": False,
+        "passed": False,
+        "error": error,
+    }
+
+
 def run_case(
-    case: Dict[str, Any], client, provider: Optional[str], top_k: Optional[int] = None
+    case: Dict[str, Any],
+    client,
+    provider: Optional[str],
+    top_k: Optional[int] = None,
+    stream: bool = False,
 ) -> Dict[str, Any]:
     case_id = case["id"]
     question = case["question"]
@@ -252,38 +329,23 @@ def run_case(
 
     start_time = time.monotonic()
     try:
-        response = client.post("/api/chat/", json=payload)
-        duration_seconds = time.monotonic() - start_time
-        if response.status_code != 200:
-            return {
-                "id": case_id,
-                "question": question,
-                "answer": None,
-                "sources": None,
-                "provider_used": None,
-                "duration_seconds": duration_seconds,
-                "citation_ok": False,
-                "terms_ok": False,
-                "forbidden_ok": False,
-                "passed": False,
-                "error": f"HTTP {response.status_code}",
-            }
-        body = response.json()
+        if stream:
+            with client.stream_post("/api/chat/stream", json=payload) as response:
+                if response.status_code != 200:
+                    return _error_result(case_id, question, time.monotonic() - start_time, f"HTTP {response.status_code}")
+                body = parse_sse_stream(response.iter_lines())
+            duration_seconds = time.monotonic() - start_time
+            if body.get("error"):
+                return _error_result(case_id, question, duration_seconds, body["error"])
+        else:
+            response = client.post("/api/chat/", json=payload)
+            duration_seconds = time.monotonic() - start_time
+            if response.status_code != 200:
+                return _error_result(case_id, question, duration_seconds, f"HTTP {response.status_code}")
+            body = response.json()
     except Exception as e:
         duration_seconds = time.monotonic() - start_time
-        return {
-            "id": case_id,
-            "question": question,
-            "answer": None,
-            "sources": None,
-            "provider_used": None,
-            "duration_seconds": duration_seconds,
-            "citation_ok": False,
-            "terms_ok": False,
-            "forbidden_ok": False,
-            "passed": False,
-            "error": f"Request failed ({type(e).__name__})",
-        }
+        return _error_result(case_id, question, duration_seconds, f"Request failed ({type(e).__name__})")
 
     answer = body.get("answer") or ""
     sources = body.get("sources") or []
@@ -292,7 +354,7 @@ def run_case(
     terms_ok = answer_terms_ok(answer, case["required_terms"])
     forbidden_ok = forbidden_claims_ok(answer, case.get("what_must_not_be_claimed", []))
 
-    return {
+    result = {
         "id": case_id,
         "question": question,
         "answer": answer,
@@ -305,6 +367,9 @@ def run_case(
         "passed": citation_ok and terms_ok and forbidden_ok,
         "error": None,
     }
+    if stream:
+        result["tool_calls"] = body.get("tool_calls") or []
+    return result
 
 
 def main() -> int:
@@ -358,6 +423,11 @@ def main() -> int:
         help="Optional free-form tag identifying the retrieval/index configuration "
         "in use, recorded on the history db run row for later comparison",
     )
+    parser.add_argument(
+        "--stream",
+        action="store_true",
+        help="Call POST /api/chat/stream (SSE) instead of POST /api/chat/ so the planner tool loop runs",
+    )
     args = parser.parse_args()
     if not args.base_url or not args.user_id or not os.environ.get("EVAL_AUTH_TOKEN"):
         print("Set EVAL_BASE_URL, EVAL_USER_ID and EVAL_AUTH_TOKEN before evaluating chat")
@@ -400,7 +470,7 @@ def main() -> int:
             os.environ.get("EVAL_AUTH_REFRESH_TOKEN"),
         )
         client.verify_owner(args.user_id)
-        results = [run_case(case, client, args.provider, args.top_k) for case in cases]
+        results = [run_case(case, client, args.provider, args.top_k, stream=args.stream) for case in cases]
     except ValueError as error:
         print(str(error))
         return 1
@@ -443,6 +513,8 @@ def main() -> int:
             f"citation_ok={result['citation_ok']} terms_ok={result['terms_ok']} "
             f"forbidden_ok={result['forbidden_ok']} ({result['duration_seconds']:.1f}s)"
         )
+        if result.get("tool_calls"):
+            line += f" lookups={len(result['tool_calls'])}"
         if result["error"]:
             line += f" error={result['error']}"
         print(line)
