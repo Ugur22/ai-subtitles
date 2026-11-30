@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider } from './components/auth/AuthProvider';
+import { useAuth } from './hooks/useAuth';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { useTheme } from './hooks/useTheme';
 import { SettingsProvider } from './components/settings/SettingsProvider';
@@ -10,6 +11,7 @@ import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { LoginPage } from './components/auth/LoginPage';
 import { RegisterPage } from './components/auth/RegisterPage';
 import { PricingPage } from './components/pages/PricingPage';
+import { LandingPage } from './components/pages/landing/LandingPage';
 import { VerifyEmailPage } from './components/auth/VerifyEmailPage';
 import { ForgotPasswordPage } from './components/auth/ForgotPasswordPage';
 import { ResetPasswordPage } from './components/auth/ResetPasswordPage';
@@ -61,6 +63,24 @@ function DynamicToaster() {
   );
 }
 
+function HomeRoute() {
+  const { isAuthenticated } = useAuth();
+  const { search } = useLocation();
+
+  const isDevPreview =
+    import.meta.env.DEV && new URLSearchParams(search).get('preview') === '1';
+
+  if (isAuthenticated || isDevPreview) {
+    return (
+      <MainLayout>
+        <TranscriptionUpload />
+      </MainLayout>
+    );
+  }
+
+  return <LandingPage />;
+}
+
 function App() {
   return (
     <ThemeProvider>
@@ -72,6 +92,8 @@ function App() {
             <DynamicToaster />
             <Routes>
               {/* Public routes */}
+              <Route path="/" element={<HomeRoute />} />
+              <Route path="/welcome" element={<LandingPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/verify-email" element={<VerifyEmailPage />} />
@@ -81,14 +103,6 @@ function App() {
 
               {/* Protected routes */}
               <Route element={<ProtectedRoute />}>
-                <Route
-                  path="/"
-                  element={
-                    <MainLayout>
-                      <TranscriptionUpload />
-                    </MainLayout>
-                  }
-                />
                 <Route
                   path="/admin"
                   element={

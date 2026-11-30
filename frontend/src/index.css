@@ -1,3 +1,4 @@
+@import './components/pages/landing/landing.css';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
