@@ -1016,8 +1016,12 @@ class BackgroundWorker:
                                     captioned = await image_embedding_service.caption_video_images(
                                         video_hash, user_id, segments=caption_segments,
                                         api_key=api_key, progress_cb=caption_progress,
+                                        max_frames=settings.CAPTION_WORKER_MAX_FRAMES,
                                     )
-                                    print(f"[Worker] Captioned {captioned} frames for visual search")
+                                    print(
+                                        f"[Worker] Captioned {captioned.stored}/{captioned.claimed} frames "
+                                        "for visual search; the backfill cron captions the rest"
+                                    )
                             except JobCancelled:
                                 raise
                             except IncompleteIndexError as error:

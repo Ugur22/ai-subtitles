@@ -123,7 +123,14 @@ class Settings(BaseSettings):
     XAI_CAPTION_MODEL: str = "grok-4.3"
     XAI_CAPTION_CONCURRENCY: int = 4
     CAPTION_MAX_FRAMES: int = 300
-    CAPTION_BACKFILL_MAX_FRAMES: int = 8
+    # Captioning makes only API calls but runs while the worker holds the GPU slot;
+    # the CPU-side backfill cron captions the remaining frames afterwards.
+    CAPTION_WORKER_MAX_FRAMES: int = 120
+    CAPTION_MAX_ATTEMPTS: int = 3
+    CAPTION_CLAIM_LEASE_SECONDS: int = 600
+    CAPTION_BACKFILL_ENABLED: bool = True
+    CAPTION_BACKFILL_RECENT_HOURS: int = 48
+    CAPTION_BACKFILL_MAX_FRAMES: int = 32
     CAPTION_BACKFILL_TIMEOUT_SECONDS: float = 180
     CAPTION_MIN_SIMILARITY: float = 0.30
     DENSE_FRAME_INTERVAL_SECONDS: float = 10

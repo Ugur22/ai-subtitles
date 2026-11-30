@@ -1203,7 +1203,7 @@ async def backfill_captions(
     video_hash: Optional[str] = Query(None),
     user_id: Optional[str] = Query(None),
     force: bool = Query(False),
-    dense: bool = Query(True),
+    dense: Optional[bool] = Query(None),
     max_frames: int = Query(8, ge=1, le=32),
 ):
     from services.image_embedding_service import image_embedding_service
@@ -1216,12 +1216,18 @@ async def backfill_captions(
         raise HTTPException(status_code=400, detail="video_hash and user_id are required together")
     if not settings.ENABLE_VISION_CAPTIONS:
         raise HTTPException(status_code=409, detail="Vision captions are disabled")
+    # Discovery runs come from the cron; extracting dense frames there would read the
+    # source media on every run and keep growing the uncaptioned set.
+    dense = bool(video_hash) if dense is None else dense
     budget = min(max_frames, max(1, min(settings.CAPTION_BACKFILL_MAX_FRAMES, 32)))
     timeout = max(10.0, min(settings.CAPTION_BACKFILL_TIMEOUT_SECONDS, 240.0))
     deadline = time.monotonic() + timeout
     client = supabase()
     stats = dict(processed_videos=0, captioned_images=0, dense_frames_added=0,
                  skipped=0, failed=0, batch_size=batch_size, stopped_early=False)
+    if not settings.CAPTION_BACKFILL_ENABLED:
+        return BackfillCaptionsResponse(**stats)
+
     async def run_batch():
         nonlocal budget
         if video_hash:
@@ -1229,9 +1235,14 @@ async def backfill_captions(
         else:
             try:
                 response = await _run_in_executor(
-                    lambda: client.rpc("videos_missing_captions", {
+                    lambda: client.rpc("videos_missing_captions_recent", {
                         "target_embedding_model": settings.TEXT_EMBEDDING_MODEL,
-                        "batch_limit": batch_size,
+                        "max_age_hours": settings.CAPTION_BACKFILL_RECENT_HOURS,
+                        # The most the RPC returns: keyless owners are skipped below without
+                        # using a batch slot, so they can't crowd out videos that have a key.
+                        "batch_limit": 10,
+                        "max_attempts": settings.CAPTION_MAX_ATTEMPTS,
+                        "lease_seconds": settings.CAPTION_CLAIM_LEASE_SECONDS,
                     }).execute()
                 )
                 candidates = [(row["user_id"], row["video_hash"]) for row in response.data or []]
@@ -1240,7 +1251,9 @@ async def backfill_captions(
                 stats["failed"] = 1
                 return BackfillCaptionsResponse(**stats)
 
-        for owner_id, vh in candidates[:batch_size]:
+        for owner_id, vh in candidates:
+            if stats["processed_videos"] >= batch_size:
+                break
             if budget <= 0 or time.monotonic() >= deadline:
                 stats["stopped_early"] = True
                 break
@@ -1296,15 +1309,21 @@ async def backfill_captions(
                 if budget <= 0 or time.monotonic() >= deadline:
                     stats["stopped_early"] = True
                     break
+                # Owner's own key only: a missing key (or a failed lookup) skips the
+                # video before any frame is claimed, never falls back to the server key.
                 key = await _get_saved_provider_key(owner_id, "xai")
-                count = await image_embedding_service.caption_video_images(
+                if not key:
+                    stats["skipped"] += 1
+                    continue
+                run = await image_embedding_service.caption_video_images(
                     vh, owner_id, api_key=key, force=force, max_frames=budget,
                     timeout_seconds=max(0.01, deadline - time.monotonic()),
+                    require_user_key=True,
                 )
-                stats["captioned_images"] += count
+                stats["captioned_images"] += run.stored
                 stats["processed_videos"] += 1
-                # Budget counts attempted frames as well as successful API calls.
-                budget = 0
+                # Claimed frames spent an attempt whether or not the API call succeeded.
+                budget -= run.claimed
             except Exception:
                 logger.exception("[Jobs] Caption backfill failed for owner=%s video=%s", owner_id, vh)
                 stats["failed"] += 1

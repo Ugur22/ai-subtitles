@@ -9,6 +9,7 @@ import os
 import re
 import time
 import httpx
+from dataclasses import dataclass
 from typing import Callable, List, Dict, Optional
 from PIL import Image
 from sentence_transformers import SentenceTransformer
@@ -25,6 +26,14 @@ _REFUSAL_PATTERN = re.compile(
     r"against (my|our|the).{0,20}(policy|guidelines)|"
     r"not able to (help|assist|describe)|as an ai)\b"
 )
+
+
+@dataclass
+class CaptionRun:
+    """Counts survive a timeout: the worker and the backfill read them after wait_for."""
+    claimed: int = 0
+    attempted: int = 0
+    stored: int = 0
 
 
 def _looks_like_refusal(text: Optional[str]) -> bool:
@@ -736,20 +745,31 @@ class ImageEmbeddingService:
         progress_cb: Optional[Callable[[int, int], None]] = None,
         max_frames: Optional[int] = None,
         timeout_seconds: Optional[float] = None,
-    ) -> int:
+        require_user_key: bool = False,
+    ) -> CaptionRun:
+        """Claims up to max_frames frames spread across the video, captions and stores each.
+
+        require_user_key: return before claiming anything when api_key is empty, instead of
+        falling back to the server's own xAI key (background runs bill the owner only).
+        """
+        run = CaptionRun()
         operation = self._caption_video_images(
-            video_hash, user_id, segments=segments, api_key=api_key, force=force,
+            run, video_hash, user_id, segments=segments, api_key=api_key, force=force,
             progress_cb=progress_cb, max_frames=max_frames, timeout_seconds=timeout_seconds,
+            require_user_key=require_user_key,
         )
         if timeout_seconds is None:
-            return await operation
+            await operation
+            return run
         try:
-            return await asyncio.wait_for(operation, timeout=max(0.01, timeout_seconds))
+            await asyncio.wait_for(operation, timeout=max(0.01, timeout_seconds))
         except asyncio.TimeoutError:
-            return 0
+            pass
+        return run
 
     async def _caption_video_images(
         self,
+        run: "CaptionRun",
         video_hash: str,
         user_id: str,
         segments: Optional[List[Dict]] = None,
@@ -758,40 +778,48 @@ class ImageEmbeddingService:
         progress_cb: Optional[Callable[[int, int], None]] = None,
         max_frames: Optional[int] = None,
         timeout_seconds: Optional[float] = None,
-    ) -> int:
+        require_user_key: bool = False,
+    ) -> None:
         deadline = time.monotonic() + timeout_seconds if timeout_seconds else None
         if not user_id:
             raise ValueError("user_id is required for caption indexing")
         if not settings.ENABLE_VISION_CAPTIONS:
-            return 0
+            return
+        if require_user_key and not api_key:
+            return
         from llm_providers import GrokProvider
+
+        # Checked before claiming: a claim spends one of the frame's attempts.
+        provider = GrokProvider()
+        if api_key:
+            provider.api_key = api_key
+        if not provider.is_available():
+            return
 
         model_name = settings.TEXT_EMBEDDING_MODEL
         limit = min(max_frames or settings.CAPTION_MAX_FRAMES, settings.CAPTION_MAX_FRAMES, 1000)
         if limit <= 0:
-            return 0
+            return
         client = supabase()
         try:
             response = await asyncio.to_thread(
-                lambda: client.rpc("caption_frames_to_process", {
+                lambda: client.rpc("claim_caption_frames", {
                     "p_user_id": user_id,
                     "target_video_hash": video_hash,
                     "target_embedding_model": model_name,
                     "batch_limit": limit,
                     "include_existing": force,
+                    "max_attempts": settings.CAPTION_MAX_ATTEMPTS,
+                    "lease_seconds": settings.CAPTION_CLAIM_LEASE_SECONDS,
                 }).execute()
             )
             rows = response.data or []
         except Exception as error:
             print(f"[ImageEmbedding] Caption discovery unavailable: {error}")
-            return 0
+            return
+        run.claimed = len(rows)
         if not rows:
-            return 0
-        provider = GrokProvider()
-        if api_key:
-            provider.api_key = api_key
-        if not provider.is_available():
-            return 0
+            return
 
         storage = get_media_storage()
         local_paths = {
@@ -800,60 +828,48 @@ class ImageEmbeddingService:
         }
         semaphore = asyncio.Semaphore(max(1, min(settings.XAI_CAPTION_CONCURRENCY, 8)))
         done = 0
+        # Frames that used their claimed attempt; the rest are handed back at the end.
+        tried: set = set()
 
-        async def caption_one(row):
-            nonlocal done
-            async with semaphore:
-                if deadline and time.monotonic() >= deadline:
+        async def generate(row) -> Optional[str]:
+            if deadline and time.monotonic() >= deadline:
+                return None
+            if row.get("caption") and not force:
+                tried.add(row["id"])
+                return row["caption"]
+            path = None
+            temporary = False
+            try:
+                reference = row.get("screenshot_url")
+                object_key = storage.parse_screenshot_key(reference)
+                if not object_key or not storage.is_owned_screenshot_key(
+                    object_key, user_id, video_hash, allow_legacy=False
+                ):
+                    # Spends the attempt so an unusable frame stops coming back.
+                    tried.add(row["id"])
                     return None
-                path = None
-                temporary = False
-                try:
-                    if row.get("caption") and not force:
-                        return row, row["caption"]
-                    reference = row.get("screenshot_url")
-                    object_key = storage.parse_screenshot_key(reference)
-                    if not object_key or not storage.is_owned_screenshot_key(
-                        object_key, user_id, video_hash, allow_legacy=False
-                    ):
-                        return None
-                    path = local_paths.get(str(row.get("segment_id")))
-                    if not path or not os.path.exists(path):
-                        path = await asyncio.to_thread(
-                            storage.materialize_screenshot, object_key, user_id, video_hash, False
-                        )
-                        temporary = True
-                    remaining = max(0.01, deadline - time.monotonic()) if deadline else 100.0
-                    caption = await asyncio.wait_for(provider.caption_image(path), timeout=remaining)
-                    if _looks_like_refusal(caption):
-                        return None
-                    return row, caption
-                except (Exception, asyncio.TimeoutError) as error:
-                    print(f"[ImageEmbedding] Caption failed for {row.get('id')}: {error}")
-                    return None
-                finally:
-                    if temporary and path:
-                        try:
-                            os.unlink(path)
-                        except OSError:
-                            pass
-                    done += 1
-                    if progress_cb:
-                        progress_cb(done, len(rows))
+                path = local_paths.get(str(row.get("segment_id")))
+                if not path or not os.path.exists(path):
+                    path = await asyncio.to_thread(
+                        storage.materialize_screenshot, object_key, user_id, video_hash, False
+                    )
+                    temporary = True
+                remaining = max(0.01, deadline - time.monotonic()) if deadline else 100.0
+                tried.add(row["id"])
+                run.attempted += 1
+                caption = await asyncio.wait_for(provider.caption_image(path), timeout=remaining)
+                return None if _looks_like_refusal(caption) else caption
+            except (Exception, asyncio.TimeoutError) as error:
+                print(f"[ImageEmbedding] Caption failed for {row.get('id')}: {error}")
+                return None
+            finally:
+                if temporary and path:
+                    try:
+                        os.unlink(path)
+                    except OSError:
+                        pass
 
-        tasks = [asyncio.create_task(caption_one(row)) for row in rows]
-        try:
-            results = [result for result in await asyncio.gather(*tasks) if result]
-        finally:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-        if not results:
-            return 0
-
-        stored = 0
-        for row, caption in results:
+        async def store(row, caption: str) -> bool:
             try:
                 sentences = _split_caption_sentences(caption)
                 texts = [caption] + sentences
@@ -861,17 +877,9 @@ class ImageEmbeddingService:
                     lambda: self.caption_embedding_model.encode(texts, convert_to_numpy=True).tolist()
                 )
                 sentence_rows = [
-                    {
-                        "user_id": user_id,
-                        "video_hash": video_hash,
-                        "image_embedding_id": row["id"],
-                        "embedding_model": model_name,
-                        "sentence": sentence,
-                        "embedding": embedding,
-                    }
+                    {"sentence": sentence, "embedding": embedding}
                     for sentence, embedding in zip(sentences, embeddings[1:])
                 ]
-
                 response = await asyncio.to_thread(
                     lambda: client.rpc("store_image_caption", {
                         "p_user_id": user_id,
@@ -880,16 +888,61 @@ class ImageEmbeddingService:
                         "caption_text": caption,
                         "caption_vector": embeddings[0],
                         "target_embedding_model": model_name,
-                        "sentence_rows": [{"sentence": item["sentence"], "embedding": item["embedding"]}
-                                          for item in sentence_rows],
+                        "sentence_rows": sentence_rows,
                     }).execute()
                 )
-                if response.data is not True:
-                    continue
-                stored += 1
+                return response.data is True
             except Exception as error:
                 print(f"[ImageEmbedding] Caption storage failed for {row.get('id')}: {error}")
-        return stored
+                return False
+
+        async def caption_one(row) -> None:
+            nonlocal done
+            async with semaphore:
+                try:
+                    # Stored per frame, before progress_cb (which can raise JobCancelled),
+                    # so a cancel or timeout keeps every frame already paid for.
+                    caption = await generate(row)
+                    if caption and await store(row, caption):
+                        run.stored += 1
+                finally:
+                    done += 1
+                    if progress_cb:
+                        progress_cb(done, len(rows))
+
+        tasks = [asyncio.create_task(caption_one(row)) for row in rows]
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            untried: Dict[str, List[str]] = {}
+            for row in rows:
+                if row["id"] not in tried:
+                    untried.setdefault(row.get("claimed_at"), []).append(row["id"])
+            for claimed_at, image_ids in untried.items():
+                await self._release_caption_claims(client, user_id, video_hash, image_ids, claimed_at)
+
+    @staticmethod
+    async def _release_caption_claims(
+        client, user_id: str, video_hash: str, image_ids: List[str], claimed_at: Optional[str]
+    ) -> None:
+        if not claimed_at:
+            return
+        try:
+            await asyncio.to_thread(
+                lambda: client.rpc("release_caption_frames", {
+                    "p_user_id": user_id,
+                    "target_video_hash": video_hash,
+                    "image_ids": image_ids,
+                    "p_claimed_at": claimed_at,
+                }).execute()
+            )
+        except Exception as error:
+            # The 10-minute lease still frees them; they only lose one of their attempts.
+            print(f"[ImageEmbedding] Releasing {len(image_ids)} untried caption claims failed: {error}")
 
     def search_images_by_caption(
         self, video_hash: str, query: str, user_id: str, n_results: int = 6
