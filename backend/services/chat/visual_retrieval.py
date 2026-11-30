@@ -2,8 +2,79 @@
 from typing import Awaitable, Callable, Optional
 from services.image_embedding_service import image_embedding_service
 from services.chat.context import _chat_user_id, _hash_resources_allowed, _run_in_executor, get_transcription_from_any_source
-from services.chat.query import _clean_query_for_retrieval, _extract_all_speakers_from_query, _query_matches_user_visual_terms, _visual_query_variants
+from services.chat.query import (
+    _clean_query_for_retrieval,
+    _extract_all_speakers_from_query,
+    _extract_time_range,
+    _query_matches_user_visual_terms,
+    _visual_query_variants,
+)
 from services.chat.visual_refs import _cosine_similarity, _load_speaker_face_embeddings, _load_speaker_reference_embedding, _owner_scoped_screenshot_url, _parse_vector, _timestamp_from_screenshot_url
+
+
+def _format_visual_results(
+    image_results: list[dict], video_hash: str
+) -> tuple[list[dict], list[str], str, list[dict]]:
+    owned_image_results = []
+    for result in image_results:
+        screenshot_reference = (
+            result.get('screenshot_url') or result.get('screenshot_path', '')
+        )
+        screenshot_url = _owner_scoped_screenshot_url(
+            screenshot_reference, video_hash
+        )
+        if not screenshot_url:
+            continue
+        result = dict(result)
+        result['screenshot_url'] = screenshot_url
+        result.pop('screenshot_path', None)
+        owned_image_results.append(result)
+
+    image_paths = [result['screenshot_url'] for result in owned_image_results]
+    visual_parts = []
+    visual_sources = []
+    for i, img_result in enumerate(owned_image_results):
+        metadata = img_result['metadata']
+        screenshot_url = img_result['screenshot_url']
+
+        speaker_display = ', '.join(img_result.get('likely_speakers', [])) or metadata.get('speaker') or 'unknown'
+        caption_note = f", Caption: {img_result['caption']}" if img_result.get('caption') else ''
+        visual_parts.append(
+            f"Screenshot {i+1} - Timestamp: {metadata['start']:.2f}s - {metadata['end']:.2f}s, "
+            f"Speaker: {speaker_display}{caption_note}"
+        )
+
+        visual_sources.append({
+            "start_time": f"{int(metadata['start'] // 3600):02d}:{int((metadata['start'] % 3600) // 60):02d}:{int(metadata['start'] % 60):02d}",
+            "end_time": f"{int(metadata['end'] // 3600):02d}:{int((metadata['end'] % 3600) // 60):02d}:{int(metadata['end'] % 60):02d}",
+            "start": metadata['start'],
+            "end": metadata['end'],
+            "speaker": speaker_display,
+            "screenshot_url": screenshot_url,
+            "type": "visual",
+            "likely_speakers": img_result.get('likely_speakers', []),
+            "overlap_score": img_result.get('overlap_score', 0),
+            "visual_query_variant": img_result.get('visual_query_variant'),
+            "visual_similarity": img_result.get('similarity'),
+            "hybrid_score": img_result.get('hybrid_score'),
+            "face_score": img_result.get('face_score'),
+            "caption": img_result.get("caption"),
+            "caption_similarity": img_result.get("caption_similarity"),
+            "source_kind": img_result.get('source') or "clip",
+            "evidence_label": (
+                "Time range"
+                if img_result.get("source") == "time_range"
+                else "Identity match"
+                if img_result.get('source') == "face_tag"
+                else "Caption match"
+                if img_result.get("source") == "caption"
+                else "Scene + identity"
+                if img_result.get('likely_speakers')
+                else "Scene match"
+            )
+        })
+
+    return owned_image_results, image_paths, "\n".join(visual_parts), visual_sources
 
 
 def _image_result_key(result: dict) -> str:
@@ -246,9 +317,42 @@ async def _retrieve_visual_context(
         if images_indexed:
             print(f"Visual analysis requested, searching for {n_images} relevant images...")
 
-            # Sub-stage: CLIP scene search
             if phase_cb is not None:
                 await phase_cb("analyzing_scenes", "Analyzing scenes")
+
+            requested_range = _extract_time_range(question)
+            if requested_range is not None:
+                range_start, range_end = requested_range
+                range_results = await _run_in_executor(
+                    image_embedding_service.get_images_in_range,
+                    video_hash,
+                    user_id,
+                    range_start,
+                    range_end,
+                    limit=n_images,
+                    sign_urls=True,
+                )
+                if range_results:
+                    owned_results, image_paths, visual_context, visual_sources = _format_visual_results(
+                        range_results[:n_images], video_hash
+                    )
+                    if owned_results:
+                        print(
+                            f"Found {len(owned_results)} time-range images "
+                            f"({range_start:.1f}s - {range_end:.1f}s)"
+                        )
+                        print(f"Visual context: {visual_context}")
+                        return {
+                            "images_indexed": True,
+                            "image_paths": image_paths,
+                            "visual_context": visual_context,
+                            "visual_sources": visual_sources,
+                            "visual_query_used": visual_query_used,
+                            "visual_query_variants": [],
+                            "image_results": owned_results,
+                            "face_tags_available": False,
+                            "speaker_names": speaker_names,
+                        }
 
             seen_image_paths = set()
             query_variants = _visual_query_variants(
@@ -573,65 +677,10 @@ async def _retrieve_visual_context(
             if not any("hybrid_score" in result for result in image_results):
                 image_results.sort(key=_scene_score, reverse=True)
             image_results = image_results[:n_images]
-            owned_image_results = []
-            for result in image_results:
-                screenshot_reference = (
-                    result.get('screenshot_url') or result.get('screenshot_path', '')
-                )
-                screenshot_url = _owner_scoped_screenshot_url(
-                    screenshot_reference, video_hash
-                )
-                if not screenshot_url:
-                    continue
-                result = dict(result)
-                result['screenshot_url'] = screenshot_url
-                result.pop('screenshot_path', None)
-                owned_image_results.append(result)
-            image_results = owned_image_results
+            image_results, image_paths, visual_context, visual_sources = _format_visual_results(
+                image_results, video_hash
+            )
             print(f"Found {len(image_results)} relevant images")
-            image_paths = [result['screenshot_url'] for result in image_results]
-
-            visual_parts = []
-            for i, img_result in enumerate(image_results):
-                metadata = img_result['metadata']
-                screenshot_url = img_result['screenshot_url']
-
-                speaker_display = ', '.join(img_result.get('likely_speakers', [])) or metadata.get('speaker') or 'unknown'
-                caption_note = f", Caption: {img_result['caption']}" if img_result.get('caption') else ''
-                visual_parts.append(
-                    f"Screenshot {i+1} - Timestamp: {metadata['start']:.2f}s - {metadata['end']:.2f}s, "
-                    f"Speaker: {speaker_display}{caption_note}"
-                )
-
-                visual_sources.append({
-                    "start_time": f"{int(metadata['start'] // 3600):02d}:{int((metadata['start'] % 3600) // 60):02d}:{int(metadata['start'] % 60):02d}",
-                    "end_time": f"{int(metadata['end'] // 3600):02d}:{int((metadata['end'] % 3600) // 60):02d}:{int(metadata['end'] % 60):02d}",
-                    "start": metadata['start'],
-                    "end": metadata['end'],
-                    "speaker": speaker_display,
-                    "screenshot_url": screenshot_url,
-                    "type": "visual",
-                    "likely_speakers": img_result.get('likely_speakers', []),
-                    "overlap_score": img_result.get('overlap_score', 0),
-                    "visual_query_variant": img_result.get('visual_query_variant'),
-                    "visual_similarity": img_result.get('similarity'),
-                    "hybrid_score": img_result.get('hybrid_score'),
-                    "face_score": img_result.get('face_score'),
-                    "caption": img_result.get("caption"),
-                    "caption_similarity": img_result.get("caption_similarity"),
-                    "source_kind": img_result.get('source') or "clip",
-                    "evidence_label": (
-                        "Identity match"
-                        if img_result.get('source') == "face_tag"
-                        else "Caption match"
-                        if img_result.get("source") == "caption"
-                        else "Scene + identity"
-                        if img_result.get('likely_speakers')
-                        else "Scene match"
-                    )
-                })
-
-            visual_context = "\n".join(visual_parts)
             print(f"Visual context: {visual_context}")
         else:
             print("No relevant images found for the query")

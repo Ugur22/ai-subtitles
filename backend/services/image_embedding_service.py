@@ -975,6 +975,88 @@ class ImageEmbeddingService:
             print(f"[ImageEmbedding] Caption search unavailable: {error}")
             return []
 
+    @staticmethod
+    def _evenly_sample(rows: List[Dict], limit: int) -> List[Dict]:
+        if limit <= 0 or not rows:
+            return []
+        if len(rows) <= limit:
+            return list(rows)
+        if limit == 1:
+            return [rows[len(rows) // 2]]
+        last = len(rows) - 1
+        seen_indices = set()
+        sampled: List[Dict] = []
+        for i in range(limit):
+            idx = round(i * last / (limit - 1))
+            if idx not in seen_indices:
+                seen_indices.add(idx)
+                sampled.append(rows[idx])
+        return sampled
+
+    def get_images_in_range(
+        self,
+        video_hash: str,
+        user_id: str,
+        start: float,
+        end: float,
+        limit: Optional[int] = None,
+        sign_urls: bool = True,
+    ) -> List[Dict]:
+        """Return indexed frames overlapping [start, end] in chronological order.
+
+        Always scoped to (user_id, video_hash). When `limit` is given and more
+        rows match, evenly subsamples across the range before signing URLs.
+        """
+        import math
+
+        if not user_id:
+            raise ValueError("user_id is required for time-range image lookup")
+        if not (math.isfinite(start) and math.isfinite(end)) or end < start:
+            return []
+
+        try:
+            result = (
+                supabase()
+                .table("image_embeddings")
+                .select("id, video_hash, segment_id, start_time, end_time, speaker, screenshot_url, caption")
+                .eq("user_id", user_id)
+                .eq("video_hash", video_hash)
+                .lte("start_time", end)
+                .gte("end_time", start)
+                .order("start_time", desc=False)
+                .limit(200)
+                .execute()
+            )
+            rows = result.data or []
+            if not rows:
+                return []
+
+            selected = self._evenly_sample(rows, limit) if limit is not None else rows
+            if not sign_urls:
+                return [
+                    {
+                        "id": row.get("id"),
+                        "segment_id": row.get("segment_id"),
+                        "start_time": row.get("start_time"),
+                        "end_time": row.get("end_time"),
+                        "speaker": row.get("speaker"),
+                        "caption": row.get("caption"),
+                    }
+                    for row in selected
+                ]
+
+            for row in selected:
+                row["similarity"] = 1.0
+            formatted = self._format_search_results(selected, user_id, video_hash)
+            captions = {row["id"]: row.get("caption") for row in selected}
+            for item in formatted:
+                item["caption"] = captions.get(item["metadata"]["image_embedding_id"])
+                item["source"] = "time_range"
+            return formatted
+        except Exception as error:
+            print(f"[ImageEmbedding] Time-range image lookup failed: {error}")
+            return []
+
     def image_collection_exists(self, video_hash: str, user_id: str) -> bool:
         """
         Check if images are indexed for a video
