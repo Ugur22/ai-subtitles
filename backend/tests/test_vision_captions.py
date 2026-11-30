@@ -54,7 +54,7 @@ class Client:
         rows = [dict(row) for row in self.rows
                 if row["user_id"] == params["p_user_id"]
                 and row["video_hash"] == params["target_video_hash"]]
-        if name == "caption_frames_to_process":
+        if name == "claim_caption_frames":
             rows = rows[:params["batch_limit"]]
         return SimpleNamespace(execute=lambda: SimpleNamespace(data=rows))
 
@@ -70,7 +70,7 @@ class Encoder:
 
 def image(owner, frame):
     return dict(id=frame, user_id=owner, video_hash="same-hash", segment_id=frame,
-                screenshot_url=f"{owner}/{frame}.jpg", caption=None,
+                screenshot_url=f"{owner}/{frame}.jpg", caption=None, claimed_at="2026-11-30T12:00:00+00:00",
                 start_time=1.0, end_time=2.0, speaker=None, similarity=0.9)
 
 
@@ -110,14 +110,16 @@ def caption_setup(monkeypatch, tmp_path):
 
 def test_caption_generation_is_bounded_and_owner_scoped(caption_setup):
     service, client, _, generated = caption_setup
-    count = asyncio.run(service.caption_video_images("same-hash", "alice", max_frames=1))
+    run = asyncio.run(service.caption_video_images("same-hash", "alice", max_frames=1))
 
-    assert count == 1 and len(generated) == 1
+    assert (run.claimed, run.attempted, run.stored) == (1, 1, 1) and len(generated) == 1
     assert not Path(generated[0]).exists()
     assert client.rows[-1]["caption"] is None
     assert not client.writes
-    discovery = next(params for name, params in client.calls if name == "caption_frames_to_process")
+    discovery = next(params for name, params in client.calls if name == "claim_caption_frames")
     assert discovery["batch_limit"] == 1
+    assert discovery["max_attempts"] == image_module.settings.CAPTION_MAX_ATTEMPTS
+    assert discovery["lease_seconds"] == image_module.settings.CAPTION_CLAIM_LEASE_SECONDS
     stored = [params for name, params in client.calls if name == "store_image_caption"]
     assert len(stored) == 1
     assert stored[0]["p_user_id"] == "alice" and stored[0]["target_video_hash"] == "same-hash"
@@ -150,7 +152,8 @@ def test_caption_failure_keeps_rows_retryable(caption_setup, monkeypatch):
             raise RuntimeError("provider unavailable")
 
     monkeypatch.setattr(llm_providers, "GrokProvider", Provider)
-    assert asyncio.run(service.caption_video_images("same-hash", "alice")) == 0
+    run = asyncio.run(service.caption_video_images("same-hash", "alice"))
+    assert (run.claimed, run.attempted, run.stored) == (2, 2, 0)
     assert not client.writes
     assert not [name for name, _ in client.calls if name == "store_image_caption"]
 
@@ -207,10 +210,10 @@ def test_backfill_caps_attempts_to_the_total_request_budget(monkeypatch):
 
     async def caption(video, owner, **kwargs):
         captured.append((video, owner, kwargs))
-        return 1
+        return image_module.CaptionRun(claimed=1, attempted=1, stored=1)
 
-    async def key(_owner, _provider):
-        return None
+    async def key(owner, _provider):
+        return f"{owner}-key"
 
     monkeypatch.setattr(jobs.settings, "ENABLE_VISION_CAPTIONS", True)
     monkeypatch.setattr(jobs.settings, "CAPTION_BACKFILL_MAX_FRAMES", 4)
@@ -229,3 +232,192 @@ def test_backfill_caps_attempts_to_the_total_request_budget(monkeypatch):
     assert captured[0][:2] == ("same-hash", "alice")
     assert captured[0][2]["max_frames"] == 4
     assert 0 < captured[0][2]["timeout_seconds"] <= 240
+    assert captured[0][2]["api_key"] == "alice-key" and captured[0][2]["require_user_key"] is True
+
+
+def test_background_captions_never_fall_back_to_the_server_key(caption_setup, monkeypatch):
+    service, client, _, generated = caption_setup
+    import llm_providers
+    built = []
+
+    class ServerKeyProvider:
+        def __init__(self):
+            built.append(True)
+            self.api_key = "server-key"
+
+        def is_available(self):
+            return True
+
+        async def caption_image(self, path):
+            generated.append(path)
+            return "billed to the platform"
+
+    monkeypatch.setenv("XAI_API_KEY", "server-key")
+    monkeypatch.setattr(llm_providers, "GrokProvider", ServerKeyProvider)
+    run = asyncio.run(service.caption_video_images("same-hash", "alice", api_key=None, require_user_key=True))
+
+    assert (run.claimed, run.attempted, run.stored) == (0, 0, 0)
+    assert not built and not generated
+    assert not client.calls  # nothing claimed, so no frame loses an attempt
+
+
+def test_captions_are_stored_per_frame_and_survive_a_timeout(caption_setup, monkeypatch):
+    service, client, _, _ = caption_setup
+    import llm_providers
+    monkeypatch.setattr(image_module.settings, "XAI_CAPTION_CONCURRENCY", 1)
+
+    class SlowSecondFrame:
+        calls = 0
+
+        def is_available(self):
+            return True
+
+        async def caption_image(self, _path):
+            SlowSecondFrame.calls += 1
+            if SlowSecondFrame.calls > 1:
+                await asyncio.sleep(30)
+            return "A boat on a calm sea."
+
+    monkeypatch.setattr(llm_providers, "GrokProvider", SlowSecondFrame)
+    run = asyncio.run(service.caption_video_images("same-hash", "alice", timeout_seconds=0.5))
+
+    assert (run.claimed, run.attempted, run.stored) == (2, 2, 1)
+    stored = [params["image_id"] for name, params in client.calls if name == "store_image_caption"]
+    assert stored == ["a1"]
+
+
+@pytest.fixture
+def backfill(monkeypatch):
+    from routers import jobs
+    from services.chat import providers
+    from services import supabase_service, transcription_repository
+
+    state = SimpleNamespace(captured=[], discovery=[], candidates=[], keys={}, claimed=3)
+
+    async def caption(video, owner, **kwargs):
+        state.captured.append((video, owner, kwargs))
+        return image_module.CaptionRun(claimed=min(state.claimed, kwargs["max_frames"]), attempted=1, stored=1)
+
+    async def key(owner, provider):
+        assert provider == "xai"
+        return state.keys.get(owner)
+
+    def rpc(name, params):
+        state.discovery.append((name, params))
+        rows = [dict(user_id=owner, video_hash=video) for owner, video in state.candidates]
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=rows))
+
+    # A dense pass would touch media storage; an empty namespace makes it fail loudly.
+    monkeypatch.setattr(jobs, "get_media_storage", lambda: SimpleNamespace())
+    monkeypatch.setattr(jobs.settings, "ENABLE_VISION_CAPTIONS", True)
+    monkeypatch.setattr(jobs.settings, "CAPTION_BACKFILL_ENABLED", True)
+    monkeypatch.setattr(jobs.settings, "CAPTION_BACKFILL_MAX_FRAMES", 4)
+    monkeypatch.setattr(supabase_service, "supabase", lambda: SimpleNamespace(rpc=rpc))
+    monkeypatch.setattr(transcription_repository.transcription_repository, "get_job",
+                        lambda _video, owner: {"id": f"{owner}-job", "gcs_path": f"uploads/{owner}/movie.mp4"})
+    monkeypatch.setattr(providers, "_get_saved_provider_key", key)
+    monkeypatch.setattr(image_module.image_embedding_service, "caption_video_images", caption)
+
+    def call(**overrides):
+        args = dict(batch_size=3, video_hash=None, user_id=None, force=False, dense=None, max_frames=32)
+        args.update(overrides)
+        return asyncio.run(jobs.backfill_captions.__wrapped__(SimpleNamespace(), **args))
+
+    state.call = call
+    state.settings = jobs.settings
+    return state
+
+
+def test_cron_backfill_skips_keyless_owners_and_bills_each_owner_their_own_key(backfill):
+    backfill.candidates = [("bob", "bob-video"), ("alice", "alice-video")]
+    backfill.keys = {"alice": "alice-key"}
+    backfill.claimed = 2
+
+    response = backfill.call()
+
+    name, params = backfill.discovery[0]
+    assert name == "videos_missing_captions_recent"
+    assert params["max_age_hours"] == backfill.settings.CAPTION_BACKFILL_RECENT_HOURS
+    assert params["max_attempts"] == backfill.settings.CAPTION_MAX_ATTEMPTS
+    assert [(video, owner, kwargs["api_key"]) for video, owner, kwargs in backfill.captured] == [
+        ("alice-video", "alice", "alice-key")
+    ]
+    assert backfill.captured[0][2]["require_user_key"] is True
+    assert response.skipped == 1 and response.processed_videos == 1 and response.failed == 0
+    assert response.dense_frames_added == 0
+
+
+def test_cron_backfill_spends_the_budget_on_claimed_frames_across_videos(backfill):
+    backfill.candidates = [("alice", "first"), ("bob", "second"), ("carol", "third")]
+    backfill.keys = {"alice": "alice-key", "bob": "bob-key", "carol": "carol-key"}
+    backfill.claimed = 3
+
+    response = backfill.call()
+
+    assert [(video, kwargs["max_frames"]) for video, _owner, kwargs in backfill.captured] == [
+        ("first", 4), ("second", 1)
+    ]
+    assert response.processed_videos == 2 and response.stopped_early
+
+
+def test_cron_backfill_kill_switch_does_nothing(backfill, monkeypatch):
+    backfill.candidates = [("alice", "alice-video")]
+    backfill.keys = {"alice": "alice-key"}
+    monkeypatch.setattr(backfill.settings, "CAPTION_BACKFILL_ENABLED", False)
+
+    response = backfill.call()
+
+    assert not backfill.discovery and not backfill.captured
+    assert response.processed_videos == 0 and response.captioned_images == 0
+
+
+def test_claimed_frames_never_sent_to_the_api_are_released(caption_setup, monkeypatch):
+    service, client, _, _ = caption_setup
+    import llm_providers
+    monkeypatch.setattr(image_module.settings, "XAI_CAPTION_CONCURRENCY", 1)
+
+    class Hangs:
+        def is_available(self):
+            return True
+
+        async def caption_image(self, _path):
+            await asyncio.sleep(30)
+
+    monkeypatch.setattr(llm_providers, "GrokProvider", Hangs)
+    run = asyncio.run(service.caption_video_images("same-hash", "alice", timeout_seconds=0.5))
+
+    assert (run.claimed, run.attempted, run.stored) == (2, 1, 0)
+    released = [params for name, params in client.calls if name == "release_caption_frames"]
+    assert released == [{"p_user_id": "alice", "target_video_hash": "same-hash", "image_ids": ["a2"],
+                         "p_claimed_at": "2026-11-30T12:00:00+00:00"}]
+
+
+def test_cron_backfill_keyless_videos_do_not_use_batch_slots(backfill):
+    backfill.candidates = [("bob", "b1"), ("bob", "b2"), ("bob", "b3"), ("alice", "alice-video")]
+    backfill.keys = {"alice": "alice-key"}
+    backfill.claimed = 1
+
+    response = backfill.call(batch_size=1)
+
+    assert backfill.discovery[0][1]["batch_limit"] == 10
+    assert [video for video, _owner, _kwargs in backfill.captured] == ["alice-video"]
+    assert response.skipped == 3 and response.processed_videos == 1
+
+
+def test_a_cancelled_worker_releases_the_frames_it_never_started(caption_setup, monkeypatch):
+    service, client, _, generated = caption_setup
+    monkeypatch.setattr(image_module.settings, "XAI_CAPTION_CONCURRENCY", 1)
+
+    class JobCancelled(Exception):
+        pass
+
+    def cancel_after_first(done, _total):
+        raise JobCancelled()
+
+    with pytest.raises(JobCancelled):
+        asyncio.run(service.caption_video_images("same-hash", "alice", progress_cb=cancel_after_first))
+
+    assert len(generated) == 1
+    stored = [params["image_id"] for name, params in client.calls if name == "store_image_caption"]
+    released = [params["image_ids"] for name, params in client.calls if name == "release_caption_frames"]
+    assert stored == ["a1"] and released == [["a2"]]

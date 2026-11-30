@@ -693,6 +693,42 @@
         "test_without_a_ready_current_summary_retrieval_is_unchanged"
       ],
       "why": "a malformed stored tree must fail the gate cleanly instead of breaking the chat answer"
+    },
+    {
+      "id": "caption-background-uses-server-key",
+      "file": "backend/services/image_embedding_service.py",
+      "find": "        if require_user_key and not api_key:\n            return\n",
+      "replace": "",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_vision_captions.py",
+        "-k",
+        "test_background_captions_never_fall_back_to_the_server_key"
+      ],
+      "why": "background caption runs must bill the owner's own xAI key, never the platform key"
+    },
+    {
+      "id": "caption-backfill-ignores-missing-owner-key",
+      "file": "backend/routers/jobs.py",
+      "find": "                if not key:\n                    stats[\"skipped\"] += 1\n                    continue\n",
+      "replace": "",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_vision_captions.py",
+        "-k",
+        "test_cron_backfill_skips_keyless_owners_and_bills_each_owner_their_own_key"
+      ],
+      "why": "a video whose owner has no saved xAI key must be skipped before any frame is claimed"
     }
   ]
 }
