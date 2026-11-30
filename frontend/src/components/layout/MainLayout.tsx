@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { AcousticBackdrop } from './AcousticBackdrop';
@@ -21,6 +22,9 @@ interface MainLayoutProps {
 export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialCollapsed);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const isWatchingVideo = location.pathname === '/' && searchParams.has('job');
 
   const handleToggleCollapse = useCallback(() => {
     setSidebarCollapsed((prev) => {
@@ -46,7 +50,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
       />
 
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
-        <Header onOpenMobileMenu={() => setMobileNavOpen(true)} />
+        {!isWatchingVideo && <Header onOpenMobileMenu={() => setMobileNavOpen(true)} />}
         <main className="flex-1 min-w-0">{children}</main>
       </div>
 

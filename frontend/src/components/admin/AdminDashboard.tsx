@@ -1,7 +1,3 @@
-/**
- * AdminDashboard - Main admin view
- */
-
 import React from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
@@ -23,54 +19,38 @@ export const AdminDashboard: React.FC = () => {
     invalidateUserKeys,
   } = useAdmin();
 
-  // Redirect if not admin
   if (user && !user.is_admin) {
     return <Navigate to="/" replace />;
   }
 
   return (
-    <div className="min-h-screen">
-      {/* Header */}
-      <div style={{ backgroundColor: 'var(--bg-subtle)', borderBottom: '1px solid var(--border-subtle)' }}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>Admin Dashboard</h1>
-              <p className="text-sm mt-0.5" style={{ color: 'var(--text-secondary)' }}>Manage users, invite codes, and view statistics</p>
-            </div>
-            <a
-              href="/"
-              className="btn-secondary"
-            >
-              Back to App
-            </a>
-          </div>
-        </div>
+    <section className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 lg:px-10 lg:py-6">
+      <div className="mb-6">
+        <h1 className="m-0 text-[28px] font-medium leading-tight tracking-[-0.025em] text-[#141418] dark:text-[#F5E8DC]">
+          Admin Dashboard
+        </h1>
+        <p className="m-0 mt-1 text-sm text-[#6B6760] dark:text-[#98959E]">
+          Manage users, invite codes, and platform usage
+        </p>
       </div>
 
-      {/* Content */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="space-y-8">
-          {/* Stats */}
-          <StatsCards stats={stats} isLoading={isLoading} />
+      <div className="space-y-6">
+        <StatsCards stats={stats} isLoading={isLoading} />
 
-          {/* Invite Codes */}
-          <InviteCodesList
-            inviteCodes={inviteCodes}
-            isLoading={isLoading}
-            onCreate={createInviteCode}
-            onDelete={deleteInviteCode}
-          />
+        <InviteCodesList
+          inviteCodes={inviteCodes}
+          isLoading={isLoading}
+          onCreate={createInviteCode}
+          onDelete={deleteInviteCode}
+        />
 
-          {/* Users */}
-          <UsersList
-            users={users}
-            isLoading={isLoading}
-            onDeleteUser={deleteUser}
-            onInvalidateKeys={invalidateUserKeys}
-          />
-        </div>
+        <UsersList
+          users={users}
+          isLoading={isLoading}
+          onDeleteUser={deleteUser}
+          onInvalidateKeys={invalidateUserKeys}
+        />
       </div>
-    </div>
+    </section>
   );
 };

@@ -42,8 +42,7 @@ export const StatsCards: React.FC<StatsCardsProps> = ({ stats, isLoading }) => {
         return (
           <div
             key={card.name}
-            className="overflow-hidden rounded-md p-4"
-            style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}
+            className="overflow-hidden rounded-xl border border-black/[0.08] bg-white/75 p-4 backdrop-blur-xl dark:border-white/[0.09] dark:bg-[#141419]/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
           >
             <div className="flex items-center gap-3">
               <div

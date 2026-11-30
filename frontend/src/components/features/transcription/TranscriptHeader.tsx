@@ -29,11 +29,7 @@ export const TranscriptHeader: React.FC<TranscriptHeaderProps> = ({
 
   return (
     <header
-      className="flex h-12 w-full flex-shrink-0 items-center justify-between gap-3 px-4"
-      style={{
-        backgroundColor: "var(--bg-base)",
-        borderBottom: "1px solid var(--border-subtle)",
-      }}
+      className="flex h-12 w-full flex-shrink-0 items-center justify-between gap-3 border-b border-black/[0.08] bg-[#F3F0EB]/85 px-4 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#0D0D11]/85"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <button
