@@ -64,6 +64,7 @@ static/screenshots/
 *.png
 !docs/images/architecture.png
 !docs/images/architecture-dark.png
+!frontend/public/landing/*.jpg
 
 # Database files
 *.db

@@ -31,9 +31,12 @@ export const LoginPage: React.FC = () => {
 
         {/* Logo mark */}
         <div className="mb-8 text-center">
-          <span style={{ fontWeight: 600, fontSize: '18px', color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
+          <Link
+            to="/"
+            style={{ fontWeight: 600, fontSize: '18px', color: 'var(--text-primary)', letterSpacing: '-0.01em', textDecoration: 'none' }}
+          >
             AI Subs
-          </span>
+          </Link>
         </div>
 
         <div
