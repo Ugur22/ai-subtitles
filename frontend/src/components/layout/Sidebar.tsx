@@ -36,15 +36,21 @@ const NavItem: React.FC<NavItemProps> = ({
 
   const baseClass = [
     'group relative flex items-center rounded-md border text-[13px] font-medium transition-colors duration-150',
-    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:focus-visible:ring-[#F2F0EC]/40',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E8B27A]/50',
     collapsed ? 'h-9 w-9 justify-center mx-auto' : 'h-9 w-full gap-2.5 px-3',
     active
-      ? 'border-black/[0.08] bg-white text-[#141412] shadow-xs dark:border-white/[0.1] dark:bg-[#1E1E1B] dark:text-[#F2F0EC]'
-      : 'border-transparent text-[#6E6B64] hover:bg-black/[0.04] hover:text-[#141412] dark:text-[#8E8B82] dark:hover:bg-white/[0.04] dark:hover:text-[#F2F0EC]',
+      ? 'border-black/[0.08] bg-white/80 text-[#171512] dark:border-white/[0.08] dark:bg-white/[0.07] dark:text-[#F5F2EC]'
+      : 'border-transparent text-[#6E6961] hover:bg-black/[0.04] hover:text-[#171512] dark:text-[#969088] dark:hover:bg-white/[0.04] dark:hover:text-[#F5F2EC]',
   ].join(' ');
 
   const inner = (
     <>
+      {active && !collapsed && (
+        <span
+          className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#171512] dark:bg-[#F5F2EC]"
+          aria-hidden="true"
+        />
+      )}
       <span
         className={[
           'inline-flex h-4 w-4 shrink-0 items-center justify-center transition-colors duration-150',
@@ -153,10 +159,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const renderContent = (compact: boolean, isMobileDrawer: boolean) => (
-    <div className="flex h-full flex-col bg-[#ECEAE3] text-[#141412] dark:bg-[#0D0D0B] dark:text-[#F2F0EC]">
+    <div className="flex h-full flex-col bg-[#EBE7E0]/80 backdrop-blur-xl text-[#141418] dark:bg-[#0D0D11]/82 dark:text-[#F4EFE9]">
       <div
         className={[
-          'flex h-14 shrink-0 items-center border-b border-black/[0.07] dark:border-white/[0.07]',
+          'flex h-16 shrink-0 items-center border-b border-black/[0.06] dark:border-white/[0.06]',
           compact ? 'justify-center px-2' : 'justify-between px-4',
         ].join(' ')}
       >
@@ -165,13 +171,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={onCloseMobile}
           aria-label="AI Subs — All videos"
           title={compact ? 'AI Subs' : undefined}
-          className="group flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:focus-visible:ring-[#F2F0EC]/40"
+          className="group flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E29F6E]/50"
         >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-black/[0.12] bg-[#141412] font-mono text-[11px] font-medium tracking-wider text-[#F2F0EC] transition-opacity group-hover:opacity-85 dark:border-white/[0.14] dark:bg-[#1B1B18]">
-            AS
-          </span>
+          <svg
+            className="h-6 w-6 shrink-0 text-[#B86B35] dark:text-[#E29F6E]"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <path d="M3 10v4" />
+            <path d="M6.5 7v10" />
+            <path d="M10 4v16" />
+            <path d="M13.5 8v8" />
+            <path d="M17 6v12" />
+            <path d="M20.5 10v4" />
+          </svg>
           {!compact && (
-            <span className="font-mono text-xs font-medium uppercase tracking-[0.2em] text-[#141412] dark:text-[#F2F0EC]">
+            <span className="text-sm font-medium tracking-[0.14em] text-[#141418] dark:text-[#F2E2D2]">
               AI SUBS
             </span>
           )}
@@ -247,11 +266,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="shrink-0 border-t border-black/[0.07] p-3 dark:border-white/[0.07]">
         {!compact && (
           <div className="flex items-center justify-between px-2 py-1">
-            <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[#6E6B64] dark:text-[#7E7B73]">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500/90" aria-hidden="true" />
+            <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[#6B6760] dark:text-[#8E8C94]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#D98C56]" aria-hidden="true" />
               Whisper v3
             </span>
-            <span className="font-mono text-[10px] text-[#8A867D] dark:text-[#5F5C55]">Ready</span>
+            <span className="font-mono text-[10px] text-[#8A857C] dark:text-[#63616A]">Ready</span>
           </div>
         )}
 
@@ -277,7 +296,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         aria-label="Primary navigation"
         data-collapsed={isCollapsed ? 'true' : 'false'}
         className={[
-          'hidden lg:block sticky top-0 h-screen shrink-0 border-r border-black/[0.07] bg-[#ECEAE3] transition-[width] duration-150 ease-out dark:border-white/[0.07] dark:bg-[#0D0D0B] z-30',
+          'hidden lg:block sticky top-0 h-screen shrink-0 border-r border-black/[0.07] bg-transparent transition-[width] duration-150 ease-out dark:border-white/[0.08] z-30',
           isCollapsed ? 'w-16' : 'w-52',
         ].join(' ')}
       >

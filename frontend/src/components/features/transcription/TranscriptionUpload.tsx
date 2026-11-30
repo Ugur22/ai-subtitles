@@ -308,7 +308,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
   }, [transcription, onTranscriptionChange]);
 
   return (
-    <div className="relative min-h-full bg-[#F4F2ED] dark:bg-[#11110F]">
+    <div className="relative min-h-full bg-transparent">
       <div className="h-full" style={{ color: 'var(--text-primary)' }}>
         {!transcription && (
           <div className="pb-16">

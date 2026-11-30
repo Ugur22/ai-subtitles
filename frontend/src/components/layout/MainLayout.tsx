@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
+import { AcousticBackdrop } from './AcousticBackdrop';
 import { SettingsPanel } from '../settings/SettingsPanel';
 
 const SIDEBAR_STORAGE_KEY = 'ai-subs-sidebar-collapsed';
@@ -34,7 +35,9 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
   }, []);
 
   return (
-    <div className="flex min-h-screen bg-[#F4F2ED] text-[#141412] dark:bg-[#11110F] dark:text-[#F2F0EC]">
+    <div className="relative flex min-h-screen bg-[#F3F0EB] text-[#141418] dark:bg-[#09090C] dark:text-[#F4EFE9]">
+      <AcousticBackdrop />
+
       <Sidebar
         collapsed={sidebarCollapsed}
         onToggleCollapse={handleToggleCollapse}
@@ -42,7 +45,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
         onCloseMobile={() => setMobileNavOpen(false)}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         <Header onOpenMobileMenu={() => setMobileNavOpen(true)} />
         <main className="flex-1 min-w-0">{children}</main>
       </div>
