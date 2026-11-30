@@ -274,8 +274,24 @@ export function useChatConversation({
     return true;
   };
 
+  const stopGeneration = () => {
+    const controller = streamController.current;
+    if (!controller) return;
+    streamController.current = null;
+    controller.abort();
+    setMessages((prev) =>
+      prev.flatMap((message) => {
+        if (message.status.kind !== "streaming") return [message];
+        if (!message.content.trim() && !message.sources?.length) return [];
+        return [{ ...message, status: { kind: "done" as const } }];
+      }),
+    );
+    setLoading(false);
+  };
+
   const newChat = () => {
     streamController.current?.abort();
+    streamController.current = null;
     for (const controller of swapControllers.current.values()) controller.abort();
     swapControllers.current.clear();
     setMessages([]);
@@ -287,6 +303,7 @@ export function useChatConversation({
     loading,
     sendMessage: useStableCallback(sendMessage),
     retryMessage: useStableCallback((question: string) => sendMessage(question, { retry: true })),
+    stopGeneration: useStableCallback(stopGeneration),
     swapComparisonFrame: useStableCallback(swapComparisonFrame),
     dismissSwapError: useStableCallback(dismissSwapError),
     newChat: useStableCallback(newChat),

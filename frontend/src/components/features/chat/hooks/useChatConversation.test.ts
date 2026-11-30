@@ -177,6 +177,66 @@ describe("useChatConversation newChat", () => {
   });
 });
 
+describe("useChatConversation stopGeneration", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("aborts an in-flight answer and drops an empty placeholder", async () => {
+    let streamSignal: AbortSignal | undefined;
+    vi.spyOn(axios, "post").mockImplementation(((_url: string, _body: unknown, config?: { signal?: AbortSignal }) => {
+      streamSignal = config?.signal;
+      return new Promise((_resolve, reject) => {
+        config?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }) as typeof axios.post);
+    const { result } = renderConversation();
+
+    act(() => {
+      result.current.sendMessage("Who is speaking?");
+    });
+    expect(result.current.loading).toBe(true);
+    expect(result.current.messages).toHaveLength(2);
+
+    await act(async () => result.current.stopGeneration());
+
+    expect(streamSignal?.aborted).toBe(true);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0]).toMatchObject({ role: "user", content: "Who is speaking?" });
+  });
+
+  it("keeps partial streamed content when stopped mid-answer", async () => {
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    vi.spyOn(axios, "post").mockImplementation((() =>
+      Promise.resolve({
+        headers: { "content-type": "text/event-stream" },
+        data: new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller;
+            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: "token", content: "Partial answer" })}\n\n`));
+          },
+        }),
+      })
+    ) as typeof axios.post);
+    const { result } = renderConversation();
+
+    act(() => {
+      result.current.sendMessage("Summarize");
+    });
+    await waitFor(() =>
+      expect(result.current.messages.some((m) => m.role === "assistant" && m.content === "Partial answer")).toBe(true),
+    );
+
+    await act(async () => result.current.stopGeneration());
+    expect(streamController).toBeDefined();
+    expect(result.current.loading).toBe(false);
+    expect(result.current.messages[1]).toMatchObject({
+      role: "assistant",
+      content: "Partial answer",
+      status: { kind: "done" },
+    });
+  });
+});
+
 describe("useChatConversation lookups", () => {
   afterEach(() => vi.restoreAllMocks());
 

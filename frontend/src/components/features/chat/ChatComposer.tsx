@@ -1,8 +1,13 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { isEditableTarget } from "../../../utils/dom";
+import { PROVIDER_LABELS, VISION_SUPPORTED_PROVIDERS } from "./chatSettings";
+import { ChatSettingsPanel } from "./ChatSettingsPanel";
+import type { ChatProvidersState } from "./hooks/useChatProviders";
 import { useSpeakerMentions } from "./hooks/useSpeakerMentions";
 import { getMentionContext } from "./mentions";
+
+type ActivePopover = "settings" | "instructions" | null;
 
 interface ChatComposerProps {
   input: string;
@@ -11,6 +16,14 @@ interface ChatComposerProps {
   customInstructions: string;
   setCustomInstructions: (value: string) => void;
   onSend: () => void;
+  onStop: () => void;
+  hasMessages: boolean;
+  onNewChat: () => void;
+  chatProviders: ChatProvidersState;
+  includeVisuals: boolean;
+  setIncludeVisuals: (value: boolean) => void;
+  handleReindex: () => void;
+  reindexing: boolean;
   messagesContainerRef: RefObject<HTMLDivElement | null>;
   videoHash: string | null;
   transcriptSpeakers: string[];
@@ -23,11 +36,20 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   customInstructions,
   setCustomInstructions,
   onSend,
+  onStop,
+  hasMessages,
+  onNewChat,
+  chatProviders,
+  includeVisuals,
+  setIncludeVisuals,
+  handleReindex,
+  reindexing,
   messagesContainerRef,
   videoHash,
   transcriptSpeakers,
 }) => {
-  const [showCustomInstructions, setShowCustomInstructions] = useState(false);
+  const [activePopover, setActivePopover] = useState<ActivePopover>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const {
     showMentions,
@@ -37,6 +59,43 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     setMentionIndex,
     filteredSpeakers,
   } = useSpeakerMentions(videoHash, transcriptSpeakers);
+
+  useEffect(() => {
+    if (!activePopover) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (composerRef.current && !composerRef.current.contains(event.target as Node)) {
+        setActivePopover(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setActivePopover(null);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [activePopover]);
+
+  useEffect(() => {
+    if (!input && inputRef.current) {
+      inputRef.current.style.height = "auto";
+    }
+  }, [input]);
+
+  const togglePopover = (panel: Exclude<ActivePopover, null>) => {
+    setShowMentions(false);
+    setActivePopover((current) => (current === panel ? null : panel));
+  };
+
+  const handleSend = () => {
+    if (loading || !input.trim()) return;
+    setActivePopover(null);
+    onSend();
+  };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const messagesContainer = messagesContainerRef.current;
@@ -53,6 +112,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     const cursorPos = e.target.selectionStart || value.length;
     const ctx = getMentionContext(value, cursorPos);
     if (ctx) {
+      setActivePopover(null);
       setShowMentions(true);
       setMentionFilter(ctx.filter);
       setMentionIndex(0);
@@ -119,89 +179,91 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      onSend();
+      handleSend();
     }
   };
 
-  return (
-    <div className="composer">
-      <div className="mb-3">
-        <button
-          onClick={() => setShowCustomInstructions(!showCustomInstructions)}
-          className="flex items-center gap-2 text-sm font-medium transition-colors"
-          style={{ color: "var(--text-secondary)" }}
-          aria-expanded={showCustomInstructions}
-          aria-label="Toggle custom instructions"
-        >
-          <svg
-            className={`w-4 h-4 transition-transform ${showCustomInstructions ? "rotate-90" : ""}`}
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M9 5l7 7-7 7"
-            />
-          </svg>
-          <svg
-            className="w-4 h-4"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-            />
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-            />
-          </svg>
-          <span>Custom instructions</span>
-          {customInstructions && (
-            <span className="badge badge-accent ml-1">
-              Active
-            </span>
-          )}
-        </button>
+  const modelLabel =
+    chatProviders.selectedModel
+    || PROVIDER_LABELS[chatProviders.selectedProvider]
+    || "Model";
+  const hasInstructions = customInstructions.trim().length > 0;
+  const supportsVision = VISION_SUPPORTED_PROVIDERS.includes(chatProviders.selectedProvider);
 
-        {showCustomInstructions && (
-          <div className="mt-3 rounded-lg border p-3" style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)" }}>
-            <textarea
-              value={customInstructions}
-              onChange={(e) => setCustomInstructions(e.target.value)}
-              onKeyDown={(e) => {
-                if (isEditableTarget(e.target)) e.stopPropagation();
-              }}
-              onKeyUp={(e) => e.stopPropagation()}
-              onKeyPress={(e) => e.stopPropagation()}
-              placeholder="For example: respond in Spanish, keep it brief, focus on technical details"
-              className="input-base w-full px-3 py-2 resize-none text-sm"
-              rows={3}
-              disabled={loading}
-            />
-            <p className="mt-2 text-xs" style={{ color: "var(--text-tertiary)" }}>
-              These instructions will be applied to all your questions. They
-              persist across messages.
-            </p>
+  return (
+    <div ref={composerRef} className="composer">
+      {activePopover === "settings" && (
+        <ChatSettingsPanel
+          chatProviders={chatProviders}
+          includeVisuals={includeVisuals}
+          setIncludeVisuals={setIncludeVisuals}
+          handleReindex={handleReindex}
+          reindexing={reindexing}
+          onClose={() => setActivePopover(null)}
+        />
+      )}
+
+      {activePopover === "instructions" && (
+        <div className="composer-popover" role="dialog" aria-label="Custom instructions">
+          <div className="composer-popover-head">
+            <span>Custom instructions</span>
+            <div className="flex items-center gap-1.5">
+              {hasInstructions && (
+                <button
+                  type="button"
+                  onClick={() => setCustomInstructions("")}
+                  disabled={loading}
+                  className="text-xs px-1.5 py-0.5 rounded transition-colors"
+                  style={{ color: "var(--text-tertiary)" }}
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActivePopover(null)}
+                className="composer-popover-close"
+                aria-label="Close custom instructions"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
           </div>
-        )}
-      </div>
+
+          <textarea
+            value={customInstructions}
+            onChange={(e) => setCustomInstructions(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setActivePopover(null);
+                return;
+              }
+              if (isEditableTarget(e.target)) e.stopPropagation();
+            }}
+            onKeyUp={(e) => e.stopPropagation()}
+            onKeyPress={(e) => e.stopPropagation()}
+            placeholder="e.g. respond in Spanish, keep it brief, focus on technical details"
+            className="input-base w-full px-2.5 py-2 resize-none text-xs"
+            rows={3}
+            disabled={loading}
+            autoFocus
+          />
+          <p className="mt-1.5 text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+            Applied to all questions in this chat.
+          </p>
+        </div>
+      )}
 
       <div className="relative">
         {showMentions && filteredSpeakers.length > 0 && (
-          <div className="absolute bottom-full mb-1 left-0 w-64 rounded-lg shadow-lg max-h-48 overflow-y-auto z-50 border" style={{ background: "var(--bg-overlay)", borderColor: "var(--border-default)" }}>
+          <div className="absolute bottom-full mb-1.5 left-0 w-64 rounded-lg shadow-lg max-h-48 overflow-y-auto z-50 border" style={{ background: "var(--bg-overlay)", borderColor: "var(--border-default)" }}>
             {filteredSpeakers.map((speaker, i) => (
               <button
                 key={speaker}
+                type="button"
                 className="w-full text-left px-3 py-2 text-sm transition-colors"
                 style={
                   i === mentionIndex
@@ -219,6 +281,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             ))}
           </div>
         )}
+
         <div className="composer-box">
           <textarea
             ref={inputRef}
@@ -228,31 +291,114 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             onKeyDown={handleKeyPress}
             onKeyUp={(e) => e.stopPropagation()}
             onKeyPress={(e) => e.stopPropagation()}
-            placeholder="Ask about this video"
-            disabled={loading}
+            placeholder={loading ? "Draft your next question…" : "Ask about this video… (@ speaker)"}
           />
           <div className="composer-row">
-            <button
-              onClick={onSend}
-              disabled={loading || !input.trim()}
-              className="send-btn"
-              aria-label="Send"
-              title="Send message"
-            >
-              <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 19V5m0 0l-7 7m7-7l7 7" />
-              </svg>
-            </button>
+            <div className="composer-tools">
+              <button
+                type="button"
+                onClick={() => togglePopover("settings")}
+                className={`composer-tool composer-tool-model ${activePopover === "settings" ? "is-open" : ""}`}
+                aria-expanded={activePopover === "settings"}
+                aria-label="Model & search settings"
+                title={`Model & search settings (${modelLabel})`}
+              >
+                <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.8} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+                </svg>
+                <span className="truncate">{modelLabel}</span>
+              </button>
+
+              {supportsVision && (
+                <button
+                  type="button"
+                  onClick={() => setIncludeVisuals(!includeVisuals)}
+                  className={`composer-tool ${includeVisuals ? "is-active" : ""}`}
+                  aria-pressed={includeVisuals}
+                  aria-label={includeVisuals ? "Disable scene search" : "Enable scene search"}
+                  title={includeVisuals ? "Scene search: On (click to turn off)" : "Scene search: Off (click to turn on)"}
+                >
+                  <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.8} aria-hidden="true">
+                    {includeVisuals ? (
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
+                      />
+                    ) : (
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"
+                      />
+                    )}
+                  </svg>
+                  <span className="composer-tool-label">Scenes</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => togglePopover("instructions")}
+                className={`composer-tool ${activePopover === "instructions" ? "is-open" : ""} ${hasInstructions ? "is-active" : ""}`}
+                aria-expanded={activePopover === "instructions"}
+                aria-label="Toggle custom instructions"
+                title={hasInstructions ? "Custom instructions (active)" : "Custom instructions"}
+              >
+                <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.8} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                </svg>
+                <span className="composer-tool-label">Instructions</span>
+                {hasInstructions && <span className="composer-tool-dot" aria-hidden="true" />}
+              </button>
+
+              {hasMessages && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActivePopover(null);
+                    onNewChat();
+                  }}
+                  className="composer-tool"
+                  aria-label="Start a new chat"
+                  title="Start a new chat"
+                >
+                  <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
+                  </svg>
+                  <span>New</span>
+                </button>
+              )}
+            </div>
+
+            {loading ? (
+              <button
+                type="button"
+                onClick={onStop}
+                className="send-btn is-stop"
+                aria-label="Stop generating"
+                title="Stop generating"
+              >
+                <svg fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
+                  <rect x="4" y="4" width="8" height="8" rx="1.5" />
+                </svg>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSend}
+                disabled={!input.trim()}
+                className="send-btn"
+                aria-label="Send"
+                title="Send message (Enter)"
+              >
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 19V5m0 0l-7 7m7-7l7 7" />
+                </svg>
+              </button>
+            )}
           </div>
         </div>
-      </div>
-      <div className="composer-foot">
-        <div className="tips-k">
-          <span><span className="kbd">↵</span> send</span>
-          <span><span className="kbd">⇧</span>+<span className="kbd">↵</span> new line</span>
-          <span><span className="kbd">@</span> speaker</span>
-        </div>
-        <span>Answers cite the original audio — not trained knowledge.</span>
       </div>
     </div>
   );

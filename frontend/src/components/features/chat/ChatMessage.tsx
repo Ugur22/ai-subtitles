@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import toast from "react-hot-toast";
 import { match } from "ts-pattern";
 import type { Dispatch, SetStateAction } from "react";
 import { AssistantMessageContent } from "./AssistantMessageContent";
@@ -10,6 +11,7 @@ import type { Message, PersonComparisonData, ScreenshotModalState, TimelineFrame
 
 interface ChatMessageProps {
   message: Message;
+  loading?: boolean;
   onRetry: (question: string) => void;
   onSwapFrame: (
     messageId: string,
@@ -27,6 +29,7 @@ interface ChatMessageProps {
 
 export const ChatMessage = memo(function ChatMessage({
   message,
+  loading = false,
   onRetry,
   onSwapFrame,
   onDismissSwapError,
@@ -35,6 +38,24 @@ export const ChatMessage = memo(function ChatMessage({
   jobId,
   accessToken,
 }: ChatMessageProps) {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+  }, []);
+
+  const handleCopy = async () => {
+    if (!message.content) return;
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopied(true);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error("Couldn't copy to clipboard.");
+    }
+  };
   const content = message.content && (
     <AssistantMessageContent
       content={message.content}
@@ -112,6 +133,45 @@ export const ChatMessage = memo(function ChatMessage({
                 jobId={jobId}
                 accessToken={accessToken}
               />
+
+      {message.role === "assistant" && message.status.kind === "done" && Boolean(message.content) && (
+        <div className="msg-actions">
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="msg-action"
+            aria-label={copied ? "Copied answer" : "Copy answer"}
+            title={copied ? "Copied" : "Copy answer"}
+          >
+            {copied ? (
+              <svg className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+            ) : (
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.8} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+            )}
+            <span>{copied ? "Copied" : "Copy"}</span>
+          </button>
+
+          {message.original_question && (
+            <button
+              type="button"
+              onClick={() => onRetry(message.original_question!)}
+              disabled={loading}
+              className="msg-action"
+              aria-label="Regenerate answer"
+              title="Regenerate answer"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.8} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+              <span>Retry</span>
+            </button>
+          )}
+        </div>
+      )}
     </div>
     </div>
   );

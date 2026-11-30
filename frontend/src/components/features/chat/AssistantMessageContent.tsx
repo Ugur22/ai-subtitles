@@ -45,8 +45,8 @@ export const AssistantMessageContent: React.FC<{
 
   if (role === "user") {
     return (
-      <div className="prose prose-sm prose-invert max-w-none text-white">
-        <ReactMarkdown>{content}</ReactMarkdown>
+      <div className="whitespace-pre-wrap break-words leading-relaxed">
+        {content}
       </div>
     );
   }
@@ -87,10 +87,12 @@ export const AssistantMessageContent: React.FC<{
 
         if (isDirectAnswer) {
           return (
-            <div key={idx} className="my-2">
-              <div className="mb-1 text-xs font-medium" style={{ color: "var(--accent)" }}>
-                Direct answer
-              </div>
+            <div key={idx} className={hasMultipleSections ? "my-1.5" : undefined}>
+              {hasMultipleSections && (
+                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--accent)" }}>
+                  Direct answer
+                </div>
+              )}
               <div className="prose prose-sm max-w-none">
                 <ReactMarkdown components={components}>
                   {section.body}
