@@ -57,6 +57,10 @@ export interface Job {
   cached?: boolean;
   cached_at?: string;
 
+  summary_duration?: string | null;
+  summary_language?: string | null;
+  summary_speaker_count?: number | null;
+
   // Pre-signed video playback URL (populated by backend for completed jobs).
   // When present the frontend can mount the video player without a separate
   // GET /api/jobs/{id}/video_url call.

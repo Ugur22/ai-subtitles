@@ -1,7 +1,8 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Job } from "../../../types/job";
 import { formatRelativeTime } from "../../../utils/time";
 import { getFileExtension, toReadableTitle } from "../../../utils/file";
+import { extractJobSummary } from "../../../utils/jobSummary";
 
 interface RecentTranscriptionsProps {
   jobs: Job[];
@@ -21,11 +22,14 @@ const languageNames = (() => {
 const languageLabel = (code: string | null): string | null => {
   if (!code) return null;
   try {
-    return languageNames?.of(code) ?? null;
+    return languageNames?.of(code) ?? code.toUpperCase();
   } catch {
-    return null;
+    return code.toUpperCase();
   }
 };
+
+const getJobDisplayTitle = (job: Job): string =>
+  job.display_title?.trim() || toReadableTitle(job.filename.replace(/\.[^./]+$/, ""));
 
 const ChevronIcon: React.FC<{ className?: string }> = ({ className }) => (
   <svg
@@ -62,13 +66,27 @@ export const RecentTranscriptions: React.FC<RecentTranscriptionsProps> = ({
   // Cached rows have no result_json, so opening one fetches the job first; without
   // feedback a slow (cold-start) fetch reads as a dead click.
   const [openingId, setOpeningId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
-  const recent = jobs
-    .filter((j) => j.status === "completed")
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-    .slice(0, 5);
+  const completedJobs = useMemo(
+    () =>
+      jobs
+        .filter((j) => j.status === "completed")
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
+    [jobs],
+  );
 
-  if (!isLoading && recent.length === 0) return null;
+  const showSearch = completedJobs.length >= 4;
+  const effectiveQuery = showSearch ? query.trim().toLowerCase() : "";
+  const visibleJobs = useMemo(() => {
+    if (!effectiveQuery) return completedJobs.slice(0, 5);
+    return completedJobs.filter((job) => {
+      const title = getJobDisplayTitle(job).toLowerCase();
+      return title.includes(effectiveQuery) || job.filename.toLowerCase().includes(effectiveQuery);
+    });
+  }, [completedJobs, effectiveQuery]);
+
+  if (!isLoading && completedJobs.length === 0) return null;
 
   const open = async (job: Job) => {
     if (openingId) return;
@@ -82,35 +100,68 @@ export const RecentTranscriptions: React.FC<RecentTranscriptionsProps> = ({
 
   return (
     <section className="recent-files" aria-labelledby="recent-heading">
-      <div className="mb-3 flex items-baseline justify-between">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 id="recent-heading" className="m-0 text-[15px] font-medium text-text-primary">
           Recent
         </h2>
-        {!isLoading && (
-          <button
-            type="button"
-            onClick={onViewAll}
-            className="btn-ghost -mr-2 inline-flex min-h-11 items-center gap-1 px-2 py-1 text-[13px] font-medium text-text-secondary"
-          >
-            View all
-            <ChevronIcon className="h-3 w-3" />
-          </button>
-        )}
+        <div className="ml-auto flex items-center gap-3">
+          {showSearch && (
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter recent…"
+              aria-label="Filter recent transcripts"
+              className="input-base h-8 w-40 px-2.5 py-1 text-xs sm:w-48"
+            />
+          )}
+          {!isLoading && (
+            <button
+              type="button"
+              onClick={onViewAll}
+              className="btn-ghost -mr-2 inline-flex min-h-11 items-center gap-1 px-2 py-1 text-[13px] font-medium text-text-secondary"
+            >
+              View all
+              <ChevronIcon className="h-3 w-3" />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle bg-surface">
-        {isLoading && recent.length === 0 && (
+        {isLoading && completedJobs.length === 0 && (
           <>
             <SkeletonRow />
             <SkeletonRow />
             <SkeletonRow />
           </>
         )}
-        {recent.map((job) => {
-          const title = job.display_title?.trim() || toReadableTitle(job.filename.replace(/\.[^./]+$/, ""));
-          const duration = job.result_json?.transcription?.duration;
+        {effectiveQuery && visibleJobs.length === 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-5 text-sm text-text-secondary">
+            <span>No transcripts matching &ldquo;{query.trim()}&rdquo;</span>
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="cursor-pointer rounded-md border-0 bg-transparent px-2 py-1 text-xs font-medium text-accent hover:bg-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              Clear filter
+            </button>
+          </div>
+        )}
+        {visibleJobs.map((job) => {
+          const title = getJobDisplayTitle(job);
+          const summary = extractJobSummary(job);
           const extension = getFileExtension(job.filename).toUpperCase();
-          const language = languageLabel(job.language);
+          const language = languageLabel(summary.language);
+          const speakerText =
+            summary.speakerCount !== null
+              ? `${summary.speakerCount} ${summary.speakerCount === 1 ? "speaker" : "speakers"}`
+              : null;
+          const metaParts: Array<{ key: string; text: string; tabular?: boolean }> = [];
+          if (summary.duration) metaParts.push({ key: "duration", text: summary.duration, tabular: true });
+          if (language) metaParts.push({ key: "language", text: language });
+          if (speakerText) metaParts.push({ key: "speakers", text: speakerText });
+
           const isOpening = openingId === job.job_id;
           const created = formatRelativeTime(job.created_at);
 
@@ -130,10 +181,16 @@ export const RecentTranscriptions: React.FC<RecentTranscriptionsProps> = ({
               </span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="truncate text-sm font-medium text-text-primary">{title}</span>
-                <span className="recent-file-metadata flex flex-wrap items-center gap-x-2 text-xs text-text-tertiary">
-                  {duration && <span className="tabular-nums">{duration}</span>}
-                  {language && <span>{language}</span>}
-                  <span className="recent-file-date-mobile">{created}</span>
+                <span className="recent-file-metadata flex flex-wrap items-center gap-x-1.5 text-xs text-text-tertiary">
+                  {metaParts.map((part, index) => (
+                    <React.Fragment key={part.key}>
+                      {index > 0 && <span aria-hidden="true">·</span>}
+                      <span className={part.tabular ? "tabular-nums" : undefined}>{part.text}</span>
+                    </React.Fragment>
+                  ))}
+                  <span className="recent-file-date-mobile">
+                    {metaParts.length > 0 ? `· ${created}` : created}
+                  </span>
                 </span>
               </span>
               <span className="recent-file-date-desktop w-[96px] shrink-0 text-right text-xs text-text-tertiary">

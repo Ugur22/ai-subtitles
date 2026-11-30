@@ -87,8 +87,28 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+const RELEASE_TAG_RE =
+  /\s+(?:(?:DUAL[- ]AUDIO|WEBRip|WEB-DL|BluRay|BRRip|HDTV|x264|x265|HEVC|10bit)\b.*|(?:480p|720p|1080p|2160p|4K)(?:\s+(?:10bit|WEBRip|WEB-DL|BluRay|BRRip|HDTV|x264|x265|HEVC|2CH|5\.1|HDR\d*|AAC)\b.*)?)$/i;
+
 export function toReadableTitle(name: string): string {
-  return /\s/.test(name) ? name : name.replace(/[._]+/g, " ").trim();
+  const original = name.trim();
+  if (!original) return "";
+
+  let cleaned = original.replace(/\s*\[[A-Za-z0-9_-]{11}\]\s*$/, "");
+  if (!/\s/.test(cleaned)) {
+    cleaned = cleaned.replace(/[._]+/g, " ");
+  }
+
+  const releaseMatch = RELEASE_TAG_RE.exec(cleaned);
+  if (releaseMatch) {
+    const prefix = cleaned.slice(0, releaseMatch.index).trim();
+    if (prefix.length >= 3) {
+      cleaned = prefix;
+    }
+  }
+
+  cleaned = cleaned.replace(/\s+/g, " ").trim();
+  return cleaned || original;
 }
 
 /**
