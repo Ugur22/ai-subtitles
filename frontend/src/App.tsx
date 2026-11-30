@@ -8,6 +8,7 @@ import { useTheme } from './hooks/useTheme';
 import { SettingsProvider } from './components/settings/SettingsProvider';
 import { JobsProvider } from './contexts/JobsContext';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
+import { AppLoader } from './components/auth/AppLoader';
 import { LoginPage } from './components/auth/LoginPage';
 import { RegisterPage } from './components/auth/RegisterPage';
 import { PricingPage } from './components/pages/PricingPage';
@@ -64,13 +65,25 @@ function DynamicToaster() {
 }
 
 function HomeRoute() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isLoading } = useAuth();
   const { search } = useLocation();
 
   const isDevPreview =
     import.meta.env.DEV && new URLSearchParams(search).get('preview') === '1';
 
-  if (isAuthenticated || isDevPreview) {
+  if (isDevPreview) {
+    return (
+      <MainLayout>
+        <TranscriptionUpload />
+      </MainLayout>
+    );
+  }
+
+  if (isLoading) {
+    return <AppLoader />;
+  }
+
+  if (isAuthenticated) {
     return (
       <MainLayout>
         <TranscriptionUpload />
