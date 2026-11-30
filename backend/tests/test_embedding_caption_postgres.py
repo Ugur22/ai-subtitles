@@ -1,3 +1,4 @@
+import datetime
 import os
 import re
 import uuid
@@ -329,3 +330,164 @@ def test_face_matching_returns_only_the_callers_own_frames(faces):
     assert _match_faces(db, bob) == [bob_frame]
     assert _match_faces(db, alice, axis=1) == []  # a different face, below the threshold
     assert _match_faces(db, alice, video_hash="other-hash") == []
+
+
+@pytest.fixture
+def coverage(captions):
+    db = captions
+    db.connection.execute("ALTER TABLE jobs ADD COLUMN status text, ADD COLUMN completed_at timestamptz")
+    db.connection.execute("CREATE TABLE schema_migrations (version text PRIMARY KEY)")
+    db.migrate("sql/migrations/026_caption_coverage.sql")
+    db.migrate("sql/migrations/026_caption_coverage.sql")
+    return db
+
+
+def _frames(db, owner, times, video_hash="same-hash"):
+    with db.connection.cursor() as cursor:
+        cursor.executemany("""
+            INSERT INTO image_embeddings(user_id, video_hash, segment_id, start_time, end_time,
+                                         screenshot_url, embedding)
+            VALUES (%s, %s, %s, %s, %s, %s, %s::vector)
+        """, [(owner, video_hash, f"f{t}", t, t, f"{owner}/f{t}.jpg", str(_vector(512))) for t in times])
+
+
+def _claim(db, owner, limit, video_hash="same-hash", include_existing=False):
+    return [row[0] for row in db.connection.execute(
+        "SELECT id FROM claim_caption_frames(%s, %s, %s, %s, %s, 3, 600)",
+        (owner, video_hash, BGE, limit, include_existing),
+    ).fetchall()]
+
+
+def _times(db, ids):
+    return sorted(row[0] for row in db.connection.execute(
+        "SELECT start_time FROM image_embeddings WHERE id = ANY(%s)", (ids,)
+    ).fetchall())
+
+
+def test_claim_spreads_frames_over_the_whole_video_and_leases_them(coverage):
+    db = coverage
+    alice, bob = db.owners
+    times = [round(i * 4709 / 1213, 2) for i in range(1214)]
+    _frames(db, alice, times)
+    _frames(db, bob, times[:10])
+
+    first = _claim(db, alice, 300)
+    assert len(first) == 300
+    picked = _times(db, first)
+    assert picked[0] <= 0.05 * 4709 and picked[-1] >= 0.95 * 4709
+    assert max(b - a for a, b in zip(picked, picked[1:])) < 4 * 4709 / 300
+
+    second = _claim(db, alice, 300)
+    assert len(second) == 300 and not set(first) & set(second)
+    assert db.connection.execute(
+        "SELECT count(*) FROM image_embeddings WHERE user_id=%s AND caption_attempts = 1", (alice,)
+    ).fetchone()[0] == 600
+    assert db.connection.execute(
+        "SELECT count(*) FROM image_embeddings WHERE user_id=%s AND caption_attempts > 0", (bob,)
+    ).fetchone()[0] == 0
+
+
+def test_claim_edge_limits_and_owner_scope(coverage):
+    db = coverage
+    alice, bob = db.owners
+    _frames(db, alice, [1, 2, 3])
+    assert _claim(db, alice, 0) == []
+    assert _claim(db, bob, 10) == []
+    assert len(_claim(db, alice, 10)) == 3
+    assert _claim(db, alice, 10) == []
+
+
+def test_claim_retries_after_the_lease_and_stops_after_max_attempts(coverage):
+    db = coverage
+    alice = db.owners[0]
+    _frames(db, alice, [5])
+    for _ in range(3):
+        assert len(_claim(db, alice, 1)) == 1
+        db.connection.execute("UPDATE image_embeddings SET caption_attempted_at = now() - interval '1 hour'")
+    assert _claim(db, alice, 1) == []
+    image_id = db.connection.execute("SELECT id FROM image_embeddings").fetchone()[0]
+    assert _store_caption(db, alice, image_id)
+    db.connection.execute("UPDATE image_embeddings SET caption_attempted_at = now() - interval '1 hour'")
+    assert _claim(db, alice, 1, include_existing=True) == [image_id]
+
+
+def _job(db, owner, video_hash, age, status="completed"):
+    db.connection.execute(
+        "INSERT INTO jobs (id, user_id, video_hash, status, completed_at) VALUES (%s, %s, %s, %s, now() - %s::interval)",
+        (uuid.uuid4(), owner, video_hash, status, age),
+    )
+
+
+def _recent(db, hours=48):
+    return db.connection.execute(
+        "SELECT user_id, video_hash FROM videos_missing_captions_recent(%s, %s, 10, 3, 600)", (BGE, hours),
+    ).fetchall()
+
+
+def test_recent_discovery_is_owner_scoped_bounded_and_oldest_first(coverage):
+    db = coverage
+    alice, bob = db.owners
+    for owner, video in ((alice, "shared"), (bob, "shared"), (alice, "new"), (alice, "old"), (bob, "failed")):
+        _frames(db, owner, [1, 2], video_hash=video)
+    _job(db, alice, "shared", "30 days")
+    _job(db, bob, "shared", "1 hour")
+    _job(db, alice, "new", "10 minutes")
+    _job(db, alice, "old", "30 days")
+    _job(db, bob, "failed", "1 hour", status="failed")
+
+    assert _recent(db) == [(bob, "shared"), (alice, "new")]
+    assert _recent(db, hours=100000) == _recent(db, hours=168)
+
+    _claim(db, bob, 10, video_hash="shared")
+    assert _recent(db) == [(alice, "new")]
+
+
+def test_026_functions_are_service_role_only_and_rollback_removes_them(coverage):
+    db = coverage
+    for name in ("claim_caption_frames", "release_caption_frames", "videos_missing_captions_recent"):
+        rows = db.connection.execute("""
+            SELECT has_function_privilege(%s, p.oid, 'EXECUTE'), has_function_privilege(%s, p.oid, 'EXECUTE'),
+                   has_function_privilege(%s, p.oid, 'EXECUTE')
+            FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE n.nspname=%s AND p.proname=%s
+        """, (db.roles["anon"], db.roles["authenticated"], db.roles["service_role"], db.schema, name)).fetchall()
+        assert rows == [(False, False, True)]
+    assert db.connection.execute("SELECT version FROM schema_migrations").fetchall() == [("026",)]
+
+    db.migrate("sql/migrations/026_caption_coverage_rollback.sql")
+    assert db.connection.execute("""
+        SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname=%s AND p.proname IN ('claim_caption_frames', 'release_caption_frames', 'videos_missing_captions_recent')
+    """, (db.schema,)).fetchone()[0] == 0
+    assert db.connection.execute("""
+        SELECT count(*) FROM information_schema.columns
+        WHERE table_schema=%s AND table_name='image_embeddings'
+          AND column_name IN ('caption_attempted_at', 'caption_attempts')
+    """, (db.schema,)).fetchone()[0] == 0
+    assert db.connection.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 0
+
+
+def test_release_hands_back_only_the_callers_untried_claims(coverage):
+    db = coverage
+    alice, bob = db.owners
+    _frames(db, alice, [1, 2])
+    claimed = _claim(db, alice, 10)
+    assert len(claimed) == 2
+    claimed_at = db.connection.execute(
+        "SELECT DISTINCT caption_attempted_at FROM image_embeddings WHERE user_id=%s", (alice,)
+    ).fetchall()
+    assert len(claimed_at) == 1
+    claimed_at = claimed_at[0][0]
+
+    def release(owner, ids, at):
+        return db.connection.execute(
+            "SELECT release_caption_frames(%s, 'same-hash', %s, %s)", (owner, ids, at)
+        ).fetchone()[0]
+
+    assert release(bob, claimed, claimed_at) == 0
+    assert release(alice, claimed[:1], claimed_at - datetime.timedelta(minutes=20)) == 0
+    assert release(alice, claimed[:1], claimed_at) == 1
+    assert _claim(db, alice, 10) == claimed[:1]
+    assert db.connection.execute(
+        "SELECT caption_attempts FROM image_embeddings WHERE id=%s", (claimed[0],)
+    ).fetchone()[0] == 1
