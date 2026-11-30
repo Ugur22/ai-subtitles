@@ -104,4 +104,30 @@ describe("RecentTranscriptions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
     expect(screen.getByText("alpha interview")).toBeTruthy();
   });
+
+  it("ignores stale search queries when completed job count drops below the search threshold", () => {
+    const jobs: Job[] = [
+      makeJob({ job_id: "1", filename: "alpha_interview.mp4", created_at: "2026-11-30T12:00:00Z" }),
+      makeJob({ job_id: "2", filename: "beta_lecture.mp4", created_at: "2026-11-30T11:00:00Z" }),
+      makeJob({ job_id: "3", filename: "gamma_podcast.mp3", created_at: "2026-11-30T10:00:00Z" }),
+      makeJob({ job_id: "4", filename: "delta_meeting.wav", created_at: "2026-11-30T09:00:00Z" }),
+    ];
+
+    const { rerender } = render(
+      <RecentTranscriptions jobs={jobs} onViewJob={vi.fn()} onViewAll={vi.fn()} />,
+    );
+
+    const search = screen.getByRole("searchbox", { name: "Filter recent transcripts" });
+    fireEvent.change(search, { target: { value: "gamma" } });
+    expect(screen.queryByText("alpha interview")).toBeNull();
+
+    rerender(
+      <RecentTranscriptions jobs={jobs.slice(0, 3)} onViewJob={vi.fn()} onViewAll={vi.fn()} />,
+    );
+
+    expect(screen.queryByRole("searchbox", { name: "Filter recent transcripts" })).toBeNull();
+    expect(screen.getByText("alpha interview")).toBeTruthy();
+    expect(screen.getByText("beta lecture")).toBeTruthy();
+    expect(screen.getByText("gamma podcast")).toBeTruthy();
+  });
 });

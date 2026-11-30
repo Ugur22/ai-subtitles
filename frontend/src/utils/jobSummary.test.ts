@@ -117,8 +117,11 @@ describe("toReadableTitle", () => {
     );
   });
 
-  it("preserves clean titles without mangling short names", () => {
+  it("preserves clean titles and descriptive resolution tokens without mangling", () => {
     expect(toReadableTitle("US Occupation of Hawaii")).toBe("US Occupation of Hawaii");
     expect(toReadableTitle("4K")).toBe("4K");
+    expect(toReadableTitle("Dolomites 4K Drone Footage")).toBe("Dolomites 4K Drone Footage");
+    expect(toReadableTitle("Comparing 1080p vs 4K Bitrates")).toBe("Comparing 1080p vs 4K Bitrates");
+    expect(toReadableTitle("Movie.Name.1080p")).toBe("Movie Name");
   });
 });

@@ -7,11 +7,6 @@ export interface JobSummary {
   speakerCount: number | null;
 }
 
-/**
- * Extracts display-ready summary metadata (duration, language, speaker count)
- * from a job's full result_json when available, falling back to cached summary
- * fields when result_json has been stripped.
- */
 export function extractJobSummary(job: Job): JobSummary {
   const transcription = job.result_json?.transcription;
   const segments = transcription?.segments;

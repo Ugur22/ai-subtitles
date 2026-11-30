@@ -4,7 +4,11 @@ import { ThemeContext, type Theme } from './theme';
 const STORAGE_KEY = 'ai-subs-theme';
 
 function getInitialTheme(): Theme {
-  return localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+  try {
+    return localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
@@ -12,7 +16,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
-    localStorage.setItem(STORAGE_KEY, theme);
+    try {
+      localStorage.setItem(STORAGE_KEY, theme);
+    } catch {
+      return;
+    }
   }, [theme]);
 
   const toggleTheme = () => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));

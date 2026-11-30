@@ -76,14 +76,15 @@ export const RecentTranscriptions: React.FC<RecentTranscriptionsProps> = ({
     [jobs],
   );
 
-  const trimmedQuery = query.trim().toLowerCase();
+  const showSearch = completedJobs.length >= 4;
+  const effectiveQuery = showSearch ? query.trim().toLowerCase() : "";
   const visibleJobs = useMemo(() => {
-    if (!trimmedQuery) return completedJobs.slice(0, 5);
+    if (!effectiveQuery) return completedJobs.slice(0, 5);
     return completedJobs.filter((job) => {
       const title = getJobDisplayTitle(job).toLowerCase();
-      return title.includes(trimmedQuery) || job.filename.toLowerCase().includes(trimmedQuery);
+      return title.includes(effectiveQuery) || job.filename.toLowerCase().includes(effectiveQuery);
     });
-  }, [completedJobs, trimmedQuery]);
+  }, [completedJobs, effectiveQuery]);
 
   if (!isLoading && completedJobs.length === 0) return null;
 
@@ -96,8 +97,6 @@ export const RecentTranscriptions: React.FC<RecentTranscriptionsProps> = ({
       setOpeningId(null);
     }
   };
-
-  const showSearch = completedJobs.length >= 4;
 
   return (
     <section className="recent-files" aria-labelledby="recent-heading">
@@ -137,7 +136,7 @@ export const RecentTranscriptions: React.FC<RecentTranscriptionsProps> = ({
             <SkeletonRow />
           </>
         )}
-        {trimmedQuery && visibleJobs.length === 0 && (
+        {effectiveQuery && visibleJobs.length === 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-5 text-sm text-text-secondary">
             <span>No transcripts matching &ldquo;{query.trim()}&rdquo;</span>
             <button

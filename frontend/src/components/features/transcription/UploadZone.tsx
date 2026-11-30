@@ -256,7 +256,7 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
                 </div>
               )}
 
-              <div className={`grid gap-3 ${hasHistory ? "sm:grid-cols-2" : ""}`}>
+              <div className={`grid gap-3 ${hasHistory ? "md:grid-cols-2" : ""}`}>
                 <SelectField
                   id="language-select"
                   label="Spoken language"

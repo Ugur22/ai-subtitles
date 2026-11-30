@@ -22,7 +22,6 @@ export const pollDelay = (failures: number) => Math.min(POLL_MS * 2 ** failures,
 const pagesFor = (count: number) => Math.max(1, Math.ceil(count / JOBS_PER_PAGE));
 
 // result_json: null marks a row whose transcript must be fetched before opening.
-// Lightweight summary metadata is kept so Recent rows remain informative offline/cached.
 // The share token is never cached: the owner's session opens and downloads the job.
 const toCachedJob = (job: Job): Job => {
   const summary = extractJobSummary(job);

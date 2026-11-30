@@ -88,7 +88,7 @@ export function formatFileSize(bytes: number): string {
 }
 
 const RELEASE_TAG_RE =
-  /\s+(?:DUAL[- ]AUDIO|480p|720p|1080p|2160p|4K|WEBRip|WEB-DL|BluRay|BRRip|HDTV|x264|x265|HEVC|10bit)\b.*$/i;
+  /\s+(?:(?:DUAL[- ]AUDIO|WEBRip|WEB-DL|BluRay|BRRip|HDTV|x264|x265|HEVC|10bit)\b.*|(?:480p|720p|1080p|2160p|4K)(?:\s+(?:10bit|WEBRip|WEB-DL|BluRay|BRRip|HDTV|x264|x265|HEVC|2CH|5\.1|HDR\d*|AAC)\b.*)?)$/i;
 
 export function toReadableTitle(name: string): string {
   const original = name.trim();

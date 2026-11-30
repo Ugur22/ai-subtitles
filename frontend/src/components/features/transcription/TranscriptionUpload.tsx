@@ -157,8 +157,10 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
   const isTranscribing = backgroundJobSubmit.isSubmitting;
   const isAdmin = Boolean(user?.is_admin);
   const hasHistory = useMemo(
-    () => jobTracker.jobs.some((job) => job.status === "completed" || isActiveJobStatus(job.status)),
-    [jobTracker.jobs],
+    () =>
+      jobTracker.isLoading ||
+      jobTracker.jobs.some((job) => job.status === "completed" || isActiveJobStatus(job.status)),
+    [jobTracker.isLoading, jobTracker.jobs],
   );
 
   const durationLimitError =

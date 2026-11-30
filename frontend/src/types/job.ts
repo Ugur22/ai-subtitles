@@ -57,7 +57,6 @@ export interface Job {
   cached?: boolean;
   cached_at?: string;
 
-  // Lightweight cached summary metadata preserved when result_json is stripped
   summary_duration?: string | null;
   summary_language?: string | null;
   summary_speaker_count?: number | null;
