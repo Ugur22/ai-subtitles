@@ -105,6 +105,34 @@ describe("useJobTracker cache", () => {
     expect(cached).not.toContain("tok-");
     expect(result.current.jobs[0].access_token).toBe("");
   });
+
+  it("preserves lightweight summary metadata in localStorage cache while stripping result_json", async () => {
+    const detailed = {
+      ...kept,
+      result_json: {
+        filename: "kept.mp4",
+        video_hash: "h1",
+        transcription: {
+          text: "Hi",
+          language: "es",
+          duration: "14:22",
+          segments: [
+            { id: "s1", start: 0, end: 4, start_time: "00:00:00", end_time: "00:00:04", text: "Hola", speaker: "Lucía" },
+            { id: "s2", start: 4, end: 8, start_time: "00:00:04", end_time: "00:00:08", text: "Hola", speaker: "Marta" },
+          ],
+        },
+      },
+    } as Job;
+    vi.mocked(getJobs).mockResolvedValue({ jobs: [detailed], total: 1 } as Awaited<ReturnType<typeof getJobs>>);
+    const { result } = renderHook(() => useJobTracker());
+    await waitFor(() => expect(result.current.isFresh).toBe(true));
+
+    const cachedRows = JSON.parse(localStorage.getItem("ai-subs-jobs-cache") ?? "[]") as Job[];
+    expect(cachedRows[0].result_json).toBeNull();
+    expect(cachedRows[0].summary_duration).toBe("14:22");
+    expect(cachedRows[0].summary_language).toBe("es");
+    expect(cachedRows[0].summary_speaker_count).toBe(2);
+  });
 });
 
 describe("useJobTracker polling", () => {

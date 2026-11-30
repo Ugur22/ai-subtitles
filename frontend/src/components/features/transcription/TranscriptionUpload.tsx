@@ -54,8 +54,8 @@ const languageOptions = [
 ];
 
 const modelOptions: { value: WhisperModelChoice; label: string }[] = [
-  { value: "large-v3", label: "Accurate (large-v3)" },
-  { value: "turbo", label: "Fast (turbo)" },
+  { value: "large-v3", label: "Best accuracy" },
+  { value: "turbo", label: "Faster (~3× speed)" },
 ];
 
 type TranscriptionUploadProps = {
@@ -80,6 +80,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
   const [filteredSpeaker, setFilteredSpeaker] = useState<string | null>(null);
   const [showVisualMoments, setShowVisualMoments] = useState(true);
   const [videoDuration, setVideoDuration] = useState(0);
+  const [selectedFileDuration, setSelectedFileDuration] = useState<number | null>(null);
   const displayDuration =
     transcription?.transcription.duration ||
     (videoDuration > 0 ? secondsToTimeString(videoDuration) : "");
@@ -103,10 +104,23 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
     jobTracker.refetch();
   });
 
+  const durationProbeIdRef = useRef(0);
+
+  const probeSelectedFileDuration = useCallback((selectedFile: File) => {
+    const probeId = ++durationProbeIdRef.current;
+    setSelectedFileDuration(null);
+    void getMediaDurationSeconds(selectedFile).then((duration) => {
+      if (durationProbeIdRef.current === probeId) {
+        setSelectedFileDuration(duration);
+      }
+    });
+  }, []);
+
   const fileUploadHook = useFileUpload({
-    onFileSelected: () => {
+    onFileSelected: (selectedFile) => {
       setError(null);
       setTranscription(null);
+      probeSelectedFileDuration(selectedFile);
     },
   });
   const {
@@ -122,6 +136,12 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
     resetFile,
   } = fileUploadHook;
 
+  const handleResetSelectedFile = useCallback(() => {
+    durationProbeIdRef.current += 1;
+    setSelectedFileDuration(null);
+    resetFile();
+  }, [resetFile]);
+
   const videoPlayerHook = useVideoPlayer({
     onJumpToTimeRequest: () => setJumpModalOpen(true),
   });
@@ -135,6 +155,19 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
 
   // Computed values
   const isTranscribing = backgroundJobSubmit.isSubmitting;
+  const isAdmin = Boolean(user?.is_admin);
+  const hasHistory = useMemo(
+    () => jobTracker.jobs.some((job) => job.status === "completed" || isActiveJobStatus(job.status)),
+    [jobTracker.jobs],
+  );
+
+  const durationLimitError =
+    file &&
+    selectedFileDuration !== null &&
+    !isAdmin &&
+    selectedFileDuration > FREE_MAX_FILE_MINUTES * 60
+      ? `This file is ${Math.ceil(selectedFileDuration / 60)} minutes — your plan supports files up to ${FREE_MAX_FILE_MINUTES} minutes.`
+      : null;
 
   // Filter segments by selected speaker, optionally including visual moments
   const displayedSegments = useMemo(
@@ -201,11 +234,11 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
       return;
     }
 
-    const durationSeconds = await getMediaDurationSeconds(file);
+    const durationSeconds = selectedFileDuration ?? (await getMediaDurationSeconds(file));
 
     if (
       durationSeconds &&
-      !user?.is_admin &&
+      !isAdmin &&
       durationSeconds > FREE_MAX_FILE_MINUTES * 60
     ) {
       toast.error(
@@ -225,7 +258,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
       });
 
       if (result) {
-        resetFile();
+        handleResetSelectedFile();
         setShowJobPanel(true);
       }
     } catch (error) {
@@ -294,6 +327,12 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
               selectedModel={selectedModel}
               onModelChange={setSelectedModel}
               modelOptions={modelOptions}
+              hasHistory={hasHistory}
+              isAdmin={isAdmin}
+              maxFreeMinutes={FREE_MAX_FILE_MINUTES}
+              selectedFileDuration={selectedFileDuration}
+              durationLimitError={durationLimitError}
+              onResetFile={handleResetSelectedFile}
             >
             <ActiveJobsSection jobs={jobTracker.jobs} onOpenJobPanel={() => setShowJobPanel(true)} />
             <RecentTranscriptions
