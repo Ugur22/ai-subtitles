@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/24/outline";
+import { Fragment } from "react";
+import { Popover, Transition } from "@headlessui/react";
+import { ArrowLeftIcon } from "@heroicons/react/24/outline";
 import type { TranscriptionResponse } from "../../../services/api";
 import { formatProcessingTime } from "../../../utils/time";
 import { SubtitleControls } from "./SubtitleControls";
@@ -17,81 +18,107 @@ export const TranscriptHeader: React.FC<TranscriptHeaderProps> = ({
   displayDuration,
   languageLabel,
 }) => {
-  const [isHeaderExpanded, setIsHeaderExpanded] = useState(false);
+  const processingTime = formatProcessingTime(transcription.transcription.processing_time);
+  const inlineMeta = [displayDuration, languageLabel].filter(Boolean).join(" · ");
+  const detailRows = [
+    { label: "File", value: transcription.filename, mono: false, breakAll: true },
+    { label: "Duration", value: displayDuration, mono: true, breakAll: false },
+    { label: "Language", value: languageLabel, mono: true, breakAll: false },
+    { label: "Processed in", value: processingTime, mono: false, breakAll: false },
+  ].filter((row) => Boolean(row.value));
 
   return (
-    <div className="flex-shrink-0" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-      <div className="flex h-12 items-center justify-between gap-3 px-1">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn-ghost inline-flex shrink-0 items-center gap-1 px-2 py-1 text-[13px]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <ChevronLeftIcon className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-            All videos
-          </button>
-          <ChevronRightIcon className="h-4 w-4 shrink-0" strokeWidth={1.5} style={{ color: 'var(--text-tertiary)' }} aria-hidden="true" />
-          <h2
-            className="min-w-0 max-w-[360px] truncate text-sm font-medium"
-            style={{ color: 'var(--text-primary)' }}
-            title={transcription.filename}
-          >
-            {transcription.filename}
-          </h2>
-          {!isHeaderExpanded && (
-            <span className="shrink-0 font-mono text-xs tabular-nums" style={{ color: 'var(--text-tertiary)' }}>
-              {[displayDuration, languageLabel]
-                .filter(Boolean)
-                .join(' · ')}
-            </span>
-          )}
-        </div>
+    <header
+      className="flex h-12 w-full flex-shrink-0 items-center justify-between gap-3 px-4"
+      style={{
+        backgroundColor: "var(--bg-base)",
+        borderBottom: "1px solid var(--border-subtle)",
+      }}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <button
+          type="button"
+          onClick={onClose}
+          className="btn-ghost inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          <ArrowLeftIcon className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+          <span>All videos</span>
+        </button>
 
-        <div className="flex shrink-0 items-center gap-1">
-          <SubtitleControls
-            filename={transcription.filename}
-            videoHash={transcription.video_hash}
-          />
+        <span
+          className="shrink-0 select-none text-xs"
+          style={{ color: "var(--border-default)" }}
+          aria-hidden="true"
+        >
+          /
+        </span>
 
-          <div className="mx-1 h-4 w-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+        <h1
+          className="min-w-0 truncate text-[13.5px] font-medium"
+          style={{ color: "var(--text-primary)" }}
+          title={transcription.filename}
+        >
+          {transcription.filename}
+        </h1>
 
-          <button
-            onClick={() => setIsHeaderExpanded(!isHeaderExpanded)}
-            className="btn-ghost p-2"
-            style={{ color: 'var(--text-secondary)' }}
-            title={isHeaderExpanded ? "Hide details" : "Show details"}
-            aria-expanded={isHeaderExpanded}
-          >
-            <svg
-              className={`w-4 h-4 transition-transform duration-200 motion-reduce:transition-none${isHeaderExpanded ? ' rotate-180' : ''}`}
-              fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"
+        {inlineMeta && (
+          <Popover className="relative shrink-0">
+            <Popover.Button
+              className="header-meta-pill font-mono tabular-nums"
+              title="Video details"
             >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 9l-7 7-7-7" />
-            </svg>
-          </button>
-        </div>
+              {inlineMeta}
+            </Popover.Button>
+
+            <Transition
+              as={Fragment}
+              enter="transition ease-out duration-100"
+              enterFrom="transform opacity-0 scale-95"
+              enterTo="transform opacity-100 scale-100"
+              leave="transition ease-in duration-75"
+              leaveFrom="transform opacity-100 scale-100"
+              leaveTo="transform opacity-0 scale-95"
+            >
+              <Popover.Panel
+                className="absolute left-0 z-50 mt-1.5 w-72 rounded-lg p-3 focus:outline-none"
+                style={{
+                  backgroundColor: "var(--bg-overlay)",
+                  border: "1px solid var(--border-subtle)",
+                  boxShadow: "var(--shadow-lg)",
+                }}
+              >
+                <dl className="space-y-2">
+                  {detailRows.map(({ label, value, mono, breakAll }) => (
+                    <div key={label} className="flex items-baseline justify-between gap-3">
+                      <dt
+                        className="shrink-0 text-[11.5px]"
+                        style={{ color: "var(--text-tertiary)" }}
+                      >
+                        {label}
+                      </dt>
+                      <dd
+                        className={`text-right text-xs${mono ? " font-mono tabular-nums" : ""}${breakAll ? " break-all" : ""}`}
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </Popover.Panel>
+            </Transition>
+          </Popover>
+        )}
       </div>
 
-      {isHeaderExpanded && (
-        <dl className="animate-fade-in flex h-9 flex-wrap items-center gap-x-6 px-3">
-          {[
-            { label: 'Duration', value: displayDuration, mono: true },
-            { label: 'Language', value: languageLabel, mono: true },
-            { label: 'Processing', value: formatProcessingTime(transcription.transcription.processing_time), mono: false },
-          ]
-            .filter(({ value }) => value)
-            .map(({ label, value, mono }) => (
-              <div key={label} className="flex items-baseline gap-2">
-                <dt className="text-xs" style={{ color: 'var(--text-tertiary)' }}>{label}</dt>
-                <dd className={`text-[13px]${mono ? ' font-mono tabular-nums' : ''}`} style={{ color: 'var(--text-primary)' }}>
-                  {value}
-                </dd>
-              </div>
-            ))}
-        </dl>
-      )}
-    </div>
+      <div className="flex shrink-0 items-center">
+        <SubtitleControls
+          filename={transcription.filename}
+          videoHash={transcription.video_hash}
+          languageLabel={languageLabel}
+        />
+      </div>
+    </header>
   );
 };
