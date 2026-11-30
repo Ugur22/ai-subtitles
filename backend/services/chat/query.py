@@ -298,3 +298,138 @@ def _extract_keywords(text: str) -> set[str]:
         for token in re.findall(r"[a-z0-9_'-]+", cleaned)
         if len(token) > 2 and token not in stop_words
     }
+
+
+def _parse_colon_timestamp(token: str) -> Optional[float]:
+    parts = token.split(":")
+    if len(parts) not in (2, 3):
+        return None
+    try:
+        nums = [int(p) for p in parts]
+    except ValueError:
+        return None
+    if len(nums) == 2:
+        minutes, seconds = nums
+        if seconds >= 60:
+            return None
+        return float(minutes * 60 + seconds)
+    hours, minutes, seconds = nums
+    if minutes >= 60 or seconds >= 60:
+        return None
+    return float(hours * 3600 + minutes * 60 + seconds)
+
+
+def _unit_multiplier(unit: str) -> float:
+    u = unit.lower()
+    if u.startswith(("h",)):
+        return 3600.0
+    if u.startswith(("m",)):
+        return 60.0
+    return 1.0
+
+
+def _extract_time_range(question: str) -> Optional[tuple[float, float]]:
+    import re
+
+    if not question:
+        return None
+
+    q = question.strip()
+    sep = r"(?:\s*(?:to|till|until|through|thru|[-–—])\s*)"
+    unit_word = r"(?:hours?|hrs?|minutes?|mins?|seconds?|secs?)"
+
+    colon_range = re.search(
+        rf"(?:\bbetween\s+(?P<b_start>\d{{1,2}}:\d{{2}}(?::\d{{2}})?)\s+and\s+(?P<b_end>\d{{1,2}}:\d{{2}}(?::\d{{2}})?)\b"
+        rf"|\b(?P<start>\d{{1,2}}:\d{{2}}(?::\d{{2}})?){sep}(?P<end>\d{{1,2}}:\d{{2}}(?::\d{{2}})?)\b)",
+        q,
+        re.IGNORECASE,
+    )
+    if colon_range:
+        start = _parse_colon_timestamp(colon_range.group("b_start") or colon_range.group("start"))
+        end = _parse_colon_timestamp(colon_range.group("b_end") or colon_range.group("end"))
+        if start is not None and end is not None:
+            return (start, end) if end >= start else None
+
+    unit_first = re.search(
+        rf"(?:\bbetween\s+(?:the\s+)?(?P<b_start>\d+(?:\.\d+)?)\s*[-]?\s*(?P<b_u1>{unit_word})(?:\s+mark)?\s+and\s+"
+        rf"(?:the\s+)?(?:(?P<b_u2_pre>{unit_word})\s+)?(?P<b_end>\d+(?:\.\d+)?)"
+        rf"(?:\s*[-]?\s*(?P<b_u2_post>{unit_word})(?:\s+mark)?)?\b"
+        rf"|\b(?P<start>\d+(?:\.\d+)?)\s*[-]?\s*(?P<u1>{unit_word})(?:\s+mark)?{sep}"
+        rf"(?:the\s+)?(?:(?P<u2_pre>{unit_word})\s+)?(?P<end>\d+(?:\.\d+)?)"
+        rf"(?:\s*[-]?\s*(?P<u2_post>{unit_word})(?:\s+mark)?)?\b)",
+        q,
+        re.IGNORECASE,
+    )
+    if unit_first:
+        u1 = unit_first.group("b_u1") or unit_first.group("u1")
+        u2 = (
+            unit_first.group("b_u2_pre")
+            or unit_first.group("b_u2_post")
+            or unit_first.group("u2_pre")
+            or unit_first.group("u2_post")
+            or u1
+        )
+        start = float(unit_first.group("b_start") or unit_first.group("start")) * _unit_multiplier(u1)
+        end = float(unit_first.group("b_end") or unit_first.group("end")) * _unit_multiplier(u2)
+        return (start, end) if end >= start else None
+
+    unit_prefix = re.search(
+        rf"(?:\bbetween\s+(?P<b_u1>{unit_word})\s+(?P<b_start>\d+(?:\.\d+)?)\s+and\s+"
+        rf"(?:(?P<b_u2>{unit_word})\s+)?(?P<b_end>\d+(?:\.\d+)?)\b"
+        rf"|\b(?P<u1>{unit_word})\s+(?P<start>\d+(?:\.\d+)?){sep}"
+        rf"(?:(?P<u2>{unit_word})\s+)?(?P<end>\d+(?:\.\d+)?)\b)",
+        q,
+        re.IGNORECASE,
+    )
+    if unit_prefix:
+        u1 = unit_prefix.group("b_u1") or unit_prefix.group("u1")
+        u2 = unit_prefix.group("b_u2") or unit_prefix.group("u2") or u1
+        start = float(unit_prefix.group("b_start") or unit_prefix.group("start")) * _unit_multiplier(u1)
+        end = float(unit_prefix.group("b_end") or unit_prefix.group("end")) * _unit_multiplier(u2)
+        return (start, end) if end >= start else None
+
+    unit_last = re.search(
+        rf"(?:\bbetween\s+(?P<b_start>\d+(?:\.\d+)?)\s+and\s+(?P<b_end>\d+(?:\.\d+)?)\s*[-]?\s*(?P<b_unit>{unit_word})(?:\s+mark)?\b"
+        rf"|\b(?P<start>\d+(?:\.\d+)?){sep}(?P<end>\d+(?:\.\d+)?)\s*[-]?\s*(?P<unit>{unit_word})(?:\s+mark)?\b)",
+        q,
+        re.IGNORECASE,
+    )
+    if unit_last:
+        mult = _unit_multiplier(unit_last.group("b_unit") or unit_last.group("unit"))
+        start = float(unit_last.group("b_start") or unit_last.group("start")) * mult
+        end = float(unit_last.group("b_end") or unit_last.group("end")) * mult
+        return (start, end) if end >= start else None
+
+    single_colon = re.search(r"\b(?P<t>\d{1,2}:\d{2}(?::\d{2})?)\b", q)
+    if single_colon:
+        t = _parse_colon_timestamp(single_colon.group("t"))
+        if t is not None:
+            return (max(0.0, t - 30.0), t + 30.0)
+
+    single_mark = re.search(
+        rf"\b(?P<val>\d+(?:\.\d+)?)\s*[-]?\s*(?P<unit>{unit_word})\s+mark\b",
+        q,
+        re.IGNORECASE,
+    )
+    if single_mark:
+        mult = _unit_multiplier(single_mark.group("unit"))
+        t = float(single_mark.group("val")) * mult
+        pad_after = 60.0 if mult == 60.0 else 30.0
+        return (max(0.0, t - 15.0), t + pad_after)
+
+    single_anchored = re.search(
+        rf"\b(?:at|around|near|about)\s+(?:the\s+)?"
+        rf"(?:(?P<u_pre>{unit_word})\s+(?P<v_pre>\d+(?:\.\d+)?)|"
+        rf"(?P<v_post>\d+(?:\.\d+)?)\s*[-]?\s*(?P<u_post>{unit_word}))\b(?!\s+ago\b)",
+        q,
+        re.IGNORECASE,
+    )
+    if single_anchored:
+        unit = single_anchored.group("u_pre") or single_anchored.group("u_post")
+        val = single_anchored.group("v_pre") or single_anchored.group("v_post")
+        mult = _unit_multiplier(unit)
+        t = float(val) * mult
+        pad_after = 60.0 if mult == 60.0 else 30.0
+        return (max(0.0, t - 15.0), t + pad_after)
+
+    return None
