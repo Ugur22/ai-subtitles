@@ -307,7 +307,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
         )}
 
         {transcription && (
-          <div className="h-screen flex flex-col overflow-hidden w-full" style={{ gap: '8px' }}>
+          <div className="-mx-4 h-screen flex flex-col overflow-hidden" style={{ gap: '8px' }}>
             <TranscriptHeader
               transcription={transcription}
               onClose={closeJob}
@@ -316,7 +316,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
             />
 
             {/* Three-Column Layout */}
-            <div className="flex flex-col lg:flex-row flex-grow overflow-hidden w-full" style={{ gap: '8px' }}>
+            <div className="flex flex-col lg:flex-row flex-grow overflow-hidden w-full px-4" style={{ gap: '8px' }}>
               {/* Main Column: Video and Transcript/Chat */}
               <div
                 className="watch-layout flex-grow flex flex-col overflow-hidden gap-4 w-full"
