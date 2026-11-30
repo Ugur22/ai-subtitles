@@ -49,7 +49,10 @@ The runner requires HTTPS except for loopback hosts, disables redirects, verifie
 ```bash
 python evals/evaluate_chat.py --cases evals/chat_cases.json --provider grok --top-k 5
 python evals/evaluate_chat.py --base-url https://your-staging-backend --cases evals/chat_cases_bosco_vecchio.json
+python evals/evaluate_chat.py --stream --cases evals/chat_cases_lcdp.json --run-label summaries-on
 ```
+
+Use `--stream` to hit `POST /api/chat/stream` (SSE) instead of `POST /api/chat/` so the video-summary planner tool loop runs and its `tool_calls` are recorded in the JSON output.
 
 Each chat case requires:
 

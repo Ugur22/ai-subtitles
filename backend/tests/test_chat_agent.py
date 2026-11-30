@@ -292,6 +292,43 @@ def test_specific_questions_without_a_similarity_score_skip_the_loop():
     assert agent.wants_lookups("What is this episode about?", []) is True
 
 
+@pytest.mark.parametrize("question", [
+    "Is there a scene where somebody is wearing a cap?",
+    "What color jacket is she wearing?",
+    "Who is wearing sunglasses?",
+    "What does Berlin look like?",
+    "Show me a frame with a red car",
+    "Can you tell me what color jacket she is wearing?",
+    "What is the bank teller wearing?",
+])
+def test_visual_only_questions_skip_the_planner_loop_even_with_low_text_similarity(gate, question):
+    low_similarity = [{**CLASSIC_SOURCES[0], "similarity": 0.42}]
+    planner = Planner()
+    events, result = run(ctx(), planner, retrieved(question, low_similarity))
+    assert planner.calls == 0
+    assert events == []
+    assert result.overview_context.startswith("WHOLE VIDEO")
+
+
+@pytest.mark.parametrize("question", [
+    "Why is he wearing a red jumpsuit?",
+    "What happens when she puts on the jacket?",
+    "What did she say while wearing a cap?",
+    "What did he tell her while wearing sunglasses?",
+    "Who mentioned the red jumpsuit?",
+    "Show me the scene where they break into the vault",
+    "What is the salary cap?",
+])
+def test_visual_words_with_broad_or_speech_intent_still_use_the_planner(question):
+    low_similarity = [{**CLASSIC_SOURCES[0], "similarity": 0.42}]
+    assert agent.wants_lookups(question, low_similarity) is True
+
+
+def test_planner_prompt_states_no_visual_search_tool():
+    prompt = agent.PLANNER_PROMPT.lower()
+    assert "no visual" in prompt and "done" in prompt
+
+
 def test_the_planner_runs_at_low_reasoning_effort():
     provider = SimpleNamespace(reasoning_effort="high")
     planner = agent._planner(provider)
