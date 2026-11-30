@@ -40,7 +40,7 @@ _BROAD_QUESTION = re.compile(
 )
 
 _SPEECH_CUE = re.compile(
-    r"\b(say|says|said|saying|speak\w*|spoke|talk\w*|tell\w*|told|ask\w*|mention\w*|"
+    r"\b(say|says|said|saying|speak\w*|spoke|talk\w*|tell(?:s|ing)?(?!\s+me\b)|told|ask\w*|mention\w*|"
     r"quote\w*|dialog\w*|conversation\w*|call(?:s|ed|ing)?|name[sd]?)\b",
     re.IGNORECASE,
 )
@@ -49,7 +49,7 @@ _VISUAL_ONLY_QUESTION = re.compile(
     r"\b(wear(?:s|ing)?|wore|dressed|outfit\w*|cloth(?:es|ing)|look(?:s|ing)?\s+like|"
     r"appearance|hair(?:style|cut)?|beard|mustache|glasses|sunglasses|"
     r"jacket|shirt|hoodie|jumpsuit|colou?r(?:ed|s)?|screenshot\w*|on[- ]screen|"
-    r"visible|in the background|show me (?:a |the )?(?:scene|shot|frame|moment|clip)s?)\b",
+    r"visible|in the background|show me (?:a |the )?(?:shot|frame)s?)\b",
     re.IGNORECASE,
 )
 

@@ -297,7 +297,9 @@ def test_specific_questions_without_a_similarity_score_skip_the_loop():
     "What color jacket is she wearing?",
     "Who is wearing sunglasses?",
     "What does Berlin look like?",
-    "Show me a scene with a red car",
+    "Show me a frame with a red car",
+    "Can you tell me what color jacket she is wearing?",
+    "What is the bank teller wearing?",
 ])
 def test_visual_only_questions_skip_the_planner_loop_even_with_low_text_similarity(gate, question):
     low_similarity = [{**CLASSIC_SOURCES[0], "similarity": 0.42}]
@@ -312,7 +314,9 @@ def test_visual_only_questions_skip_the_planner_loop_even_with_low_text_similari
     "Why is he wearing a red jumpsuit?",
     "What happens when she puts on the jacket?",
     "What did she say while wearing a cap?",
+    "What did he tell her while wearing sunglasses?",
     "Who mentioned the red jumpsuit?",
+    "Show me the scene where they break into the vault",
     "What is the salary cap?",
 ])
 def test_visual_words_with_broad_or_speech_intent_still_use_the_planner(question):
