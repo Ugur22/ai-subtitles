@@ -222,6 +222,8 @@ cmd_session() {
   # Rotates until the session ends; also stops if this shell is gone (terminal closed, SIGKILL).
   ( while sleep 2700; do kill -0 "$parent" 2>/dev/null || exit 0; install_token || echo "agent: token rotation failed" >&2; done ) &
   local refresher=$!
+  # Expand now: refresher is local and out of scope when the EXIT trap fires.
+  # shellcheck disable=SC2064
   trap "kill $refresher 2>/dev/null || true" EXIT HUP INT TERM
   docker exec -it -u node -e CLAUDE_CODE_OAUTH_TOKEN "$NAME" /usr/local/bin/agent-session "$@"
 }
