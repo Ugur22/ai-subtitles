@@ -34,7 +34,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
   }, []);
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-black dark:bg-zinc-900 dark:text-zinc-100">
+    <div className="flex min-h-screen bg-[#F4F2ED] text-[#141412] dark:bg-[#11110F] dark:text-[#F2F0EC]">
       <Sidebar
         collapsed={sidebarCollapsed}
         onToggleCollapse={handleToggleCollapse}

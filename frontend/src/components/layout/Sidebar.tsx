@@ -35,41 +35,34 @@ const NavItem: React.FC<NavItemProps> = ({
   const badgeText = hasCount ? (count > 9 ? '9+' : String(count)) : null;
 
   const baseClass = [
-    'group relative flex items-center rounded-sm border text-sm font-medium transition-colors duration-150',
-    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-950',
-    'active:translate-y-px',
-    collapsed ? 'h-10 w-10 justify-center mx-auto' : 'h-10 w-full gap-3 px-3',
+    'group relative flex items-center rounded-md border text-[13px] font-medium transition-colors duration-150',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:focus-visible:ring-[#F2F0EC]/40',
+    collapsed ? 'h-9 w-9 justify-center mx-auto' : 'h-9 w-full gap-2.5 px-3',
     active
-      ? 'border-zinc-700 bg-zinc-900 text-white'
-      : 'border-transparent text-zinc-400 hover:border-zinc-800 hover:bg-zinc-900/70 hover:text-zinc-100',
+      ? 'border-black/[0.08] bg-white text-[#141412] shadow-xs dark:border-white/[0.1] dark:bg-[#1E1E1B] dark:text-[#F2F0EC]'
+      : 'border-transparent text-[#6E6B64] hover:bg-black/[0.04] hover:text-[#141412] dark:text-[#8E8B82] dark:hover:bg-white/[0.04] dark:hover:text-[#F2F0EC]',
   ].join(' ');
 
   const inner = (
     <>
-      {active && (
-        <span
-          className="absolute left-0 top-1.5 bottom-1.5 w-[2px] bg-tech-green"
-          aria-hidden="true"
-        />
-      )}
       <span
         className={[
           'inline-flex h-4 w-4 shrink-0 items-center justify-center transition-colors duration-150',
-          active ? 'text-tech-green' : 'text-zinc-400 group-hover:text-tech-green',
+          active
+            ? 'text-[#141412] dark:text-[#F2F0EC]'
+            : 'text-[#8A867D] group-hover:text-[#141412] dark:text-[#6B6860] dark:group-hover:text-[#F2F0EC]',
         ].join(' ')}
       >
         {icon}
       </span>
-      {!collapsed && (
-        <span className="truncate tracking-[-0.01em]">{label}</span>
-      )}
+      {!collapsed && <span className="truncate tracking-[-0.01em]">{label}</span>}
       {badgeText && (
         <span
           aria-hidden="true"
           className={[
-            'font-mono text-[10px] font-semibold leading-none bg-tech-green text-black rounded-sm',
+            'font-mono text-[10px] font-medium leading-none rounded-full bg-[#141412] text-[#F4F2ED] dark:bg-[#F2F0EC] dark:text-[#11110F]',
             collapsed
-              ? 'absolute -top-1 -right-1 px-1 py-0.5 border border-zinc-950'
+              ? 'absolute -top-1 -right-1 px-1.5 py-0.5'
               : 'ml-auto px-1.5 py-0.5',
           ].join(' ')}
         >
@@ -142,6 +135,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       document.body.style.overflow = originalOverflow;
     };
   }, [mobileOpen, onCloseMobile]);
+
   const handleToggle = () => {
     if (onToggleCollapse) {
       onToggleCollapse();
@@ -159,10 +153,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const renderContent = (compact: boolean, isMobileDrawer: boolean) => (
-    <div className="flex h-full flex-col bg-zinc-950 text-zinc-100">
+    <div className="flex h-full flex-col bg-[#ECEAE3] text-[#141412] dark:bg-[#0D0D0B] dark:text-[#F2F0EC]">
       <div
         className={[
-          'flex h-14 shrink-0 items-center border-b border-zinc-800',
+          'flex h-14 shrink-0 items-center border-b border-black/[0.07] dark:border-white/[0.07]',
           compact ? 'justify-center px-2' : 'justify-between px-4',
         ].join(' ')}
       >
@@ -171,29 +165,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={onCloseMobile}
           aria-label="AI Subs — All videos"
           title={compact ? 'AI Subs' : undefined}
-          className="group flex items-center gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green"
+          className="group flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:focus-visible:ring-[#F2F0EC]/40"
         >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border border-zinc-700 bg-black text-tech-green font-mono text-xs font-bold tracking-tighter transition-colors group-hover:border-tech-green">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-black/[0.12] bg-[#141412] font-mono text-[11px] font-medium tracking-wider text-[#F2F0EC] transition-opacity group-hover:opacity-85 dark:border-white/[0.14] dark:bg-[#1B1B18]">
             AS
           </span>
           {!compact && (
-            <span className="flex flex-col leading-none">
-              <span className="text-sm font-semibold tracking-tight text-white">
-                AI Subs
-              </span>
-              <span className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-zinc-500">
-                STUDIO v2
-              </span>
+            <span className="font-mono text-xs font-medium uppercase tracking-[0.2em] text-[#141412] dark:text-[#F2F0EC]">
+              AI SUBS
             </span>
           )}
         </Link>
+
+        {!isMobileDrawer && !compact && (
+          <button
+            type="button"
+            onClick={handleToggle}
+            aria-expanded="true"
+            aria-label="Collapse sidebar"
+            title="Collapse sidebar"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#8A867D] transition-colors duration-150 hover:bg-black/[0.05] hover:text-[#141412] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:text-[#6B6860] dark:hover:bg-white/[0.06] dark:hover:text-[#F2F0EC] dark:focus-visible:ring-[#F2F0EC]/40"
+          >
+            <ChevronDoubleLeftIcon className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
 
         {isMobileDrawer && onCloseMobile && (
           <button
             type="button"
             onClick={onCloseMobile}
             aria-label="Close navigation menu"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-zinc-800 text-zinc-400 transition-colors hover:border-zinc-600 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green active:bg-zinc-800"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-black/[0.08] text-[#6E6B64] transition-colors hover:text-[#141412] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:border-white/[0.1] dark:text-[#8E8B82] dark:hover:text-[#F2F0EC]"
           >
             <XMarkIcon className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -203,13 +205,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <nav
         aria-label="Main"
         className={[
-          'flex flex-1 flex-col gap-1.5 py-4',
+          'flex flex-1 flex-col gap-1 py-4',
           compact ? 'px-2' : 'px-3',
         ].join(' ')}
       >
         {!compact && (
-          <div className="mb-1 px-2 font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-zinc-500">
-            Workspace
+          <div className="mb-1.5 px-3 font-mono text-[10px] uppercase tracking-[0.18em] text-[#8A867D] dark:text-[#5F5C55]">
+            Studio
           </div>
         )}
 
@@ -242,41 +244,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </nav>
 
-      <div className="shrink-0 border-t border-zinc-800 p-3">
+      <div className="shrink-0 border-t border-black/[0.07] p-3 dark:border-white/[0.07]">
         {!compact && (
-          <div className="mb-3 flex items-center justify-between rounded-sm border border-zinc-800 bg-black px-2.5 py-2">
-            <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-400">
-              <span className="h-1.5 w-1.5 bg-tech-green" aria-hidden="true" />
-              Whisper Ready
+          <div className="flex items-center justify-between px-2 py-1">
+            <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[#6E6B64] dark:text-[#7E7B73]">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500/90" aria-hidden="true" />
+              Whisper v3
             </span>
-            <span className="font-mono text-[10px] text-zinc-500">v3</span>
+            <span className="font-mono text-[10px] text-[#8A867D] dark:text-[#5F5C55]">Ready</span>
           </div>
         )}
 
-        {!isMobileDrawer && (
+        {!isMobileDrawer && compact && (
           <button
             type="button"
             onClick={handleToggle}
-            aria-expanded={!compact}
-            aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar'}
-            title={compact ? 'Expand sidebar' : 'Collapse sidebar'}
-            className={[
-              'flex h-9 items-center rounded-sm border border-zinc-800 bg-zinc-900/60 text-xs font-medium text-zinc-400 transition-colors duration-150',
-              'hover:border-zinc-600 hover:bg-zinc-900 hover:text-white active:translate-y-px',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green',
-              compact ? 'mx-auto w-10 justify-center' : 'w-full justify-between px-3',
-            ].join(' ')}
+            aria-expanded="false"
+            aria-label="Expand sidebar"
+            title="Expand sidebar"
+            className="mx-auto flex h-9 w-9 items-center justify-center rounded-md border border-black/[0.08] text-[#6E6B64] transition-colors duration-150 hover:bg-black/[0.05] hover:text-[#141412] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:border-white/[0.08] dark:text-[#8E8B82] dark:hover:bg-white/[0.06] dark:hover:text-[#F2F0EC]"
           >
-            {!compact && (
-              <span className="font-mono text-[11px] uppercase tracking-[0.08em]">
-                Collapse
-              </span>
-            )}
-            {compact ? (
-              <ChevronDoubleRightIcon className="h-4 w-4 text-tech-green" aria-hidden="true" />
-            ) : (
-              <ChevronDoubleLeftIcon className="h-4 w-4" aria-hidden="true" />
-            )}
+            <ChevronDoubleRightIcon className="h-4 w-4" aria-hidden="true" />
           </button>
         )}
       </div>
@@ -289,8 +277,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         aria-label="Primary navigation"
         data-collapsed={isCollapsed ? 'true' : 'false'}
         className={[
-          'hidden lg:block sticky top-0 h-screen shrink-0 border-r border-zinc-800 bg-zinc-950 transition-[width] duration-150 ease-out z-30',
-          isCollapsed ? 'w-16' : 'w-60',
+          'hidden lg:block sticky top-0 h-screen shrink-0 border-r border-black/[0.07] bg-[#ECEAE3] transition-[width] duration-150 ease-out dark:border-white/[0.07] dark:bg-[#0D0D0B] z-30',
+          isCollapsed ? 'w-16' : 'w-52',
         ].join(' ')}
       >
         {renderContent(isCollapsed, false)}
@@ -304,11 +292,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           aria-label="Mobile navigation"
         >
           <div
-            className="fixed inset-0 bg-black/50 backdrop-blur-sm animate-fade-in"
+            className="fixed inset-0 bg-black/55 backdrop-blur-sm animate-fade-in"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative z-10 h-full w-64 max-w-[80vw] border-r border-zinc-800 bg-zinc-950">
+          <aside className="relative z-10 h-full w-60 max-w-[80vw] border-r border-black/[0.08] dark:border-white/[0.08]">
             {renderContent(false, true)}
           </aside>
         </div>

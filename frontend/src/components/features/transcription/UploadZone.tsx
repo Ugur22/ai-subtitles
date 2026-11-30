@@ -32,21 +32,21 @@ const SelectField = <T extends string>({
 }: SelectFieldProps<T>) => (
   <label
     htmlFor={id}
-    className="group relative flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm border border-slate-200 bg-white px-3.5 py-2 transition-colors duration-150 hover:border-black focus-within:border-black focus-within:ring-1 focus-within:ring-black dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-zinc-500 dark:focus-within:border-tech-green dark:focus-within:ring-tech-green"
+    className="group relative flex cursor-pointer flex-col gap-1.5 rounded-lg border border-black/[0.08] bg-[#FAF9F6] px-4 py-3 transition-colors duration-150 hover:border-black/[0.18] focus-within:border-black/[0.3] dark:border-white/[0.08] dark:bg-[#171714] dark:hover:border-white/[0.16] dark:focus-within:border-white/[0.28]"
   >
-    <svg
-      className="h-4 w-4 shrink-0 text-slate-400 transition-colors group-hover:text-black dark:text-zinc-500 dark:group-hover:text-tech-green"
-      fill="none"
-      stroke="currentColor"
-      viewBox="0 0 24 24"
-      strokeWidth={1.5}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {icon}
-    </svg>
-    <span className="shrink-0 font-mono text-[11px] uppercase tracking-[0.06em] text-slate-500 dark:text-zinc-400">
+    <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-[#8A867D] transition-colors group-hover:text-[#5F5C55] dark:text-[#6E6B64] dark:group-hover:text-[#9A978F]">
+      <svg
+        className="h-3.5 w-3.5 shrink-0"
+        fill="none"
+        stroke="currentColor"
+        viewBox="0 0 24 24"
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        {icon}
+      </svg>
       {label}
     </span>
     <select
@@ -54,24 +54,24 @@ const SelectField = <T extends string>({
       value={value}
       onChange={(e) => onChange(e.target.value as T)}
       disabled={disabled}
-      className="ml-auto min-w-0 max-w-full cursor-pointer appearance-none border-0 bg-transparent pr-5 text-right text-sm font-medium text-black outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:text-white"
+      className="w-full cursor-pointer appearance-none border-0 bg-transparent pr-6 text-sm font-medium text-[#141412] outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:text-[#F2F0EC]"
     >
       {options.map((option) => (
         <option
           key={option.value}
           value={option.value}
-          className="bg-white text-black dark:bg-zinc-950 dark:text-white"
+          className="bg-[#FAF9F6] text-[#141412] dark:bg-[#171714] dark:text-[#F2F0EC]"
         >
           {option.label}
         </option>
       ))}
     </select>
     <svg
-      className="pointer-events-none absolute right-3.5 h-3.5 w-3.5 text-slate-400 dark:text-zinc-500"
+      className="pointer-events-none absolute right-4 bottom-3.5 h-3.5 w-3.5 text-[#8A867D] dark:text-[#6E6B64]"
       fill="none"
       stroke="currentColor"
       viewBox="0 0 24 24"
-      strokeWidth={2}
+      strokeWidth={1.75}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -147,14 +147,14 @@ const HelperCard: React.FC<HelperCardProps> = ({
   <button
     type="button"
     onClick={onClick}
-    className="group flex w-full flex-col gap-3 rounded-sm border border-slate-200 bg-white p-5 text-left transition-all duration-150 hover:border-black hover:shadow-hard-sm active:translate-x-px active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-tech-green"
+    className="group flex w-full flex-col gap-3 rounded-lg border border-black/[0.08] bg-[#FAF9F6] p-5 text-left transition-all duration-150 hover:border-black/[0.2] hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:border-white/[0.08] dark:bg-[#171714] dark:hover:border-white/[0.18] dark:hover:bg-[#1C1C19] dark:focus-visible:ring-[#F2F0EC]/40"
   >
     <div className="flex w-full items-center justify-between gap-2">
-      <span className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-slate-400 dark:text-zinc-500">
+      <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#8A867D] dark:text-[#6E6B64]">
         {index} · {tag}
       </span>
       <span
-        className="inline-flex h-6 w-6 items-center justify-center rounded-sm border border-slate-200 bg-slate-50 text-slate-500 transition-all duration-150 group-hover:border-black group-hover:bg-black group-hover:text-tech-green dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:group-hover:border-tech-green"
+        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-black/[0.08] text-[#6E6B64] transition-all duration-150 group-hover:border-[#141412] group-hover:bg-[#141412] group-hover:text-[#F2F0EC] dark:border-white/[0.1] dark:text-[#8E8B82] dark:group-hover:border-[#F2F0EC] dark:group-hover:bg-[#F2F0EC] dark:group-hover:text-[#11110F]"
         aria-hidden="true"
       >
         <svg
@@ -162,7 +162,7 @@ const HelperCard: React.FC<HelperCardProps> = ({
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth={2}
+          strokeWidth={1.75}
           strokeLinecap="round"
           strokeLinejoin="round"
         >
@@ -172,10 +172,10 @@ const HelperCard: React.FC<HelperCardProps> = ({
     </div>
 
     <div>
-      <h2 className="m-0 text-sm font-semibold tracking-tight text-black dark:text-white">
+      <h2 className="m-0 text-[15px] font-medium tracking-[-0.015em] text-[#141412] dark:text-[#F2F0EC]">
         {title}
       </h2>
-      <p className="m-0 mt-1 text-xs leading-5 text-slate-600 dark:text-zinc-400">
+      <p className="m-0 mt-1.5 text-xs leading-5 text-[#6E6B64] dark:text-[#8E8B82]">
         {description}
       </p>
     </div>
@@ -239,38 +239,40 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
 
     return (
       <section
-        className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
+        className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-10 lg:py-10"
         data-returning={hasHistory ? "true" : "false"}
       >
-        <div className="mb-5 grid grid-cols-1 items-end gap-4 lg:grid-cols-[minmax(0,65fr)_minmax(0,35fr)] lg:gap-8">
-          <div className="flex flex-col gap-1.5">
+        <div className="mb-6 grid grid-cols-1 items-end gap-4 lg:grid-cols-[minmax(0,65fr)_minmax(0,35fr)] lg:gap-10">
+          <div className="flex flex-col gap-2">
+            <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#8A867D] dark:text-[#6E6B64]">
+              Studio · Whisper v3
+            </span>
             {hasHistory ? (
-              <h1 className="m-0 text-2xl font-semibold leading-none tracking-[-0.025em] text-black dark:text-white">
+              <h1 className="m-0 text-3xl font-medium leading-none tracking-[-0.03em] text-[#141412] dark:text-[#F2F0EC]">
                 New transcription
               </h1>
             ) : (
               <>
-                <h1 className="m-0 text-balance text-3xl font-semibold leading-tight tracking-[-0.03em] text-black dark:text-white sm:text-4xl">
+                <h1 className="m-0 text-balance text-3xl font-medium leading-[1.12] tracking-[-0.03em] text-[#141412] dark:text-[#F2F0EC] sm:text-4xl">
                   Every word. Every speaker.
                 </h1>
-                <p className="m-0 max-w-xl text-sm leading-6 text-slate-600 dark:text-zinc-400">
+                <p className="m-0 max-w-xl text-sm leading-6 text-[#6E6B64] dark:text-[#9A978F]">
                   Turn video or audio into a transcript with named speakers, translations, and subtitles synced to your file.
                 </p>
               </>
             )}
           </div>
 
-          <div className="hidden items-center justify-between px-0.5 pb-0.5 lg:flex">
-            <span className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-slate-500 dark:text-zinc-400">
+          <div className="hidden items-center justify-between pb-1 lg:flex">
+            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#8A867D] dark:text-[#6E6B64]">
               Quick reference
             </span>
-            <span className="h-1.5 w-1.5 bg-tech-green" aria-hidden="true" />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,65fr)_minmax(0,35fr)] lg:gap-8">
-          <div className="flex min-w-0 flex-col gap-6">
-            <div className="flex flex-col gap-3">
+        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,65fr)_minmax(0,35fr)] lg:gap-10">
+          <div className="flex min-w-0 flex-col gap-8">
+            <div className="flex flex-col gap-3.5">
               <div
                 onDragEnter={handleDrag}
                 onDragLeave={handleDrag}
@@ -284,24 +286,24 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
                 aria-disabled={isTranscribing}
                 aria-label="Drop a file here or click to browse"
                 className={[
-                  "group relative flex min-h-[168px] flex-col items-center justify-center gap-3 rounded-sm border border-dashed px-6 py-8 text-center transition-all duration-150",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green focus-visible:ring-offset-2",
+                  "group relative flex min-h-[196px] flex-col items-center justify-center gap-4 overflow-hidden rounded-lg border border-dashed px-6 py-10 text-center transition-all duration-200",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:focus-visible:ring-[#F2F0EC]/40",
                   dragActive
-                    ? "border-solid border-black bg-zinc-950 text-white shadow-hard-green"
-                    : "border-slate-300 bg-white text-black hover:border-black hover:bg-slate-50/70 active:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white dark:hover:border-tech-green",
+                    ? "border-solid border-[#141412] bg-[#141412] text-[#F2F0EC] dark:border-[#F2F0EC] dark:bg-[#22221E]"
+                    : "border-black/[0.16] bg-[#FAF9F6] text-[#141412] hover:border-black/[0.3] hover:bg-white dark:border-white/[0.14] dark:bg-[radial-gradient(ellipse_at_top,rgba(242,240,236,0.05),transparent_70%),#171714] dark:text-[#F2F0EC] dark:hover:border-white/[0.26] dark:hover:bg-[radial-gradient(ellipse_at_top,rgba(242,240,236,0.08),transparent_70%),#1B1B17]",
                   isTranscribing ? "cursor-not-allowed opacity-50" : "cursor-pointer",
                 ].join(" ")}
               >
                 <span
                   className={[
-                    "flex h-11 w-11 items-center justify-center rounded-sm border transition-colors duration-150",
+                    "flex h-11 w-11 items-center justify-center rounded-full border transition-transform duration-200 group-hover:-translate-y-0.5",
                     dragActive
-                      ? "border-tech-green bg-black text-tech-green"
-                      : "border-slate-200 bg-slate-50 text-black group-hover:border-black group-hover:bg-black group-hover:text-tech-green dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:group-hover:border-tech-green",
+                      ? "border-white/25 bg-[#F2F0EC] text-[#11110F]"
+                      : "border-black/[0.1] bg-[#141412] text-[#F2F0EC] dark:border-white/[0.14] dark:bg-[#F2F0EC] dark:text-[#11110F]",
                   ].join(" ")}
                 >
                   <svg
-                    className="h-5 w-5"
+                    className="h-4 w-4"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
@@ -316,13 +318,13 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
                 </span>
 
                 <div className="flex flex-col items-center gap-1">
-                  <span className="text-sm font-semibold tracking-tight">
+                  <span className="text-[15px] font-medium tracking-[-0.015em]">
                     {dragActive ? "Release to upload" : "Drop a video or audio file"}
                   </span>
                   <span
                     className={[
                       "text-xs",
-                      dragActive ? "text-zinc-300" : "text-slate-500 dark:text-zinc-400",
+                      dragActive ? "text-white/70" : "text-[#6E6B64] dark:text-[#8E8B82]",
                     ].join(" ")}
                   >
                     or{" "}
@@ -330,8 +332,8 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
                       className={[
                         "font-medium underline underline-offset-4 transition-colors",
                         dragActive
-                          ? "text-tech-green"
-                          : "text-black group-hover:text-emerald-700 dark:text-tech-green",
+                          ? "text-[#F2F0EC]"
+                          : "text-[#141412] dark:text-[#F2F0EC]",
                       ].join(" ")}
                     >
                       browse your computer
@@ -342,7 +344,7 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
                 <span
                   className={[
                     "font-mono text-[11px]",
-                    dragActive ? "text-zinc-400" : "text-slate-400 dark:text-zinc-500",
+                    dragActive ? "text-white/50" : "text-[#8A867D] dark:text-[#6B6860]",
                   ].join(" ")}
                 >
                   {formatHint}
@@ -361,14 +363,14 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
               {file && (
                 <div
                   className={[
-                    "flex flex-col gap-2.5 rounded-sm border px-4 py-3",
+                    "flex flex-col gap-2.5 rounded-lg border px-4 py-3.5",
                     durationLimitError
-                      ? "border-black bg-slate-100 dark:border-zinc-600 dark:bg-zinc-900"
-                      : "border-black bg-white dark:border-zinc-700 dark:bg-zinc-950",
+                      ? "border-black/25 bg-[#ECEAE3] dark:border-white/20 dark:bg-[#1E1E1A]"
+                      : "border-black/[0.12] bg-white dark:border-white/[0.12] dark:bg-[#1A1A17]",
                   ].join(" ")}
                 >
                   <div className="flex items-center gap-3">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm border border-black bg-black text-tech-green">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#141412] text-[#F2F0EC] dark:bg-[#F2F0EC] dark:text-[#11110F]">
                       <svg
                         className="h-4 w-4"
                         fill="none"
@@ -385,10 +387,10 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
                     </span>
 
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="truncate text-sm font-medium text-black dark:text-white">
+                      <span className="truncate text-sm font-medium text-[#141412] dark:text-[#F2F0EC]">
                         {file.name}
                       </span>
-                      <span className="font-mono text-[11px] text-slate-500 dark:text-zinc-400">
+                      <span className="font-mono text-[11px] text-[#8A867D] dark:text-[#7E7B73]">
                         {getFileTypeLabel(file.type)} · {formatFileSize(file.size)}
                         {formattedDuration ? (
                           <span className="tabular-nums"> · {formattedDuration}</span>
@@ -397,7 +399,7 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
                     </div>
 
                     {!durationLimitError && (
-                      <span className="rounded-sm bg-black px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-tech-green">
+                      <span className="rounded-full bg-black/[0.06] px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-[#141412] dark:bg-white/[0.08] dark:text-[#F2F0EC]">
                         Ready
                       </span>
                     )}
@@ -407,7 +409,7 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
                         type="button"
                         onClick={onResetFile}
                         aria-label="Remove selected file"
-                        className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-transparent text-slate-500 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-black active:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-900 dark:hover:text-white"
+                        className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#8A867D] transition-colors hover:bg-black/[0.05] hover:text-[#141412] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:text-[#7E7B73] dark:hover:bg-white/[0.06] dark:hover:text-[#F2F0EC]"
                       >
                         <svg
                           className="h-4 w-4"
@@ -428,15 +430,15 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
                   {durationLimitError && (
                     <div
                       role="alert"
-                      className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2.5 dark:border-zinc-800"
+                      className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.08] pt-2.5 dark:border-white/[0.08]"
                     >
-                      <p className="m-0 text-xs font-medium leading-5 text-black dark:text-zinc-200">
+                      <p className="m-0 text-xs font-medium leading-5 text-[#141412] dark:text-[#F2F0EC]">
                         {durationLimitError}
                       </p>
                       <button
                         type="button"
                         onClick={handleButtonClick}
-                        className="cursor-pointer rounded-sm border border-black bg-white px-2.5 py-1 text-xs font-medium text-black transition-colors hover:bg-black hover:text-tech-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green dark:border-zinc-600 dark:bg-zinc-950 dark:text-white"
+                        className="cursor-pointer rounded-full border border-black/[0.16] px-3 py-1 text-xs font-medium text-[#141412] transition-colors hover:bg-[#141412] hover:text-[#F2F0EC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:border-white/[0.16] dark:text-[#F2F0EC] dark:hover:bg-[#F2F0EC] dark:hover:text-[#11110F]"
                       >
                         Choose another file
                       </button>
@@ -472,28 +474,30 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
               </div>
 
               {file && !isTranscribing && !durationLimitError && (
-                <button
-                  type="button"
-                  onClick={handleStartTranscriptionClick}
-                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-sm border border-black bg-black px-5 text-sm font-semibold tracking-tight text-tech-green shadow-hard-green transition-all duration-150 hover:bg-zinc-900 active:translate-x-px active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tech-green focus-visible:ring-offset-2"
-                >
-                  Start transcribing
-                  <svg
-                    className="h-4 w-4"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                    strokeWidth={2}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={handleStartTranscriptionClick}
+                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#141412] px-6 text-sm font-medium tracking-[-0.01em] text-[#F2F0EC] transition-all duration-150 hover:bg-[#262521] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 focus-visible:ring-offset-2 dark:bg-[#F2F0EC] dark:text-[#11110F] dark:hover:bg-white dark:focus-visible:ring-[#F2F0EC]/40 dark:focus-visible:ring-offset-[#11110F]"
                   >
-                    <path d="M14 5l7 7m0 0l-7 7m7-7H3" />
-                  </svg>
-                </button>
+                    Start transcribing
+                    <svg
+                      className="h-4 w-4"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                      strokeWidth={1.75}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                    </svg>
+                  </button>
+                </div>
               )}
 
-              <p className="m-0 font-mono text-[11px] leading-5 text-slate-500 dark:text-zinc-500">
+              <p className="m-0 text-xs leading-5 text-[#8A867D] dark:text-[#6E6B64]">
                 {modelHint}
               </p>
             </div>
@@ -503,13 +507,12 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
 
           <aside
             aria-label="Transcription guides"
-            className="flex min-w-0 flex-col gap-3 lg:sticky lg:top-20"
+            className="flex min-w-0 flex-col gap-3.5 lg:sticky lg:top-20"
           >
-            <div className="flex items-center justify-between px-0.5 lg:hidden">
-              <span className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-slate-500 dark:text-zinc-400">
+            <div className="flex items-center justify-between lg:hidden">
+              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#8A867D] dark:text-[#6E6B64]">
                 Quick reference
               </span>
-              <span className="h-1.5 w-1.5 bg-tech-green" aria-hidden="true" />
             </div>
 
             <HelperCard
@@ -528,48 +531,31 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
               onClick={() => setActiveModal("example")}
             />
 
-            <div className="rounded-sm border border-slate-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-950">
-              <div className="mb-3 flex items-center justify-between">
-                <span className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-slate-400 dark:text-zinc-500">
-                  03 · Specs
-                </span>
-                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-slate-500 dark:text-zinc-400">
-                  <span className="h-1.5 w-1.5 bg-tech-green" aria-hidden="true" />
-                  Async Queue
-                </span>
-              </div>
-              <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-slate-100 pt-3 dark:border-zinc-800/80">
+            <div className="mt-2 border-t border-black/[0.08] pt-5 dark:border-white/[0.08]">
+              <dl className="m-0 grid grid-cols-2 gap-x-6 gap-y-5">
                 <div>
-                  <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-slate-400 dark:text-zinc-500">
-                    Containers
-                  </dt>
-                  <dd className="m-0 mt-0.5 font-mono text-xs font-medium text-black dark:text-zinc-200">
-                    MP4 · MKV · MOV
-                  </dd>
-                </div>
-                <div>
-                  <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-slate-400 dark:text-zinc-500">
-                    Audio
-                  </dt>
-                  <dd className="m-0 mt-0.5 font-mono text-xs font-medium text-black dark:text-zinc-200">
-                    MP3 · WAV · WebM
-                  </dd>
-                </div>
-                <div>
-                  <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-slate-400 dark:text-zinc-500">
-                    Max size
-                  </dt>
-                  <dd className="m-0 mt-0.5 font-mono text-xs font-medium tabular-nums text-black dark:text-zinc-200">
+                  <dd className="m-0 text-lg font-medium tracking-[-0.02em] tabular-nums text-[#141412] dark:text-[#F2F0EC]">
                     4.0 GB
                   </dd>
+                  <dt className="mt-0.5 text-xs text-[#8A867D] dark:text-[#6E6B64]">
+                    Max file size
+                  </dt>
                 </div>
                 <div>
-                  <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-slate-400 dark:text-zinc-500">
-                    Duration cap
-                  </dt>
-                  <dd className="m-0 mt-0.5 font-mono text-xs font-medium tabular-nums text-black dark:text-zinc-200">
+                  <dd className="m-0 text-lg font-medium tracking-[-0.02em] tabular-nums text-[#141412] dark:text-[#F2F0EC]">
                     {isAdmin ? "Unlimited" : `${maxFreeMinutes} min`}
                   </dd>
+                  <dt className="mt-0.5 text-xs text-[#8A867D] dark:text-[#6E6B64]">
+                    Duration cap
+                  </dt>
+                </div>
+                <div className="col-span-2">
+                  <dd className="m-0 font-mono text-xs font-medium tracking-[0.04em] text-[#141412] dark:text-[#D4D1C8]">
+                    MP4 · MKV · MOV · MP3 · WAV · WebM
+                  </dd>
+                  <dt className="mt-0.5 text-xs text-[#8A867D] dark:text-[#6E6B64]">
+                    Supported media formats
+                  </dt>
                 </div>
               </dl>
             </div>
@@ -585,18 +571,18 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
         >
           <ol
             aria-label="How transcription works"
-            className="m-0 flex list-none flex-col divide-y divide-slate-200 border border-slate-200 bg-white p-0 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-950"
+            className="m-0 flex list-none flex-col divide-y divide-black/[0.07] rounded-lg border border-black/[0.08] bg-[#FAF9F6] p-0 dark:divide-white/[0.07] dark:border-white/[0.08] dark:bg-[#171714]"
           >
             {HOW_IT_WORKS_STEPS.map(({ step, title, detail }) => (
               <li key={step} className="flex items-start gap-4 p-4">
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-black font-mono text-xs font-semibold text-tech-green">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#141412] font-mono text-[11px] font-medium text-[#F2F0EC] dark:bg-[#F2F0EC] dark:text-[#11110F]">
                   {step}
                 </span>
                 <div className="min-w-0">
-                  <h3 className="m-0 text-sm font-semibold text-black dark:text-white">
+                  <h3 className="m-0 text-sm font-medium text-[#141412] dark:text-[#F2F0EC]">
                     {title}
                   </h3>
-                  <p className="m-0 mt-1 text-xs leading-5 text-slate-600 dark:text-zinc-400">
+                  <p className="m-0 mt-1 text-xs leading-5 text-[#6E6B64] dark:text-[#8E8B82]">
                     {detail}
                   </p>
                 </div>
