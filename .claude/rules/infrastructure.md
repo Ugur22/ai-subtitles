@@ -16,7 +16,7 @@ paths:
 
 # Infrastructure rules
 
-`infra/` is Sensitive (`tools/harness/risk.py`) and `.github/` is a guard path. What is managed where: `docs/INFRASTRUCTURE.md`; Scheduler jobs, GCS layout, GPU quota and LLM provider notes: `docs/GCP_OPERATIONS.md`.
+`infra/` and `.github/` are guard paths: an agent proposes infrastructure changes in the PR description and the user makes them. What is managed where: `docs/INFRASTRUCTURE.md`; Scheduler jobs, GCS layout, GPU quota and LLM provider notes: `docs/GCP_OPERATIONS.md`.
 
 ## Layout
 - **GCP project** `ai-subs-poc`, region `us-central1`.
