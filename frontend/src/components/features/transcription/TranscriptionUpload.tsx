@@ -308,7 +308,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
   }, [transcription, onTranscriptionChange]);
 
   return (
-    <div className={`relative min-h-screen ${transcription ? 'bg-base' : 'bg-surface'}`}>
+    <div className="relative min-h-screen bg-base">
       <div className="h-full px-4" style={{ color: 'var(--text-primary)' }}>
         {/* Upload Section */}
         {!transcription && (

@@ -1443,7 +1443,55 @@ button.badge-default:hover { color: var(--text-primary); }
 }
 
 
-.upload-workspace { container-type: inline-size; }
+.upload-workspace {
+  container-type: inline-size;
+  position: relative;
+}
+
+.upload-workspace::before,
+.upload-workspace::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.upload-workspace::before {
+  height: 440px;
+  background-image:
+    radial-gradient(68% 95% at 50% -10%, color-mix(in oklch, var(--accent) 8%, transparent) 0%, transparent 68%),
+    radial-gradient(48% 75% at 84% 8%, color-mix(in oklch, var(--warm) 6%, transparent) 0%, transparent 55%);
+}
+
+.dark .upload-workspace::before {
+  background-image:
+    radial-gradient(68% 95% at 50% -10%, color-mix(in oklch, var(--accent) 6%, transparent) 0%, transparent 68%),
+    radial-gradient(48% 75% at 84% 8%, color-mix(in oklch, var(--warm) 3.5%, transparent) 0%, transparent 55%);
+}
+
+.upload-workspace::after {
+  height: 360px;
+  background-image: radial-gradient(color-mix(in oklch, var(--text-primary) 10%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse 75% 80% at 50% 0%, #000 10%, transparent 78%);
+  mask-image: radial-gradient(ellipse 75% 80% at 50% 0%, #000 10%, transparent 78%);
+}
+
+.dark .upload-workspace::after {
+  background-image: radial-gradient(color-mix(in oklch, var(--text-primary) 8%, transparent) 1px, transparent 1px);
+}
+
+.upload-workspace > * {
+  position: relative;
+  z-index: 1;
+}
+
+.upload-workspace-header {
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: color-mix(in oklch, var(--bg-surface) 76%, transparent);
+  backdrop-filter: blur(8px);
+}
 
 .upload-workspace-preview {
   position: relative;
@@ -1462,12 +1510,14 @@ button.badge-default:hover { color: var(--text-primary); }
 .upload-workspace-help { grid-area: help; }
 .upload-workspace-example[data-expanded="false"] > .upload-workspace-preview { display: none; }
 
-.upload-workspace[data-returning="true"] > .upload-workspace-header,
+.upload-workspace[data-returning="true"] .upload-workspace-header-inner,
 .upload-workspace[data-returning="true"] > .upload-workspace-grid {
   max-width: 840px;
 }
-.upload-workspace[data-returning="true"] .upload-workspace-example > .upload-workspace-preview {
-  max-width: none;
+
+.upload-language select {
+  text-align: right;
+  text-align-last: right;
 }
 
 @container (min-width: 960px) {
@@ -1505,7 +1555,7 @@ button.badge-default:hover { color: var(--text-primary); }
 
 @container (max-width: 420px) {
   .upload-language { display: grid; grid-template-columns: 16px minmax(0, 1fr); padding-block: 10px; }
-  .upload-language select { grid-column: 2; width: 100%; margin-left: 0; min-height: 44px; font-size: 16px; }
+  .upload-language select { grid-column: 2; width: 100%; margin-left: 0; min-height: 44px; font-size: 16px; text-align: left; text-align-last: left; }
   .upload-language > svg:last-child { bottom: 26px; }
   .upload-dropzone { gap: 12px; }
 }

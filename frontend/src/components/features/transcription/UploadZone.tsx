@@ -73,6 +73,37 @@ interface UploadZoneProps {
   children: React.ReactNode;
 }
 
+const HowItWorksSteps: React.FC<{ id: string }> = ({ id }) => (
+  <ol id={id} aria-label="How transcription works" className="m-0 grid list-none gap-6 p-0 pb-3 pt-3 sm:grid-cols-3">
+    {[
+      { step: '01', title: 'Bring your footage', detail: 'Upload a video, recording, interview, or podcast.' },
+      { step: '02', title: 'Let it process', detail: 'We transcribe, separate speakers, and translate. You can come back later.' },
+      { step: '03', title: 'Work with every word', detail: 'Follow the transcript alongside your video, with speakers and timestamps.' },
+    ].map(({ step, title, detail }) => (
+      <li key={step} className="flex gap-3">
+        <span className="mono pt-0.5 text-[11px] text-accent">{step}</span>
+        <div>
+          <h2 className="m-0 text-[13px] font-medium text-text-primary">{title}</h2>
+          <p className="mb-0 mt-1 max-w-[32ch] text-xs leading-5 text-text-tertiary">{detail}</p>
+        </div>
+      </li>
+    ))}
+  </ol>
+);
+
+const DisclosureChevron: React.FC<{ open: boolean }> = ({ open }) => (
+  <svg
+    className={`h-3.5 w-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ${open ? "rotate-90" : ""}`}
+    fill="none"
+    stroke="currentColor"
+    viewBox="0 0 24 24"
+    strokeWidth={2}
+    aria-hidden="true"
+  >
+    <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+  </svg>
+);
+
 export const UploadZone: React.FC<UploadZoneProps> = React.memo(
   ({
     file,
@@ -99,7 +130,9 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
     children,
   }) => {
     const [showExample, setShowExample] = React.useState(false);
+    const [showHelp, setShowHelp] = React.useState(false);
     const exampleId = React.useId();
+    const helpId = React.useId();
 
     const getFileTypeLabel = (fileType: string) =>
       match(fileType)
@@ -116,7 +149,7 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
 
     const dropzoneState = dragActive
       ? "border-solid border-accent bg-accent-dim ring-1 ring-accent-border"
-      : "border-border-default bg-surface shadow-xs";
+      : "border-border-default bg-surface shadow-sm";
 
     const formattedDuration =
       selectedFileDuration !== null && selectedFileDuration > 0
@@ -134,10 +167,12 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
 
     return (
       <section className="upload-workspace relative overflow-hidden" data-returning={hasHistory ? "true" : "false"}>
-        <header className="upload-workspace-header relative mx-auto flex max-w-page items-center justify-between gap-4 border-b border-border-subtle px-5 py-4 sm:px-8">
-          <span className="text-sm font-semibold text-text-primary">
-            AI Subs <span className="ml-3 border-l border-border-default pl-3 font-normal text-text-tertiary">Workspace</span>
-          </span>
+        <header className="upload-workspace-header relative z-[1]">
+          <div className="upload-workspace-header-inner mx-auto flex max-w-page items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
+            <span className="text-sm font-semibold text-text-primary">
+              AI Subs <span className="ml-3 border-l border-border-default pl-3 font-normal text-text-tertiary">Workspace</span>
+            </span>
+          </div>
         </header>
         <div className="upload-workspace-grid relative mx-auto grid max-w-page gap-6 px-5 py-6 sm:gap-8 sm:px-8">
           <div className="upload-workspace-form flex min-w-0 flex-col gap-5">
@@ -298,60 +333,55 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
             </div>
           </div>
           <div className="upload-workspace-jobs min-w-0">{children}</div>
-          <div className="upload-workspace-example min-w-0" data-expanded={showExample}>
-            <button
-              type="button"
-              aria-expanded={showExample}
-              aria-controls={exampleId}
-              onClick={() => setShowExample(!showExample)}
-              className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-0 py-3 text-left text-sm font-medium text-text-secondary hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              <svg
-                className={`h-3.5 w-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ${showExample ? "rotate-90" : ""}`}
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-                strokeWidth={2}
-                aria-hidden="true"
+          {!hasHistory && (
+            <div className="upload-workspace-example min-w-0" data-expanded={showExample}>
+              <button
+                type="button"
+                aria-expanded={showExample}
+                aria-controls={exampleId}
+                onClick={() => setShowExample(!showExample)}
+                className="-ml-2 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2 py-2 text-left text-sm font-medium text-text-secondary transition-colors duration-100 hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
-                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-              </svg>
-              {showExample ? "Hide example" : "See an example"}
-            </button>
-            <div id={exampleId} className="upload-workspace-preview pt-2">
-              <OutputPreview />
+                <DisclosureChevron open={showExample} />
+                {showExample ? "Hide example" : "See an example"}
+              </button>
+              <div id={exampleId} className="upload-workspace-preview pt-2">
+                <OutputPreview />
+              </div>
             </div>
-          </div>
-          <details className="upload-workspace-help group border-t border-border-subtle">
-            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md py-3 text-sm font-medium text-text-secondary hover:text-text-primary [&::-webkit-details-marker]:hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-              <svg
-                className="h-3.5 w-3.5 shrink-0 text-text-tertiary transition-transform duration-150 group-open:rotate-90"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-                strokeWidth={2}
-                aria-hidden="true"
+          )}
+          <div className="upload-workspace-help border-t border-border-subtle pt-3">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              <button
+                type="button"
+                aria-expanded={showHelp}
+                aria-controls={helpId}
+                onClick={() => setShowHelp((open) => !open)}
+                className="-ml-2 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2 py-2 text-left text-sm font-medium text-text-secondary transition-colors duration-100 hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
-                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-              </svg>
-              How transcription works
-            </summary>
-            <ol aria-label="How transcription works" className="m-0 grid list-none gap-6 p-0 pb-3 pt-3 sm:grid-cols-3">
-              {[
-                { step: '01', title: 'Bring your footage', detail: 'Upload a video, recording, interview, or podcast.' },
-                { step: '02', title: 'Let it process', detail: 'We transcribe, separate speakers, and translate. You can come back later.' },
-                { step: '03', title: 'Work with every word', detail: 'Follow the transcript alongside your video, with speakers and timestamps.' },
-              ].map(({ step, title, detail }) => (
-                <li key={step} className="flex gap-3">
-                  <span className="mono pt-0.5 text-[11px] text-accent">{step}</span>
-                  <div>
-                    <h2 className="m-0 text-[13px] font-medium text-text-primary">{title}</h2>
-                    <p className="mb-0 mt-1 max-w-[32ch] text-xs leading-5 text-text-tertiary">{detail}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </details>
+                <DisclosureChevron open={showHelp} />
+                How transcription works
+              </button>
+              {hasHistory && (
+                <button
+                  type="button"
+                  aria-expanded={showExample}
+                  aria-controls={exampleId}
+                  onClick={() => setShowExample((open) => !open)}
+                  className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2 py-2 text-left text-sm font-medium text-text-secondary transition-colors duration-100 hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <DisclosureChevron open={showExample} />
+                  {showExample ? "Hide example" : "See an example"}
+                </button>
+              )}
+            </div>
+            {showHelp && <HowItWorksSteps id={helpId} />}
+            {hasHistory && showExample && (
+              <div id={exampleId} className="pt-4">
+                <OutputPreview />
+              </div>
+            )}
+          </div>
         </div>
       </section>
     );

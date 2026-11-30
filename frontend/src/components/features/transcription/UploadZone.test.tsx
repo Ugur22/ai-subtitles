@@ -59,6 +59,12 @@ describe("UploadZone", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    const helpToggle = screen.getByRole("button", { name: "How transcription works" });
+    expect(helpToggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(helpToggle);
+    expect(helpToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Bring your footage")).toBeTruthy();
   });
 
   it("makes OutputPreview rows and play button interactive", () => {
