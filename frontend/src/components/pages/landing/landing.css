@@ -961,6 +961,9 @@
   border-radius: var(--radius-lg);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
+  min-height: 368px;
+  display: flex;
+  flex-direction: column;
 }
 
 .lp-panel-heading {
@@ -979,7 +982,7 @@
 
 .lp-detail-list {
   list-style: none;
-  margin: 0;
+  margin: auto 0 0;
   padding: 0;
   border-top: 1px solid var(--border-subtle);
 }
