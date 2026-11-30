@@ -235,21 +235,29 @@ export const LandingPage: React.FC = () => {
                   })}
                 </div>
 
-                <div
-                  key={activeStage.id}
-                  className="lp-pipeline-panel lp-swap"
-                  role="tabpanel"
-                >
-                  <h3 className="lp-panel-heading">{activeStage.heading}</h3>
-                  <p className="lp-panel-body">{activeStage.description}</p>
-                  <ul className="lp-detail-list">
-                    {activeStage.details.map((detail) => (
-                      <li key={detail.label} className="lp-detail-item">
-                        <span className="lp-detail-label">{detail.label}</span>
-                        <span className="lp-detail-value">{detail.value}</span>
-                      </li>
-                    ))}
-                  </ul>
+                <div className="lp-pipeline-stage">
+                  {PIPELINE_STAGES.map((stage) => {
+                    const isActive = stage.id === activeStage.id;
+                    return (
+                      <div
+                        key={stage.id}
+                        className={`lp-pipeline-panel ${isActive ? 'is-active' : ''}`}
+                        role="tabpanel"
+                        aria-hidden={!isActive}
+                      >
+                        <h3 className="lp-panel-heading">{stage.heading}</h3>
+                        <p className="lp-panel-body">{stage.description}</p>
+                        <ul className="lp-detail-list">
+                          {stage.details.map((detail) => (
+                            <li key={detail.label} className="lp-detail-item">
+                              <span className="lp-detail-label">{detail.label}</span>
+                              <span className="lp-detail-value">{detail.value}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

@@ -956,14 +956,33 @@
   margin: 0.25rem 0 0;
 }
 
+.lp-pipeline-stage {
+  display: grid;
+}
+
 .lp-pipeline-panel {
+  grid-area: 1 / 1;
   padding: clamp(1.5rem, 3vw, 2.25rem);
   border-radius: var(--radius-lg);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  min-height: 368px;
   display: flex;
   flex-direction: column;
+  opacity: 0;
+  transform: translateY(6px);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out),
+    visibility 200ms var(--ease-out);
+}
+
+.lp-pipeline-panel.is-active {
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+  pointer-events: auto;
 }
 
 .lp-panel-heading {
@@ -1213,6 +1232,7 @@
   .lp-step-tab,
   .lp-step-tab::before,
   .lp-step-title,
+  .lp-pipeline-panel,
   .lp-reveal {
     transition: none !important;
   }
