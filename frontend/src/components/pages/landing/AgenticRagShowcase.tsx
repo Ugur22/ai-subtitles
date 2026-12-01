@@ -68,22 +68,24 @@ export const AgenticRagShowcase: React.FC = () => {
     : 'Episode and scene summaries cover all three archival chapters without scanning raw footage.';
 
   return (
-    <div className="lp-rag-wrap">
+    <div className="mt-10">
       <div
-        className="lp-rag-card"
+        className="border border-border-default rounded-xl bg-surface shadow-sm overflow-hidden"
         aria-label="Illustrative walkthrough of multimodal video retrieval"
       >
         {/* Top prompt bar + question selector */}
-        <div className="lp-rag-header">
-          <div className="lp-rag-eyebrow-row">
-            <span className="lp-rag-eyebrow">Ask your video</span>
-            <span className="lp-rag-meta lp-tabular">
+        <div className="p-5 sm:p-7 border-b border-border-subtle flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-semibold uppercase tracking-wider text-accent">
+              Ask your video
+            </span>
+            <span className="text-sm text-text-tertiary tabular-nums">
               Illustrative walkthrough · NASA Apollo 11 Archive (Public Domain)
             </span>
           </div>
 
           <div
-            className="lp-rag-questions"
+            className="flex flex-wrap gap-2"
             role="tablist"
             aria-label="Example retrieval questions"
           >
@@ -95,7 +97,11 @@ export const AgenticRagShowcase: React.FC = () => {
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  className="lp-rag-q-btn"
+                  className={`px-3.5 py-2 rounded-md border text-sm font-medium cursor-pointer transition-colors ${
+                    selected
+                      ? 'bg-accent-dim border-accent-border text-text-primary'
+                      : 'bg-base border-border-subtle text-text-secondary hover:border-border-default hover:text-text-primary'
+                  }`}
                   onClick={() => handleSelectScenario(item.id)}
                 >
                   <span>{item.question}</span>
@@ -104,14 +110,22 @@ export const AgenticRagShowcase: React.FC = () => {
             })}
           </div>
 
-          <div className="lp-rag-active-prompt">
-            <p className="lp-rag-prompt-text">{scenario.question}</p>
-            <span className="lp-rag-strategy">{scenario.strategyLabel}</span>
+          <div className="flex flex-wrap items-baseline justify-between gap-3 pt-1">
+            <p className="text-lg font-semibold text-text-primary m-0">
+              {scenario.question}
+            </p>
+            <span className="px-2.5 py-1 rounded-xs bg-accent-dim border border-accent-border text-accent text-sm font-medium">
+              {scenario.strategyLabel}
+            </span>
           </div>
         </div>
 
-        {/* 3-frame documentary filmstrip reusing the hero workshop cut */}
-        <div className="lp-rag-filmstrip" role="group" aria-label="Retrieved video frames">
+        {/* 3-frame documentary filmstrip */}
+        <div
+          className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-5 sm:p-7 pb-3"
+          role="group"
+          aria-label="Retrieved video frames"
+        >
           {RAG_FRAMES.map((frame) => {
             const isRetrieved = scenario.highlightedFrameIds.includes(frame.id);
             const isInspected =
@@ -125,34 +139,41 @@ export const AgenticRagShowcase: React.FC = () => {
               <button
                 key={frame.id}
                 type="button"
-                className={[
-                  'lp-rag-frame-btn',
-                  isInspected ? 'is-inspected' : '',
-                  isFocused ? 'is-focused' : '',
-                  isDimmed ? 'is-dimmed' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
+                className={`group flex flex-col gap-2 text-left bg-transparent p-0 cursor-pointer transition-opacity duration-200 ${
+                  isDimmed ? 'opacity-40 hover:opacity-80' : 'opacity-100'
+                }`}
                 onClick={() => handleSelectFrame(frame.id)}
                 aria-pressed={isFocused}
                 aria-label={`Inspect frame at ${frame.time}: ${frame.label}`}
               >
-                <span className="lp-rag-thumb-wrap">
+                <span
+                  className={`relative block aspect-video rounded-md overflow-hidden border transition-colors ${
+                    isFocused || isInspected
+                      ? 'border-accent ring-1 ring-accent'
+                      : 'border-border-subtle group-hover:border-border-default'
+                  }`}
+                >
                   <img
                     src={frame.imageSrc}
                     alt={frame.imageAlt}
-                    className="lp-rag-thumb"
+                    className="w-full h-full object-cover block transition-transform duration-300 group-hover:scale-[1.02]"
                     width={640}
                     height={360}
                     loading="lazy"
                   />
                   {isInspected && scenario.waveformMode === 'silent-gap' && (
-                    <span className="lp-rag-frame-badge">Visual match</span>
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-xs bg-black/80 text-white text-xs font-medium backdrop-blur-sm">
+                      Visual match
+                    </span>
                   )}
                 </span>
-                <span className="lp-rag-frame-meta">
-                  <span className="lp-rag-frame-time lp-tabular">{frame.time}</span>
-                  <span className="lp-rag-frame-label">{frame.label}</span>
+                <span className="flex items-center gap-2 text-sm">
+                  <span className="font-semibold text-accent tabular-nums">
+                    {frame.time}
+                  </span>
+                  <span className="text-text-secondary truncate">
+                    {frame.label}
+                  </span>
                 </span>
               </button>
             );
@@ -161,34 +182,34 @@ export const AgenticRagShowcase: React.FC = () => {
 
         {/* Audio waveform & timeline metaphor */}
         <div
-          className={`lp-rag-timeline is-mode-${scenario.waveformMode} ${
-            isInvestigating ? 'is-investigating' : ''
-          }`}
+          className="grid grid-cols-1 sm:grid-cols-3 gap-4 px-5 sm:px-7 py-3"
           aria-hidden="true"
         >
           <div
-            className={`lp-rag-wave-segment ${
-              isLeftFocused ? 'is-focused-window' : ''
+            className={`relative h-[76px] rounded-md border px-3 py-2 flex flex-col justify-end overflow-hidden transition-colors ${
+              isLeftFocused
+                ? 'bg-accent-dim border-accent-border'
+                : 'bg-base border-border-subtle'
             }`}
           >
-            <div className="lp-rag-wave-bars">
+            <div className="flex items-end justify-between gap-1 h-10">
               {LEFT_WAVE_BARS.map((height, i) => (
                 <span
                   key={`l-${i}`}
-                  className={`lp-rag-bar ${
+                  className={`flex-1 rounded-full transition-colors ${
                     isLeftFocused
-                      ? 'is-accent'
+                      ? 'bg-accent'
                       : scenario.waveformMode === 'full-arc' ||
                           scenario.waveformMode === 'silent-gap'
-                        ? 'is-active'
-                        : ''
+                        ? 'bg-text-tertiary/60'
+                        : 'bg-border-default'
                   }`}
                   style={{ height: `${height}%` }}
                 />
               ))}
             </div>
             {isLeftFocused && (
-              <span className="lp-rag-gap-caption lp-tabular">
+              <span className="text-xs text-accent font-medium tabular-nums mt-1">
                 Dialogue · 01:15–01:28
               </span>
             )}
@@ -196,38 +217,44 @@ export const AgenticRagShowcase: React.FC = () => {
 
           {scenario.waveformMode === 'silent-gap' ? (
             <div
-              className={`lp-rag-gap-window ${
-                isCenterFocused ? 'is-highlighted' : ''
+              className={`relative h-[76px] rounded-md border border-dashed px-3 py-2 flex flex-col items-center justify-center gap-1.5 transition-colors ${
+                isCenterFocused
+                  ? 'bg-accent-dim border-accent'
+                  : 'bg-base border-border-default'
               }`}
             >
-              <span className="lp-rag-gap-line">
-                <span className="lp-rag-gap-dots" />
-              </span>
-              <span className="lp-rag-gap-caption lp-tabular">
+              <span className="w-full h-px bg-border-default relative block" />
+              <span
+                className={`text-xs font-medium tabular-nums ${
+                  isCenterFocused ? 'text-accent' : 'text-text-tertiary'
+                }`}
+              >
                 Silent range · 02:30–02:48
               </span>
             </div>
           ) : (
             <div
-              className={`lp-rag-wave-segment ${
-                isCenterFocused ? 'is-focused-window' : ''
+              className={`relative h-[76px] rounded-md border px-3 py-2 flex flex-col justify-end overflow-hidden transition-colors ${
+                isCenterFocused
+                  ? 'bg-accent-dim border-accent-border'
+                  : 'bg-base border-border-subtle'
               }`}
             >
-              <div className="lp-rag-wave-bars">
+              <div className="flex items-end justify-between gap-1 h-10">
                 {CENTER_WAVE_BARS.map((height, i) => (
                   <span
                     key={`c-${i}`}
-                    className={`lp-rag-bar ${
+                    className={`flex-1 rounded-full transition-colors ${
                       isCenterFocused || scenario.waveformMode === 'full-arc'
-                        ? 'is-accent'
-                        : 'is-active'
+                        ? 'bg-accent'
+                        : 'bg-text-tertiary/60'
                     }`}
                     style={{ height: `${height}%` }}
                   />
                 ))}
               </div>
               {isCenterFocused && (
-                <span className="lp-rag-gap-caption lp-tabular">
+                <span className="text-xs text-accent font-medium tabular-nums mt-1">
                   Window · 02:30–02:48
                 </span>
               )}
@@ -235,46 +262,53 @@ export const AgenticRagShowcase: React.FC = () => {
           )}
 
           <div
-            className={`lp-rag-wave-segment ${
-              isRightFocused ? 'is-focused-window' : ''
+            className={`relative h-[76px] rounded-md border px-3 py-2 flex flex-col justify-end overflow-hidden transition-colors ${
+              isRightFocused
+                ? 'bg-accent-dim border-accent-border'
+                : 'bg-base border-border-subtle'
             }`}
           >
-            <div className="lp-rag-wave-bars">
+            <div className="flex items-end justify-between gap-1 h-10">
               {RIGHT_WAVE_BARS.map((height, i) => (
                 <span
                   key={`r-${i}`}
-                  className={`lp-rag-bar ${
+                  className={`flex-1 rounded-full transition-colors ${
                     isRightFocused
-                      ? 'is-accent'
+                      ? 'bg-accent'
                       : scenario.waveformMode === 'full-arc' ||
                           scenario.waveformMode === 'silent-gap'
-                        ? 'is-active'
-                        : ''
+                        ? 'bg-text-tertiary/60'
+                        : 'bg-border-default'
                   }`}
                   style={{ height: `${height}%` }}
                 />
               ))}
             </div>
             {isRightFocused && (
-              <span className="lp-rag-gap-caption lp-tabular">
+              <span className="text-xs text-accent font-medium tabular-nums mt-1">
                 Dialogue · 03:50–04:04
               </span>
             )}
           </div>
         </div>
 
-        {/* Contextual evidence note — always mounted to prevent layout shift */}
-        <div className="lp-rag-frame-note">
-          <span className="lp-rag-note-time lp-tabular">{noteTime}</span>
-          <span key={`${scenario.id}-${noteTime}`} className="lp-rag-note-text lp-swap">
+        {/* Contextual evidence note */}
+        <div className="mx-5 sm:mx-7 my-2 px-4 py-2.5 rounded-md bg-base border border-border-subtle flex items-baseline gap-3 text-sm">
+          <span className="font-semibold text-accent tabular-nums shrink-0">
+            {noteTime}
+          </span>
+          <span
+            key={`${scenario.id}-${noteTime}`}
+            className="text-text-secondary lp-swap"
+          >
             {noteText}
           </span>
         </div>
 
-        {/* Compact 3-line evidence trace with smooth CSS stagger on scenario switch */}
+        {/* Compact 3-line evidence trace */}
         <ul
           key={scenario.id}
-          className="lp-rag-trace"
+          className="list-none m-0 px-5 sm:px-7 py-4 border-t border-border-subtle flex flex-col gap-2.5"
           aria-label="Retrieval evidence steps"
         >
           {scenario.traceSteps.map((step, idx) => {
@@ -283,25 +317,24 @@ export const AgenticRagShowcase: React.FC = () => {
             return (
               <li
                 key={step.stage}
-                className={[
-                  'lp-rag-trace-item',
-                  'lp-rag-stagger',
-                  `lp-rag-stagger--${idx}`,
-                  reached ? 'is-reached' : '',
-                  isCurrent ? 'is-current' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
+                className={`flex flex-wrap sm:flex-nowrap items-center gap-2.5 text-sm lp-rag-stagger lp-rag-stagger--${idx} ${
+                  reached ? 'opacity-100' : 'opacity-35'
+                } ${isCurrent ? 'text-text-primary font-medium' : 'text-text-secondary'}`}
               >
-                <span className="lp-rag-trace-icon" aria-hidden="true">
+                <span
+                  className={`shrink-0 ${
+                    step.isAgentic || reached ? 'text-accent' : 'text-text-tertiary'
+                  }`}
+                  aria-hidden="true"
+                >
                   {step.isAgentic ? (
                     <ViewfinderCircleIcon className="w-[18px] h-[18px]" />
                   ) : (
                     <CheckCircleIcon className="w-[18px] h-[18px]" />
                   )}
                 </span>
-                <span className="lp-rag-trace-text">{step.text}</span>
-                <span className="lp-rag-trace-detail lp-tabular">
+                <span className="flex-1">{step.text}</span>
+                <span className="text-text-tertiary tabular-nums sm:ml-auto ml-7">
                   {step.detail}
                 </span>
               </li>
@@ -312,22 +345,32 @@ export const AgenticRagShowcase: React.FC = () => {
         {/* Grounded answer & clickable timestamp citations */}
         <div
           key={`answer-${scenario.id}`}
-          className={`lp-rag-answer-block lp-rag-stagger lp-rag-stagger--3 ${
-            isConnected ? 'is-visible' : ''
+          className={`px-5 sm:px-7 py-5 border-t border-border-subtle bg-base/60 lp-rag-stagger lp-rag-stagger--3 transition-opacity ${
+            isConnected ? 'opacity-100' : 'opacity-40'
           }`}
           aria-live="polite"
         >
-          <span className="lp-rag-eyebrow">Grounded answer</span>
-          <p className="lp-rag-answer-text">{scenario.answer}</p>
-          <div className="lp-rag-citations" role="group" aria-label="Cited timestamps">
+          <span className="block text-sm font-semibold uppercase tracking-wider text-accent mb-2">
+            Grounded answer
+          </span>
+          <p className="text-base leading-relaxed text-text-primary m-0 max-w-[68ch]">
+            {scenario.answer}
+          </p>
+          <div
+            className="flex flex-wrap gap-2 mt-4"
+            role="group"
+            aria-label="Cited timestamps"
+          >
             {scenario.citations.map((cite) => {
               const selected = focusedFrameId === cite.frameId;
               return (
                 <button
                   key={cite.frameId}
                   type="button"
-                  className={`lp-rag-cite-pill lp-tabular ${
-                    selected ? 'is-selected' : ''
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xs border text-sm font-semibold tabular-nums cursor-pointer transition-colors ${
+                    selected
+                      ? 'bg-accent text-accent-text border-accent'
+                      : 'bg-accent-dim text-accent border-accent-border hover:border-accent hover:bg-accent-dim2'
                   }`}
                   onClick={() => handleSelectFrame(cite.frameId)}
                   aria-pressed={selected}
@@ -342,7 +385,11 @@ export const AgenticRagShowcase: React.FC = () => {
       </div>
 
       {/* 3-stage editorial strip below the card */}
-      <div className="lp-rag-stages" role="group" aria-label="Retrieval stages">
+      <div
+        className="grid grid-cols-1 sm:grid-cols-3 gap-5 sm:gap-10 mt-8"
+        role="group"
+        aria-label="Retrieval stages"
+      >
         {RAG_STAGES.map((stage, idx) => {
           const isActive = stageIndex === idx;
           const isCompleted = stageIndex > idx;
@@ -350,19 +397,27 @@ export const AgenticRagShowcase: React.FC = () => {
             <button
               key={stage.id}
               type="button"
-              className={[
-                'lp-rag-stage-btn',
-                isActive ? 'is-active' : '',
-                isCompleted ? 'is-completed' : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
               onClick={() => handleSelectStage(idx)}
               aria-pressed={isActive}
+              className={`flex flex-col items-start gap-1.5 pt-4 border-t bg-transparent text-left cursor-pointer transition-colors active:scale-[0.985] ${
+                isActive
+                  ? 'border-accent'
+                  : 'border-border-subtle hover:border-border-default'
+              }`}
             >
-              <span className="lp-rag-stage-num lp-tabular">{stage.num}</span>
-              <span className="lp-rag-stage-title">{stage.title}</span>
-              <span className="lp-rag-stage-desc">{stage.description}</span>
+              <span
+                className={`text-sm font-semibold tabular-nums transition-colors ${
+                  isActive || isCompleted ? 'text-accent' : 'text-text-tertiary'
+                }`}
+              >
+                {stage.num}
+              </span>
+              <span className="text-base font-semibold text-text-primary">
+                {stage.title}
+              </span>
+              <span className="text-sm text-text-secondary leading-snug">
+                {stage.description}
+              </span>
             </button>
           );
         })}
