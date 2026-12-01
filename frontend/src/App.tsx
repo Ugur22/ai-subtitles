@@ -13,6 +13,9 @@ import { LoginPage } from './components/auth/LoginPage';
 import { RegisterPage } from './components/auth/RegisterPage';
 import { PricingPage } from './components/pages/PricingPage';
 import { LandingPage } from './components/pages/landing/LandingPage';
+import { DemoWorkspacePage } from './components/pages/demo/DemoWorkspacePage';
+import { PrivacyPage } from './components/pages/legal/PrivacyPage';
+import { TermsPage } from './components/pages/legal/TermsPage';
 import { VerifyEmailPage } from './components/auth/VerifyEmailPage';
 import { ForgotPasswordPage } from './components/auth/ForgotPasswordPage';
 import { ResetPasswordPage } from './components/auth/ResetPasswordPage';
@@ -107,6 +110,9 @@ function App() {
               {/* Public routes */}
               <Route path="/" element={<HomeRoute />} />
               <Route path="/welcome" element={<LandingPage />} />
+              <Route path="/demo" element={<DemoWorkspacePage />} />
+              <Route path="/privacy" element={<PrivacyPage />} />
+              <Route path="/terms" element={<TermsPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/verify-email" element={<VerifyEmailPage />} />

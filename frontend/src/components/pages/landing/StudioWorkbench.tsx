@@ -28,7 +28,6 @@ export const StudioWorkbench: React.FC = () => {
   const [activeIndex, setActiveIndex] = useState(2);
   const [isPlaying, setIsPlaying] = useState(false);
   const [tab, setTab] = useState<InspectorTab>('transcript');
-  const [showOriginal, setShowOriginal] = useState(true);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('srt');
   const [activeQuestionId, setActiveQuestionId] = useState(DEMO_QUESTIONS[0].id);
 
@@ -142,11 +141,11 @@ export const StudioWorkbench: React.FC = () => {
       ? DEMO_SEGMENTS.slice(0, 3)
           .map(
             (seg, i) =>
-              `${i + 1}\n${seg.srtRange}\n${seg.speaker}: ${seg.translated}`
+              `${i + 1}\n${seg.srtRange}\n${seg.speaker}: ${seg.text}`
           )
           .join('\n\n')
       : `WEBVTT\n\n${DEMO_SEGMENTS.slice(0, 3)
-          .map((seg) => `${seg.vttRange}\n<v ${seg.speaker}>${seg.translated}`)
+          .map((seg) => `${seg.vttRange}\n<v ${seg.speaker}>${seg.text}`)
           .join('\n\n')}`;
 
   return (
@@ -154,7 +153,7 @@ export const StudioWorkbench: React.FC = () => {
       {/* Top workspace chrome mirroring the real video view */}
       <div className="lp-wb-topbar">
         <div className="lp-wb-file">
-          <span className="lp-wb-filename">apollo_11_mission_control_1969.mp4</span>
+          <span className="lp-wb-filename">apollo_11_launch_1969.mp4</span>
           <span className="lp-wb-filemeta lp-tabular">05:00 · NASA Archive</span>
         </div>
 
@@ -189,7 +188,7 @@ export const StudioWorkbench: React.FC = () => {
             className="lp-cinema-sub lp-swap"
             aria-live="polite"
           >
-            {activeSegment.translated}
+            {activeSegment.text}
           </div>
 
           {/* Player controls + 1:1 pointer-tracked multi-speaker scrub bar */}
@@ -293,15 +292,7 @@ export const StudioWorkbench: React.FC = () => {
 
           {tab === 'transcript' && (
             <div className="lp-filter-bar">
-              <button
-                type="button"
-                className={`lp-filter-toggle ${showOriginal ? 'is-on' : ''}`}
-                onClick={() => setShowOriginal((prev) => !prev)}
-                aria-pressed={showOriginal}
-              >
-                Original
-              </button>
-              <span className="lp-filter-meta">Speakers (3)</span>
+              <span className="lp-filter-meta">English · Speakers (3)</span>
             </div>
           )}
 
@@ -336,19 +327,14 @@ export const StudioWorkbench: React.FC = () => {
                       )}
                     </span>
 
-                    <span className="lp-seg-translation">{seg.translated}</span>
-
-                    {showOriginal && (
-                      <span className="lp-seg-original">
-                        Original: {seg.original}
-                      </span>
-                    )}
+                    <span className="lp-seg-translation">{seg.text}</span>
                   </button>
                 );
               })}
 
             {tab === 'chat' && (
               <div>
+                <p className="lp-qa-note">Illustrative walkthrough</p>
                 <div
                   className="lp-qa-list"
                   role="tablist"

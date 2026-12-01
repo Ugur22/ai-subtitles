@@ -1792,27 +1792,255 @@
 /* Footer */
 .lp-footer {
   border-top: 1px solid var(--border-subtle);
-  padding-block: 2rem;
+  padding-block: clamp(3rem, 6vh, 4.25rem) 2.5rem;
 }
 
-.lp-footer-inner {
+.lp-footer-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2rem clamp(1.5rem, 3vw, 2.5rem);
+  padding-bottom: 2.5rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lp-footer-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.lp-footer-heading {
+  font-size: var(--lp-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.lp-footer-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.lp-footer-link {
+  font-size: var(--lp-sm);
+  color: var(--text-secondary);
+  text-decoration: none;
+  transition: color 150ms var(--ease-out);
+}
+
+.lp-footer-link:hover {
+  color: var(--text-primary);
+}
+
+.lp-footer-signoff {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1.5rem;
+  gap: 1.25rem;
   flex-wrap: wrap;
-}
-
-.lp-footer-links {
-  display: flex;
-  align-items: center;
-  gap: 1.5rem;
+  padding-top: 1.75rem;
 }
 
 .lp-footer-note {
   font-size: var(--lp-sm);
   letter-spacing: 0.005em;
   color: var(--text-tertiary);
+  margin: 0;
+}
+
+/* GitHub pill in header */
+.lp-github-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 36px;
+  padding: 0 0.625rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-size: var(--lp-sm);
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    color 160ms var(--ease-out),
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out);
+}
+
+.lp-github-pill:hover {
+  color: var(--text-primary);
+  background-color: var(--bg-subtle);
+  border-color: var(--border-default);
+}
+
+/* Hero CTA row, secondary link & reassurance */
+.lp-hero-cta-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+}
+
+.lp-secondary-link {
+  font-size: var(--lp-sm);
+  font-weight: 500;
+  color: var(--text-secondary);
+  text-decoration: none;
+  padding: 0.5rem 0.25rem;
+  transition: color 160ms var(--ease-out);
+}
+
+.lp-secondary-link:hover {
+  color: var(--accent);
+}
+
+.lp-hero-reassurance {
+  font-size: var(--lp-sm);
+  color: var(--text-tertiary);
+  margin: 0.875rem 0 0;
+}
+
+/* Who it's for strip */
+.lp-audience-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.5rem clamp(1.25rem, 3vw, 2rem);
+  margin-top: clamp(2.5rem, 5vh, 3.5rem);
+  padding-top: 2rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.lp-audience-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.lp-audience-title {
+  font-size: var(--lp-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.lp-audience-desc {
+  font-size: var(--lp-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+/* Under the hood line + inline links */
+.lp-under-hood {
+  font-size: var(--lp-sm);
+  color: var(--text-tertiary);
+  margin: 1rem 0 0;
+}
+
+.lp-inline-link {
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border-default);
+  transition:
+    color 150ms var(--ease-out),
+    text-decoration-color 150ms var(--ease-out);
+}
+
+.lp-inline-link:hover {
+  color: var(--text-primary);
+  text-decoration-color: var(--accent);
+}
+
+/* Illustrative walkthrough note in workbench Ask tab */
+.lp-qa-note {
+  font-size: var(--lp-sm);
+  color: var(--text-tertiary);
+  margin: 0 0 0.5rem;
+}
+
+/* FAQ Accordion */
+.lp-faq-list {
+  margin-top: 2.5rem;
+  border-top: 1px solid var(--border-subtle);
+  max-width: 780px;
+}
+
+.lp-faq-item {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lp-faq-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  width: 100%;
+  padding: 1.25rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--lp-body);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: color 150ms var(--ease-out);
+}
+
+.lp-faq-trigger:hover {
+  color: var(--accent);
+}
+
+.lp-faq-question {
+  flex: 1;
+}
+
+.lp-faq-chevron {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  transition: transform 200ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.lp-faq-chevron.is-open {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+
+.lp-faq-answer-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms var(--ease-out),
+    opacity 180ms var(--ease-out);
+}
+
+.lp-faq-answer-wrap.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.lp-faq-answer {
+  overflow: hidden;
+  font-size: var(--lp-body);
+  line-height: 1.65;
+  color: var(--text-secondary);
+  margin: 0;
+  padding-bottom: 0;
+  max-width: 64ch;
+}
+
+.lp-faq-answer-wrap.is-open .lp-faq-answer {
+  padding-bottom: 1.25rem;
 }
 
 /* ─── Responsive ───────────────────────────────────────────────────────────── */
@@ -1830,7 +2058,9 @@
     grid-template-columns: 1fr;
   }
 
-  .lp-capability-list {
+  .lp-capability-list,
+  .lp-audience-strip,
+  .lp-footer-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -1856,8 +2086,13 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .lp-capability-list {
+  .lp-capability-list,
+  .lp-audience-strip {
     grid-template-columns: 1fr;
+  }
+
+  .lp-footer-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .lp-rag-filmstrip {

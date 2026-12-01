@@ -1,23 +1,42 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { animated, useSpring } from 'react-spring';
-import { ArrowRightIcon, MoonIcon, SunIcon } from '@heroicons/react/24/outline';
+import {
+  ArrowRightIcon,
+  ChevronDownIcon,
+  MoonIcon,
+  SunIcon,
+} from '@heroicons/react/24/outline';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTheme } from '../../../hooks/useTheme';
 import {
+  AUDIENCE_USE_CASES,
+  FAQ_ITEMS,
   LLM_PROVIDERS,
   MULTIMODAL_CAPABILITIES,
   PIPELINE_STAGES,
+  SITE_CONFIG,
 } from './demoData';
 import { StudioWorkbench } from './StudioWorkbench';
 import { AgenticRagShowcase } from './AgenticRagShowcase';
 import { ProviderLogo } from './ProviderLogo';
 
 const NAV_SECTIONS = [
-  { id: 'workflow', label: 'Workflow' },
-  { id: 'capabilities', label: 'Capabilities' },
-  { id: 'models', label: 'Models' },
+  { id: 'workflow', label: 'How it works' },
+  { id: 'capabilities', label: 'Features' },
+  { id: 'faq', label: 'FAQ' },
 ] as const;
+
+const GitHubMark: React.FC<{ className?: string }> = ({ className }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+  </svg>
+);
 
 export const LandingPage: React.FC = () => {
   const { isAuthenticated } = useAuth();
@@ -25,6 +44,8 @@ export const LandingPage: React.FC = () => {
   const [scrolled, setScrolled] = useState(false);
   const [activeStageId, setActiveStageId] = useState(PIPELINE_STAGES[0].id);
   const [activeSection, setActiveSection] = useState<string | null>(null);
+  const [openFaqId, setOpenFaqId] = useState<string | null>(FAQ_ITEMS[0].id);
+  const [githubStars, setGithubStars] = useState<number | null>(null);
   const [isThemeTransitioning, setIsThemeTransitioning] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const themeTimerRef = useRef<number | null>(null);
@@ -78,6 +99,24 @@ export const LandingPage: React.FC = () => {
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (typeof fetch !== 'function' || import.meta.env.MODE === 'test') return;
+    let cancelled = false;
+    fetch(`https://api.github.com/repos/${SITE_CONFIG.githubRepoSlug}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { stargazers_count?: unknown } | null) => {
+        if (!cancelled && data && typeof data.stargazers_count === 'number') {
+          setGithubStars(data.stargazers_count);
+        }
+      })
+      .catch(() => {
+        // Silently fall back to icon-only GitHub link when offline or rate-limited
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -135,11 +174,12 @@ export const LandingPage: React.FC = () => {
     const target = document.getElementById(sectionId);
     if (!target) return;
     event.preventDefault();
-    const prefersReducedMotion =
+    const reduced =
       typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     target.scrollIntoView({
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      behavior: reduced ? 'auto' : 'smooth',
       block: 'start',
     });
     setActiveSection(sectionId);
@@ -177,7 +217,7 @@ export const LandingPage: React.FC = () => {
   };
 
   const primaryCtaTo = isAuthenticated ? '/' : '/register';
-  const primaryCtaLabel = isAuthenticated ? 'Open studio' : 'Start transcribing';
+  const primaryCtaLabel = isAuthenticated ? 'Open studio' : 'Try it free';
 
   return (
     <div
@@ -232,6 +272,23 @@ export const LandingPage: React.FC = () => {
                 </span>
               </button>
 
+              <a
+                href={SITE_CONFIG.githubRepoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="lp-github-pill"
+                aria-label={
+                  githubStars !== null
+                    ? `AI Subs on GitHub (${githubStars} stars)`
+                    : 'AI Subs on GitHub'
+                }
+              >
+                <GitHubMark className="w-4 h-4" />
+                {githubStars !== null && (
+                  <span className="lp-tabular">{githubStars.toLocaleString()}</span>
+                )}
+              </a>
+
               {!isAuthenticated && (
                 <Link to="/login" className="lp-nav-link">
                   Sign in
@@ -239,7 +296,7 @@ export const LandingPage: React.FC = () => {
               )}
 
               <Link to={primaryCtaTo} className="lp-cta lp-cta--compact">
-                {isAuthenticated ? 'Open studio' : 'Get started'}
+                {primaryCtaLabel}
               </Link>
             </div>
           </div>
@@ -258,17 +315,33 @@ export const LandingPage: React.FC = () => {
                   Upload once, then search or ask anything with clickable
                   timestamps.
                 </p>
-                <Link
-                  to={primaryCtaTo}
-                  className="lp-cta lp-hero-enter lp-hero-enter--delay-2"
-                >
-                  <span>{primaryCtaLabel}</span>
-                  <ArrowRightIcon className="lp-cta-arrow" aria-hidden="true" />
-                </Link>
+                <div className="lp-hero-cta-row lp-hero-enter lp-hero-enter--delay-2">
+                  <Link to={primaryCtaTo} className="lp-cta">
+                    <span>{primaryCtaLabel}</span>
+                    <ArrowRightIcon className="lp-cta-arrow" aria-hidden="true" />
+                  </Link>
+                  <Link to="/demo" className="lp-secondary-link">
+                    Explore the Apollo 11 demo →
+                  </Link>
+                </div>
+                <p className="lp-hero-reassurance lp-hero-enter lp-hero-enter--delay-2">
+                  Free to try · No credit card · Handles files up to{' '}
+                  {SITE_CONFIG.betaMaxFileHours} hours
+                </p>
               </div>
 
               <div className="lp-hero-stage lp-hero-enter lp-hero-enter--delay-3">
                 <StudioWorkbench />
+              </div>
+
+              {/* Who it's for strip */}
+              <div className="lp-audience-strip" aria-label="Who AI Subs is for">
+                {AUDIENCE_USE_CASES.map((item) => (
+                  <div key={item.audience} className="lp-audience-item">
+                    <h2 className="lp-audience-title">{item.audience}</h2>
+                    <p className="lp-audience-desc">{item.useCase}</p>
+                  </div>
+                ))}
               </div>
             </div>
           </section>
@@ -276,20 +349,17 @@ export const LandingPage: React.FC = () => {
           {/* Interactive 4-step workflow stage */}
           <section id="workflow" className="lp-section">
             <div className="lp-container lp-reveal">
-              <h2 className="lp-h2">
-                How a job runs.
-              </h2>
+              <h2 className="lp-h2">Upload once. Walk away.</h2>
               <p className="lp-section-lead">
-                Cloud Run L4 GPUs handle transcription, diarization, and
-                indexing. Supabase pushes progress updates to your browser as
-                each chunk finishes.
+                Drop in a multi-hour recording and close the tab. Progress is
+                saved as it goes, so long files never restart from zero.
               </p>
 
               <div className="lp-pipeline-grid">
                 <div
                   className="lp-step-list"
                   role="tablist"
-                  aria-label="Processing pipeline steps"
+                  aria-label="How AI Subs works"
                 >
                   <animated.span
                     className="lp-step-indicator"
@@ -327,29 +397,43 @@ export const LandingPage: React.FC = () => {
                   })}
                 </div>
 
-                <div className="lp-pipeline-stage">
-                  {PIPELINE_STAGES.map((stage) => {
-                    const isActive = stage.id === activeStage.id;
-                    return (
-                      <div
-                        key={stage.id}
-                        className={`lp-pipeline-panel ${isActive ? 'is-active' : ''}`}
-                        role="tabpanel"
-                        aria-hidden={!isActive}
-                      >
-                        <h3 className="lp-panel-heading">{stage.heading}</h3>
-                        <p className="lp-panel-body">{stage.description}</p>
-                        <ul className="lp-detail-list">
-                          {stage.details.map((detail) => (
-                            <li key={detail.label} className="lp-detail-item">
-                              <span className="lp-detail-label">{detail.label}</span>
-                              <span className="lp-detail-value">{detail.value}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    );
-                  })}
+                <div>
+                  <div className="lp-pipeline-stage">
+                    {PIPELINE_STAGES.map((stage) => {
+                      const isActive = stage.id === activeStage.id;
+                      return (
+                        <div
+                          key={stage.id}
+                          className={`lp-pipeline-panel ${isActive ? 'is-active' : ''}`}
+                          role="tabpanel"
+                          aria-hidden={!isActive}
+                        >
+                          <h3 className="lp-panel-heading">{stage.heading}</h3>
+                          <p className="lp-panel-body">{stage.description}</p>
+                          <ul className="lp-detail-list">
+                            {stage.details.map((detail) => (
+                              <li key={detail.label} className="lp-detail-item">
+                                <span className="lp-detail-label">{detail.label}</span>
+                                <span className="lp-detail-value">{detail.value}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="lp-under-hood">
+                    Under the hood: Cloud Run L4 GPUs, Supabase Realtime,{' '}
+                    <a
+                      href={SITE_CONFIG.githubRepoUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="lp-inline-link"
+                    >
+                      open source on GitHub
+                    </a>
+                    .
+                  </p>
                 </div>
               </div>
             </div>
@@ -359,12 +443,11 @@ export const LandingPage: React.FC = () => {
           <section id="capabilities" className="lp-section">
             <div className="lp-container lp-reveal">
               <h2 className="lp-h2">
-                Index what appears on screen and in the audio.
+                Find any moment by what was said, shown or heard.
               </h2>
               <p className="lp-section-lead">
-                AI Subs runs face detection, frame captioning, and acoustic
-                tagging alongside speech recognition so chat answers cover
-                visuals and sound.
+                Face detection, scene indexing, and sound cues run alongside
+                speech recognition so you can search every layer of a recording.
               </p>
 
               <div className="lp-capability-list">
@@ -391,14 +474,14 @@ export const LandingPage: React.FC = () => {
             </div>
           </section>
 
-          {/* Bring your own model band */}
+          {/* AI model provider band */}
           <section id="models" className="lp-section">
             <div className="lp-container lp-reveal">
-              <h2 className="lp-h2">Bring your own LLM provider.</h2>
+              <h2 className="lp-h2">Choose the AI that answers your questions.</h2>
               <p className="lp-section-lead">
-                Add your own API key, stored encrypted per user, or connect a
-                local Ollama server. You can change chat models without
-                re-transcribing the video.
+                Works right away with Grok, no setup needed. Prefer another
+                model? Add your own key for Anthropic, OpenAI, Groq, or
+                DeepSeek, or run it locally with Ollama.
               </p>
 
               <div className="lp-providers-grid">
@@ -415,45 +498,225 @@ export const LandingPage: React.FC = () => {
             </div>
           </section>
 
+          {/* FAQ accordion */}
+          <section id="faq" className="lp-section">
+            <div className="lp-container lp-reveal">
+              <h2 className="lp-h2">Frequently asked questions.</h2>
+              <p className="lp-section-lead">
+                Cost, privacy, file limits, and self-hosting details.
+              </p>
+
+              <div className="lp-faq-list">
+                {FAQ_ITEMS.map((item) => {
+                  const isOpen = openFaqId === item.id;
+                  const panelId = `faq-panel-${item.id}`;
+                  return (
+                    <div key={item.id} className="lp-faq-item">
+                      <button
+                        type="button"
+                        className="lp-faq-trigger"
+                        aria-expanded={isOpen}
+                        aria-controls={panelId}
+                        onClick={() =>
+                          setOpenFaqId((prev) => (prev === item.id ? null : item.id))
+                        }
+                      >
+                        <span className="lp-faq-question">{item.question}</span>
+                        <ChevronDownIcon
+                          className={`lp-faq-chevron ${isOpen ? 'is-open' : ''}`}
+                          aria-hidden="true"
+                        />
+                      </button>
+                      <div
+                        id={panelId}
+                        className={`lp-faq-answer-wrap ${isOpen ? 'is-open' : ''}`}
+                        aria-hidden={!isOpen}
+                      >
+                        <p className="lp-faq-answer">{item.answer}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
           {/* Closing CTA */}
           <section className="lp-closing">
             <div className="lp-container lp-reveal">
-              <h2 className="lp-h2">
-                Upload your first video.
-              </h2>
+              <h2 className="lp-h2">Upload your first video.</h2>
               <p className="lp-closing-lead">
-                Create an account to transcribe a file, tag speakers, and
-                download SRT or WebVTT subtitles.
+                Transcribe a recording, separate speakers, and export SRT or
+                WebVTT subtitles — or explore the Apollo 11 demo first.
               </p>
-              <Link to={primaryCtaTo} className="lp-cta">
-                <span>
-                  {isAuthenticated ? 'Open studio' : 'Create an account'}
-                </span>
-                <ArrowRightIcon className="lp-cta-arrow" aria-hidden="true" />
-              </Link>
+              <div className="lp-hero-cta-row">
+                <Link to={primaryCtaTo} className="lp-cta">
+                  <span>{primaryCtaLabel}</span>
+                  <ArrowRightIcon className="lp-cta-arrow" aria-hidden="true" />
+                </Link>
+                <Link to="/demo" className="lp-secondary-link">
+                  Explore the Apollo 11 demo →
+                </Link>
+              </div>
             </div>
           </section>
         </main>
       </div>
 
-      {/* Minimal footer */}
+      {/* 4-column footer + sign-off */}
       <footer className="lp-footer">
-        <div className="lp-container lp-footer-inner">
-          <Link to="/" className="lp-brand">
-            <img
-              src="/subtitle-icon.svg?v=5"
-              alt=""
-              aria-hidden="true"
-              className="lp-brand-icon lp-brand-icon--footer"
-              width={26}
-              height={26}
-            />
-            <span>AI Subs</span>
-          </Link>
+        <div className="lp-container">
+          <div className="lp-footer-grid">
+            <div className="lp-footer-col">
+              <h3 className="lp-footer-heading">Product</h3>
+              <ul className="lp-footer-list">
+                <li>
+                  <a
+                    href="#workflow"
+                    onClick={(e) => handleSectionLinkClick(e, 'workflow')}
+                    className="lp-footer-link"
+                  >
+                    How it works
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="#capabilities"
+                    onClick={(e) => handleSectionLinkClick(e, 'capabilities')}
+                    className="lp-footer-link"
+                  >
+                    Features
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="#faq"
+                    onClick={(e) => handleSectionLinkClick(e, 'faq')}
+                    className="lp-footer-link"
+                  >
+                    FAQ
+                  </a>
+                </li>
+                <li>
+                  <Link to="/demo" className="lp-footer-link">
+                    Apollo 11 demo
+                  </Link>
+                </li>
+              </ul>
+            </div>
 
-          <span className="lp-footer-note">
-            AI Subtitle Studio
-          </span>
+            <div className="lp-footer-col">
+              <h3 className="lp-footer-heading">Open source</h3>
+              <ul className="lp-footer-list">
+                <li>
+                  <a
+                    href={SITE_CONFIG.githubRepoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="lp-footer-link"
+                  >
+                    GitHub repo
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href={SITE_CONFIG.selfHostingGuideUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="lp-footer-link"
+                  >
+                    Self-hosting guide
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href={SITE_CONFIG.reportIssueUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="lp-footer-link"
+                  >
+                    Report an issue
+                  </a>
+                </li>
+              </ul>
+            </div>
+
+            <div className="lp-footer-col">
+              <h3 className="lp-footer-heading">Built by</h3>
+              <ul className="lp-footer-list">
+                <li>
+                  <a
+                    href={SITE_CONFIG.authorSiteUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="lp-footer-link"
+                  >
+                    ugurertas.nl
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href={SITE_CONFIG.linkedinUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="lp-footer-link"
+                  >
+                    LinkedIn
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href={`mailto:${SITE_CONFIG.contactEmail}`}
+                    className="lp-footer-link"
+                  >
+                    Contact
+                  </a>
+                </li>
+              </ul>
+            </div>
+
+            <div className="lp-footer-col">
+              <h3 className="lp-footer-heading">Legal</h3>
+              <ul className="lp-footer-list">
+                <li>
+                  <Link to="/privacy" className="lp-footer-link">
+                    Privacy policy
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/terms" className="lp-footer-link">
+                    Terms
+                  </Link>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="lp-footer-signoff">
+            <Link to="/" className="lp-brand">
+              <img
+                src="/subtitle-icon.svg?v=5"
+                alt=""
+                aria-hidden="true"
+                className="lp-brand-icon lp-brand-icon--footer"
+                width={26}
+                height={26}
+              />
+              <span>AI Subs</span>
+            </Link>
+            <p className="lp-footer-note">
+              Built in Rotterdam by Ugur Ertas ·{' '}
+              <a
+                href={SITE_CONFIG.githubRepoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="lp-inline-link"
+              >
+                Open source on GitHub
+              </a>{' '}
+              · Apollo 11 footage courtesy of NASA (public domain).
+            </p>
+          </div>
         </div>
       </footer>
     </div>
