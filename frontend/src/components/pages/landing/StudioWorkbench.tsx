@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { animated, useSpring } from 'react-spring';
 import {
   ArrowDownTrayIcon,
   PauseIcon,
@@ -10,6 +11,19 @@ import { DEMO_QUESTIONS, DEMO_SEGMENTS, TIMELINE_SLICES } from './demoData';
 type InspectorTab = 'transcript' | 'chat' | 'subtitles';
 type ExportFormat = 'srt' | 'vtt';
 
+const INSPECTOR_TABS: { id: InspectorTab; label: string }[] = [
+  { id: 'transcript', label: 'Transcript' },
+  { id: 'chat', label: 'Ask video' },
+  { id: 'subtitles', label: 'Export' },
+];
+
+const segmentIndexForPercent = (pct: number): number => {
+  if (pct < 32) return 0;
+  if (pct < 56) return 1;
+  if (pct < 78) return 2;
+  return 3;
+};
+
 export const StudioWorkbench: React.FC = () => {
   const [activeIndex, setActiveIndex] = useState(2);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -17,6 +31,47 @@ export const StudioWorkbench: React.FC = () => {
   const [showOriginal, setShowOriginal] = useState(true);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('srt');
   const [activeQuestionId, setActiveQuestionId] = useState(DEMO_QUESTIONS[0].id);
+
+  // Direct 1:1 pointer scrubbing state
+  const [dragPct, setDragPct] = useState<number | null>(null);
+  const scrubRef = useRef<HTMLDivElement>(null);
+
+  // Interruptible critically-damped sliding tab indicator
+  const tabRefs = useRef<Record<InspectorTab, HTMLButtonElement | null>>({
+    transcript: null,
+    chat: null,
+    subtitles: null,
+  });
+  const [indicator, setIndicator] = useState({ x: 0, width: 0, ready: false });
+
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const measureTab = useCallback(() => {
+    const el = tabRefs.current[tab];
+    if (!el) return;
+    setIndicator({
+      x: el.offsetLeft,
+      width: el.offsetWidth,
+      ready: el.offsetWidth > 0,
+    });
+  }, [tab]);
+
+  useLayoutEffect(() => {
+    measureTab();
+    window.addEventListener('resize', measureTab);
+    return () => window.removeEventListener('resize', measureTab);
+  }, [measureTab]);
+
+  const tabIndicatorSpring = useSpring({
+    x: indicator.x,
+    width: indicator.width,
+    opacity: indicator.ready ? 1 : 0,
+    immediate: prefersReducedMotion || !indicator.ready,
+    config: { tension: 380, friction: 39 }, // critically damped (damping ≈ 1.0)
+  });
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -37,6 +92,50 @@ export const StudioWorkbench: React.FC = () => {
       setIsPlaying(false);
     }
   };
+
+  const updateScrubFromPointer = (clientX: number) => {
+    const bar = scrubRef.current;
+    if (!bar) return;
+    const rect = bar.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+    setDragPct(pct);
+    const nextIndex = segmentIndexForPercent(pct);
+    setActiveIndex(nextIndex);
+  };
+
+  const handleScrubPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsPlaying(false);
+    updateScrubFromPointer(e.clientX);
+  };
+
+  const handleScrubPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragPct === null) return;
+    updateScrubFromPointer(e.clientX);
+  };
+
+  const handleScrubPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragPct === null) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    setDragPct(null);
+  };
+
+  const handleScrubKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setIsPlaying(false);
+      setActiveIndex((prev) => Math.min(DEMO_SEGMENTS.length - 1, prev + 1));
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      setIsPlaying(false);
+      setActiveIndex((prev) => Math.max(0, prev - 1));
+    }
+  };
+
+  const displayedPct = dragPct !== null ? dragPct : activeSegment.progressPct;
 
   const formattedExport =
     exportFormat === 'srt'
@@ -92,7 +191,7 @@ export const StudioWorkbench: React.FC = () => {
             {activeSegment.translated}
           </div>
 
-          {/* Player controls + multi-speaker segmented scrub bar */}
+          {/* Player controls + 1:1 pointer-tracked multi-speaker scrub bar */}
           <div className="lp-cinema-controls">
             <div className="lp-cinema-row">
               <div className="lp-cinema-left">
@@ -124,9 +223,20 @@ export const StudioWorkbench: React.FC = () => {
             </div>
 
             <div
-              className="lp-scrub-bar"
-              role="group"
+              ref={scrubRef}
+              className={`lp-scrub-bar ${dragPct !== null ? 'is-scrubbing' : ''}`}
+              role="slider"
+              tabIndex={0}
               aria-label="Speaker timeline scrubber"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(displayedPct)}
+              aria-valuetext={`${activeSegment.startLabel}, ${activeSegment.speaker}`}
+              onPointerDown={handleScrubPointerDown}
+              onPointerMove={handleScrubPointerMove}
+              onPointerUp={handleScrubPointerEnd}
+              onPointerCancel={handleScrubPointerEnd}
+              onKeyDown={handleScrubKeyDown}
             >
               <div className="lp-scrub-slices" aria-hidden="true">
                 {TIMELINE_SLICES.map((color, i) => (
@@ -139,24 +249,14 @@ export const StudioWorkbench: React.FC = () => {
               </div>
               <div
                 className="lp-scrub-played"
-                style={{ width: `${activeSegment.progressPct}%` }}
+                style={{ width: `${displayedPct}%` }}
                 aria-hidden="true"
               />
-              <div className="lp-scrub-stops">
-                {DEMO_SEGMENTS.map((seg, idx) => (
-                  <button
-                    key={seg.id}
-                    type="button"
-                    className="lp-scrub-stop"
-                    onClick={() => {
-                      setActiveIndex(idx);
-                      setIsPlaying(false);
-                    }}
-                    aria-label={`Jump to ${seg.startLabel}, ${seg.speaker}`}
-                    aria-current={idx === activeIndex ? 'true' : undefined}
-                  />
-                ))}
-              </div>
+              <span
+                className="lp-scrub-thumb"
+                style={{ left: `${displayedPct}%` }}
+                aria-hidden="true"
+              />
             </div>
           </div>
         </div>
@@ -164,15 +264,12 @@ export const StudioWorkbench: React.FC = () => {
         {/* Right: Transcript / Chat / Subtitles inspector */}
         <div className="lp-inspector">
           <div className="lp-inspector-tabs" role="tablist" aria-label="Workspace panels">
-            {(
-              [
-                { id: 'transcript', label: 'Transcript' },
-                { id: 'chat', label: 'Ask video' },
-                { id: 'subtitles', label: 'Export' },
-              ] as const
-            ).map((item) => (
+            {INSPECTOR_TABS.map((item) => (
               <button
                 key={item.id}
+                ref={(el) => {
+                  tabRefs.current[item.id] = el;
+                }}
                 type="button"
                 role="tab"
                 aria-selected={tab === item.id}
@@ -182,6 +279,15 @@ export const StudioWorkbench: React.FC = () => {
                 {item.label}
               </button>
             ))}
+            <animated.span
+              className="lp-tab-indicator"
+              aria-hidden="true"
+              style={{
+                width: tabIndicatorSpring.width,
+                opacity: tabIndicatorSpring.opacity,
+                transform: tabIndicatorSpring.x.to((x) => `translateX(${x}px)`),
+              }}
+            />
           </div>
 
           {tab === 'transcript' && (

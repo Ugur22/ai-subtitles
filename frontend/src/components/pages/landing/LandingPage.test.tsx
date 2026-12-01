@@ -30,7 +30,7 @@ describe('LandingPage', () => {
     expect(
       screen.getByRole('heading', {
         level: 1,
-        name: /every word, voice, and frame, searchable/i,
+        name: /video that remembers everything/i,
       })
     ).toBeTruthy();
 

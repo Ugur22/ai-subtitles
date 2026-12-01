@@ -117,4 +117,13 @@ describe("AuthProvider session check", () => {
     expect(auth.current.user).toBeNull();
     expect(authService.getCurrentUser).toHaveBeenCalledTimes(1);
   });
+
+  it("skips /api/auth/me on mount for fresh visitors with no session hint", async () => {
+    localStorage.clear();
+    const auth = await renderAuth();
+
+    expect(auth.current.user).toBeNull();
+    expect(auth.current.isAuthenticated).toBe(false);
+    expect(authService.getCurrentUser).not.toHaveBeenCalled();
+  });
 });

@@ -79,7 +79,7 @@ export const DEMO_SEGMENTS: DemoSegment[] = [
     vttRange: '00:09:02.150 --> 00:09:16.800',
     speaker: 'Elena Rossi',
     speakerColorVar: 'var(--sp-3)',
-    original: 'On publie l’épisode jeudi avec les sous-titres anglais et français prêts.',
+    original: "On publie l'épisode jeudi avec les sous-titres anglais et français prêts.",
     translated: 'We publish Thursday with both English and French subtitles ready.',
     audioCue: 'Music',
   },
@@ -107,7 +107,7 @@ export const DEMO_QUESTIONS: DemoQuestion[] = [
     id: 'q-prototype',
     prompt: 'Where does the hardware prototype appear on screen?',
     answer:
-      'Maya Lin points out the brushed aluminum prototype resting on the workbench while discussing how it catches the afternoon light.',
+      'Maya Lin points to the brushed aluminum prototype on the workbench and describes the lighting.',
     citedSegmentId: 'seg-3',
     citedTime: '08:41',
     citedLabel: '08:41',
@@ -116,7 +116,7 @@ export const DEMO_QUESTIONS: DemoQuestion[] = [
     id: 'q-impact',
     prompt: 'How did speaker diarization change their editing workflow?',
     answer:
-      'Jonas Weber notes that automatic speaker separation cut their footage search from two days down to a few seconds.',
+      'Jonas Weber notes that speaker separation cut their footage search from two days to a few seconds.',
     citedSegmentId: 'seg-2',
     citedTime: '08:28',
     citedLabel: '08:28',
@@ -127,11 +127,11 @@ export const PIPELINE_STAGES: PipelineStage[] = [
   {
     id: 'upload',
     stepNumber: '1',
-    title: 'Upload once, process long files reliably',
-    summary: 'Drop video or audio files directly to cloud storage with resumable uploads.',
+    title: 'Upload long files',
+    summary: 'Upload video or audio to Cloud Storage with resumable transfers.',
     heading: 'Built for multi-hour recordings without timeouts',
     description:
-      'Media streams straight to Cloud Storage and dispatches an isolated L4 GPU worker. Long interviews checkpoint every five minutes so jobs resume cleanly across runs.',
+      'Media uploads to Cloud Storage and starts a Cloud Run L4 GPU job. The worker checkpoints every five minutes so multi-hour files resume across executions.',
     details: [
       { label: 'Model selection', value: 'Whisper large-v3 or large-v3-turbo' },
       { label: 'Long-file resilience', value: '5-minute chunk checkpoints' },
@@ -142,13 +142,13 @@ export const PIPELINE_STAGES: PipelineStage[] = [
     id: 'diarize',
     stepNumber: '2',
     title: 'Separate speakers and remember voices',
-    summary: 'Assign every line to the right person and enroll recurring voices.',
+    summary: 'Assign lines to speakers and enroll recurring voices.',
     heading: 'Speaker diarization with voiceprint recognition',
     description:
-      'Pyannote separates overlapping dialogue automatically. Enroll a speaker voiceprint once and future episodes recognise that person without manual relabelling.',
+      'Pyannote separates speakers on the audio track. Enroll a voiceprint once so later uploads match that speaker by name.',
     details: [
       { label: 'Diarization engine', value: 'Pyannote speaker alignment' },
-      { label: 'Voiceprint library', value: 'Automatic recognition across jobs' },
+      { label: 'Voiceprint library', value: 'Speaker matching across jobs' },
       { label: 'Translation', value: 'MarianMT non-English to English' },
     ],
   },
@@ -156,10 +156,10 @@ export const PIPELINE_STAGES: PipelineStage[] = [
     id: 'index',
     stepNumber: '3',
     title: 'Index faces, frames, and sound cues',
-    summary: 'Capture visual context and non-speech audio alongside the transcript.',
-    heading: 'Multimodal retrieval grounded in what you see and hear',
+    summary: 'Add visual context and non-speech audio alongside the transcript.',
+    heading: 'Faces, frames, and non-speech audio',
     description:
-      'InsightFace clusters appearances so you can tag faces with speaker names. CLIP embeddings, frame captions, and PANNs audio tags index visual moments, laughter, applause, and music.',
+      'InsightFace groups detected faces so you can assign speaker names. CLIP embeddings and vision captions index keyframes, and PANNs tags laughter, applause, and music.',
     details: [
       { label: 'Face detection', value: 'InsightFace tagging by speaker' },
       { label: 'Visual search', value: 'CLIP embeddings and keyframe captions' },
@@ -169,14 +169,14 @@ export const PIPELINE_STAGES: PipelineStage[] = [
   {
     id: 'query',
     stepNumber: '4',
-    title: 'Ask questions and export clean subtitles',
-    summary: 'Stream grounded answers with timestamps or download publish-ready files.',
-    heading: 'Grounded chat with frame citations and instant export',
+    title: 'Query the video and export subtitles',
+    summary: 'Stream chat answers with timestamp links, or download SRT and WebVTT files.',
+    heading: 'Streaming chat and subtitle export',
     description:
-      'Ask questions against the full transcript and visual index via pgvector retrieval. Every citation jumps straight to that second in the player, and finished jobs export to SRT, WebVTT, or read-only share links.',
+      'Chat retrieves matching transcript lines and keyframes from pgvector. Click any timestamp to jump the player to that second, export SRT or WebVTT, or create a read-only share link.',
     details: [
       { label: 'Subtitle formats', value: 'SRT and WebVTT, original or English' },
-      { label: 'Sharing', value: 'Read-only job links for collaborators' },
+      { label: 'Sharing', value: 'Read-only job links' },
       { label: 'Retrieval store', value: 'Supabase Postgres with pgvector' },
     ],
   },
@@ -186,30 +186,30 @@ export const MULTIMODAL_CAPABILITIES = [
   {
     title: 'Speaker recognition across episodes',
     description:
-      'Diarize multi-person panels with pyannote and enroll voiceprints so returning guests and hosts are labelled automatically on new uploads.',
+      'Pyannote separates speakers in multi-person recordings. Enroll voiceprints so new uploads match returning guests by name.',
   },
   {
-    title: 'Visual and face-aware search',
+    title: 'Visual and face search',
     description:
       'Detect faces with InsightFace, link them to speaker names, and retrieve exact frames through CLIP embeddings and vision captions.',
   },
   {
-    title: 'Audio events beyond dialogue',
+    title: 'Non-speech audio events',
     description:
-      'PANNs acoustic tagging surfaces laughter, applause, and music cues directly on the timeline so editors find moments by energy as well as words.',
+      'PANNs tags laughter, applause, and music on the timeline so you can locate reactions and sound cues without scrubbing.',
   },
   {
-    title: 'Translation and clean subtitle export',
+    title: 'Translation and subtitle export',
     description:
-      'Translate non-English recordings into English with MarianMT and download properly timed SRT or WebVTT tracks with one click.',
+      'MarianMT translates non-English speech to English. Export original or translated subtitles as SRT or WebVTT.',
   },
 ];
 
 export const LLM_PROVIDERS = [
-  { name: 'Grok', role: 'Default fast chat' },
-  { name: 'Anthropic', role: 'Deep synthesis' },
-  { name: 'OpenAI', role: 'General analysis' },
-  { name: 'Groq', role: 'Low-latency inference' },
-  { name: 'DeepSeek', role: 'Cost-efficient reasoning' },
-  { name: 'Ollama', role: 'Local private models' },
+  { name: 'Grok', role: 'Default provider' },
+  { name: 'Anthropic', role: 'Claude models' },
+  { name: 'OpenAI', role: 'GPT models' },
+  { name: 'Groq', role: 'Hosted fast inference' },
+  { name: 'DeepSeek', role: 'DeepSeek API' },
+  { name: 'Ollama', role: 'Local self-hosted' },
 ];
