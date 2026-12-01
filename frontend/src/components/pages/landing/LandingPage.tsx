@@ -10,6 +10,8 @@ import {
   PIPELINE_STAGES,
 } from './demoData';
 import { StudioWorkbench } from './StudioWorkbench';
+import { AgenticRagShowcase } from './AgenticRagShowcase';
+import { ProviderLogo } from './ProviderLogo';
 
 const NAV_SECTIONS = [
   { id: 'workflow', label: 'Workflow' },
@@ -364,30 +366,27 @@ export const LandingPage: React.FC = () => {
                 visuals and sound.
               </p>
 
-              <div className="lp-multimodal-grid">
-                <figure className="lp-editorial-figure">
-                  <img
-                    src="/landing/film-desk.jpg"
-                    alt="Sunlit film editor desk with a cinema lens, 35mm film strips, and an open notebook"
-                    width={1280}
-                    height={720}
-                    loading="lazy"
-                  />
-                  <figcaption className="lp-editorial-caption">
-                    Used for multi-hour interviews, panel recordings, and
-                    documentary edits.
-                  </figcaption>
-                </figure>
-
-                <div className="lp-capability-list">
-                  {MULTIMODAL_CAPABILITIES.map((cap) => (
-                    <div key={cap.title} className="lp-capability-item">
-                      <h3 className="lp-capability-title">{cap.title}</h3>
-                      <p className="lp-capability-desc">{cap.description}</p>
-                    </div>
-                  ))}
-                </div>
+              <div className="lp-capability-list">
+                {MULTIMODAL_CAPABILITIES.map((cap) => (
+                  <div key={cap.title} className="lp-capability-item">
+                    <h3 className="lp-capability-title">{cap.title}</h3>
+                    <p className="lp-capability-desc">{cap.description}</p>
+                  </div>
+                ))}
               </div>
+            </div>
+          </section>
+
+          {/* Agentic multimodal retrieval storytelling */}
+          <section id="retrieval" className="lp-section">
+            <div className="lp-container lp-reveal">
+              <h2 className="lp-h2">It knows where to look.</h2>
+              <p className="lp-section-lead">
+                Some answers are spoken. Others are hidden in a frame, a silent
+                moment, or the wider story. The AI knows when to look further.
+              </p>
+
+              <AgenticRagShowcase />
             </div>
           </section>
 
@@ -403,7 +402,10 @@ export const LandingPage: React.FC = () => {
 
               <div className="lp-providers-grid">
                 {LLM_PROVIDERS.map((provider) => (
-                  <div key={provider.name} className="lp-provider-cell">
+                  <div key={provider.id} className="lp-provider-cell">
+                    <span className="lp-provider-logo-wrap">
+                      <ProviderLogo id={provider.id} className="lp-provider-logo" />
+                    </span>
                     <span className="lp-provider-name">{provider.name}</span>
                     <span className="lp-provider-role">{provider.role}</span>
                   </div>
