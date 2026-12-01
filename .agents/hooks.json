@@ -1,0 +1,63 @@
+{
+  "graphify-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|grep_search",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ./hooks/graphify-guard.py search",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "read_file|find_by_name",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ./hooks/graphify-guard.py read",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "post-edit-lint": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/post-edit.sh",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  },
+  "harness-ledger": {
+    "PostToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ./hooks/ledger-adapter.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  },
+  "stop-check": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 -I ./hooks/stop-check.py",
+        "timeout": 300
+      }
+    ]
+  }
+}

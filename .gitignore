@@ -78,7 +78,12 @@ backend/transcriptions.db
 !.claude/rules/
 graphify-out/
 .agent/
-.agents/
+.agents/*
+!.agents/rules/
+!.agents/agents/
+!.agents/hooks.json
+!.agents/hooks/
+!.agents/mcp_config.json
 .cline/
 .codebuddy/
 .codex/
