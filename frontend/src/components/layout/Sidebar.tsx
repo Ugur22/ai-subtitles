@@ -191,19 +191,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </Link>
 
-        {!isMobileDrawer && !compact && (
-          <button
-            type="button"
-            onClick={handleToggle}
-            aria-expanded="true"
-            aria-label="Collapse sidebar"
-            title="Collapse sidebar"
-            className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#8A867D] transition-colors duration-150 hover:bg-black/[0.05] hover:text-[#141412] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:text-[#6B6860] dark:hover:bg-white/[0.06] dark:hover:text-[#F2F0EC] dark:focus-visible:ring-[#F2F0EC]/40"
-          >
-            <ChevronDoubleLeftIcon className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        )}
-
         {isMobileDrawer && onCloseMobile && (
           <button
             type="button"
@@ -258,27 +245,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </nav>
 
-      <div className="shrink-0 border-t border-black/[0.07] p-3 dark:border-white/[0.07]">
+      <div className="shrink-0 overflow-hidden border-t border-black/[0.07] px-3.5 py-3 dark:border-white/[0.07]">
         {!compact && (
-          <div className="flex items-center justify-between px-2 py-1">
-            <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[#6B6760] dark:text-[#8E8C94]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#D98C56]" aria-hidden="true" />
+          <div className="mb-2 flex items-center justify-between gap-2 overflow-hidden whitespace-nowrap px-1.5 py-1">
+            <span className="flex shrink-0 items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[#6B6760] dark:text-[#8E8C94]">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#D98C56]" aria-hidden="true" />
               Whisper v3
             </span>
-            <span className="font-mono text-[10px] text-[#8A857C] dark:text-[#63616A]">Ready</span>
+            <span className="shrink-0 font-mono text-[10px] text-[#8A857C] dark:text-[#63616A]">Ready</span>
           </div>
         )}
 
-        {!isMobileDrawer && compact && (
+        {!isMobileDrawer && (
           <button
             type="button"
             onClick={handleToggle}
-            aria-expanded="false"
-            aria-label="Expand sidebar"
-            title="Expand sidebar"
-            className="mx-auto flex h-9 w-9 items-center justify-center rounded-md border border-black/[0.08] text-[#6E6B64] transition-colors duration-150 hover:bg-black/[0.05] hover:text-[#141412] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:border-white/[0.08] dark:text-[#8E8B82] dark:hover:bg-white/[0.06] dark:hover:text-[#F2F0EC]"
+            aria-expanded={!compact}
+            aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={compact ? 'Expand sidebar' : 'Collapse sidebar'}
+            className={[
+              'flex h-9 items-center overflow-hidden whitespace-nowrap rounded-md border border-black/[0.08] text-[13px] font-medium text-[#6E6B64] transition-colors duration-150 hover:bg-black/[0.05] hover:text-[#141412] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:border-white/[0.08] dark:text-[#8E8B82] dark:hover:bg-white/[0.06] dark:hover:text-[#F2F0EC]',
+              compact ? 'w-9 justify-center' : 'w-full gap-2.5 pl-2.5 pr-3',
+            ].join(' ')}
           >
-            <ChevronDoubleRightIcon className="h-4 w-4" aria-hidden="true" />
+            {compact ? (
+              <ChevronDoubleRightIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <>
+                <ChevronDoubleLeftIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate tracking-[-0.01em]">Collapse</span>
+              </>
+            )}
           </button>
         )}
       </div>
