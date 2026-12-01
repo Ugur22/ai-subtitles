@@ -67,7 +67,7 @@ export const TermsPage: React.FC = () => {
             href={SITE_CONFIG.githubRepoUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="lp-inline-link"
+            className="text-text-primary underline underline-offset-[3px] decoration-border-default hover:decoration-accent transition-colors"
           >
             open source on GitHub
           </a>{' '}
@@ -87,7 +87,7 @@ export const TermsPage: React.FC = () => {
           Reach out at{' '}
           <a
             href={`mailto:${SITE_CONFIG.contactEmail}`}
-            className="lp-inline-link"
+            className="text-text-primary underline underline-offset-[3px] decoration-border-default hover:decoration-accent transition-colors"
           >
             {SITE_CONFIG.contactEmail}
           </a>

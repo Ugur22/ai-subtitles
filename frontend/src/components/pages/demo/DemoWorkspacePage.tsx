@@ -46,6 +46,9 @@ type WorkspaceTab = 'transcript' | 'chat' | 'export';
 type ExportFormat = 'srt' | 'vtt';
 type SignupTrigger = 'upload' | 'enroll' | 'ask' | 'export';
 
+const CTA_BASE =
+  'group inline-flex items-center justify-center gap-2 rounded-md border border-transparent bg-text-primary text-base dark:bg-accent dark:text-accent-text text-sm font-semibold tracking-[-0.01em] whitespace-nowrap transition duration-150 hover:opacity-90 active:scale-[0.97]';
+
 const FALLBACK_PAYLOAD: DemoWorkspacePayload = {
   id: 'apollo-11-demo',
   filename: 'apollo_11_launch_1969.mp4',
@@ -194,46 +197,42 @@ export const DemoWorkspacePage: React.FC = () => {
   };
 
   return (
-    <div className="lp-root">
+    <div className="min-h-screen bg-base text-text-primary font-sans text-base leading-relaxed">
       {/* Compact demo workspace header */}
-      <header className="lp-header is-scrolled">
-        <div className="lp-container lp-header-inner">
+      <header className="sticky top-0 z-40 border-b border-border-subtle lp-header-scrolled">
+        <div className="w-full max-w-page mx-auto px-5 sm:px-10 flex items-center justify-between gap-4 h-[68px]">
           <div className="flex items-center gap-3 min-w-0">
-            <Link to="/" className="lp-brand">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-2.5 text-text-primary text-[1.1875rem] font-bold tracking-[-0.025em] whitespace-nowrap shrink-0"
+            >
               <img
                 src="/subtitle-icon.svg?v=5"
                 alt=""
                 aria-hidden="true"
-                className="lp-brand-icon"
+                className="w-8 h-8 rounded-lg block"
                 width={32}
                 height={32}
               />
               <span>AI Subs</span>
             </Link>
-            <span
-              className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium"
-              style={{
-                background: 'var(--accent-dim)',
-                color: 'var(--accent)',
-                border: '1px solid var(--accent-border)',
-              }}
-            >
+            <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-accent-dim text-accent border border-accent-border">
               Interactive demo · No account required
             </span>
           </div>
 
-          <div className="lp-header-actions">
+          <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={() => openSignupModal('upload')}
-              className="lp-github-pill"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-sm border border-border-subtle text-text-secondary text-sm font-medium transition-colors hover:text-text-primary hover:bg-subtle hover:border-border-default"
             >
               <ArrowUpTrayIcon className="w-4 h-4" aria-hidden="true" />
               <span className="hidden sm:inline">Upload your own</span>
             </button>
             <Link
               to="/register"
-              className="lp-cta lp-cta--compact"
+              className={`${CTA_BASE} h-9 px-4`}
               onClick={() =>
                 trackDemoEvent('demo_try_free_click', { source: 'demo_header' })
               }
@@ -244,37 +243,37 @@ export const DemoWorkspacePage: React.FC = () => {
         </div>
       </header>
 
-      <main className="lp-container py-8 sm:py-10">
+      <main className="w-full max-w-page mx-auto px-5 sm:px-10 py-8 sm:py-10">
         {/* Title + file info bar */}
         <div className="flex flex-wrap items-baseline justify-between gap-3 mb-6">
           <div>
-            <h1
-              className="text-xl sm:text-2xl font-semibold tracking-tight m-0"
-              style={{ color: 'var(--text-primary)' }}
-            >
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-text-primary m-0">
               {payload.title}
             </h1>
-            <p className="text-sm mt-1 m-0" style={{ color: 'var(--text-tertiary)' }}>
+            <p className="text-sm mt-1 m-0 text-text-tertiary">
               {payload.filename} · {payload.durationLabel} · {payload.sourceNote}
             </p>
           </div>
 
-          <Link to="/" className="lp-secondary-link">
+          <Link
+            to="/"
+            className="text-sm font-medium text-text-secondary hover:text-accent transition-colors"
+          >
             ← Back to overview
           </Link>
         </div>
 
         {/* Main 2-column demo studio */}
-        <div className="lp-workbench">
-          <div className="lp-wb-body">
+        <div className="border border-border-default rounded-xl bg-surface shadow-lg overflow-hidden">
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
             {/* Left: cinema player + timeline + keyframes */}
-            <div className="lp-cinema">
-              <div className="lp-frame-wrap">
+            <div className="bg-[#080a0e] flex flex-col border-b lg:border-b-0 lg:border-r border-border-subtle">
+              <div className="relative aspect-video bg-black overflow-hidden">
                 <img
                   key={activeSegment.imageSrc}
                   src={activeSegment.imageSrc}
                   alt={activeSegment.imageAlt}
-                  className="lp-frame-img lp-frame-fade"
+                  className="w-full h-full object-cover block lp-frame-fade"
                   width={1280}
                   height={720}
                 />
@@ -282,18 +281,18 @@ export const DemoWorkspacePage: React.FC = () => {
 
               <div
                 key={activeSegment.id}
-                className="lp-cinema-sub lp-swap"
+                className="min-h-[4.25rem] px-5 py-3.5 flex items-center justify-center text-center text-sm sm:text-[0.9375rem] leading-snug text-white/95 bg-[#05070a] border-t border-white/10 lp-swap"
                 aria-live="polite"
               >
                 {activeSegment.text}
               </div>
 
-              <div className="lp-cinema-controls">
-                <div className="lp-cinema-row">
-                  <div className="lp-cinema-left">
+              <div className="px-4 py-3.5 flex flex-col gap-2.5 bg-[#0c0f14] border-t border-white/10">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
                     <button
                       type="button"
-                      className="lp-cinema-icon-btn"
+                      className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 text-white hover:bg-white/20 active:scale-95 transition"
                       onClick={() => setIsPlaying((prev) => !prev)}
                       aria-label={isPlaying ? 'Pause walkthrough' : 'Play walkthrough'}
                       aria-pressed={isPlaying}
@@ -304,52 +303,45 @@ export const DemoWorkspacePage: React.FC = () => {
                         <PlayIcon className="w-4 h-4" aria-hidden="true" />
                       )}
                     </button>
-                    <span className="text-xs font-medium" style={{ color: '#d4d8e1' }}>
+                    <span className="text-xs font-medium text-white/85">
                       {activeSegment.speaker}
                     </span>
                     {activeSegment.audioCue && (
-                      <span className="lp-row-cue">{activeSegment.audioCue}</span>
+                      <span className="px-2 py-0.5 rounded-xs text-xs font-medium bg-white/10 text-white/80">
+                        {activeSegment.audioCue}
+                      </span>
                     )}
                   </div>
 
-                  <span className="lp-cinema-time lp-tabular">
+                  <span className="text-sm text-white/70 tabular-nums">
                     {activeSegment.startLabel} / {payload.durationLabel}
                   </span>
                 </div>
 
-                <div className="lp-scrub-bar" aria-hidden="true">
-                  <div className="lp-scrub-slices">
+                <div className="relative h-5 flex items-center" aria-hidden="true">
+                  <div className="w-full h-1.5 rounded-full overflow-hidden flex gap-px opacity-85">
                     {TIMELINE_SLICES.map((color, i) => (
                       <span
                         key={i}
-                        className="lp-scrub-slice"
+                        className="flex-1 h-full"
                         style={{ backgroundColor: color }}
                       />
                     ))}
                   </div>
                   <div
-                    className="lp-scrub-played"
+                    className="absolute left-0 top-1/2 -translate-y-1/2 h-1.5 rounded-l-full bg-white/35 pointer-events-none"
                     style={{ width: `${activeSegment.progressPct}%` }}
                   />
                   <span
-                    className="lp-scrub-thumb"
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow pointer-events-none"
                     style={{ left: `${activeSegment.progressPct}%` }}
                   />
                 </div>
               </div>
 
               {/* Indexed keyframes strip */}
-              <div
-                className="p-4 border-t"
-                style={{
-                  borderColor: 'rgba(255, 255, 255, 0.08)',
-                  background: 'rgba(0, 0, 0, 0.25)',
-                }}
-              >
-                <p
-                  className="text-xs font-medium uppercase tracking-wider mb-2.5 m-0"
-                  style={{ color: '#9ca3af' }}
-                >
+              <div className="p-4 border-t border-white/10 bg-black/30">
+                <p className="text-xs font-medium uppercase tracking-wider mb-2.5 m-0 text-white/60">
                   Indexed keyframes
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -363,13 +355,11 @@ export const DemoWorkspacePage: React.FC = () => {
                           setActiveIndex(idx);
                           setIsPlaying(false);
                         }}
-                        className="text-left rounded-md overflow-hidden border transition-colors"
-                        style={{
-                          borderColor: isSelected
-                            ? 'var(--accent)'
-                            : 'rgba(255, 255, 255, 0.12)',
-                          background: 'rgba(255, 255, 255, 0.04)',
-                        }}
+                        className={`text-left rounded-md overflow-hidden border transition-colors bg-white/5 ${
+                          isSelected
+                            ? 'border-accent'
+                            : 'border-white/15 hover:border-white/30'
+                        }`}
                       >
                         <img
                           src={seg.imageSrc}
@@ -378,10 +368,7 @@ export const DemoWorkspacePage: React.FC = () => {
                           loading="lazy"
                         />
                         <div className="px-2 py-1">
-                          <span
-                            className="text-xs font-medium lp-tabular block"
-                            style={{ color: '#e5e7eb' }}
-                          >
+                          <span className="text-xs font-medium tabular-nums block text-white/90">
                             {seg.startLabel}
                           </span>
                         </div>
@@ -390,7 +377,7 @@ export const DemoWorkspacePage: React.FC = () => {
                   })}
                 </div>
                 {activeSegment.frameCaption && (
-                  <p className="text-xs mt-2.5 m-0" style={{ color: '#cbd5e1' }}>
+                  <p className="text-xs mt-2.5 m-0 text-white/75">
                     {activeSegment.frameCaption}
                   </p>
                 )}
@@ -398,9 +385,9 @@ export const DemoWorkspacePage: React.FC = () => {
             </div>
 
             {/* Right: Transcript / Ask / Export inspector */}
-            <div className="lp-inspector">
+            <div className="flex flex-col bg-surface min-h-[420px]">
               <div
-                className="lp-inspector-tabs"
+                className="flex items-center gap-1 px-4 border-b border-border-subtle"
                 role="tablist"
                 aria-label="Demo workspace panels"
               >
@@ -410,29 +397,32 @@ export const DemoWorkspacePage: React.FC = () => {
                     { id: 'chat', label: 'Ask video' },
                     { id: 'export', label: 'Export' },
                   ] as const
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === item.id}
-                    className="lp-underline-tab"
-                    onClick={() => setTab(item.id)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
+                ).map((item) => {
+                  const selected = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      className={`px-3 py-3 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                        selected
+                          ? 'text-text-primary border-accent'
+                          : 'text-text-secondary border-transparent hover:text-text-primary'
+                      }`}
+                      onClick={() => setTab(item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
               </div>
 
               {tab === 'transcript' && (
-                <div
-                  className="px-4 py-3 border-b space-y-2.5"
-                  style={{ borderColor: 'var(--border-subtle)' }}
-                >
+                <div className="px-4 py-3 border-b border-border-subtle space-y-2.5">
                   <div className="relative">
                     <MagnifyingGlassIcon
-                      className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2"
-                      style={{ color: 'var(--text-tertiary)' }}
+                      className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-text-tertiary"
                       aria-hidden="true"
                     />
                     <input
@@ -441,11 +431,7 @@ export const DemoWorkspacePage: React.FC = () => {
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search transcript or sound cues…"
                       aria-label="Search demo transcript"
-                      className="w-full pl-8 pr-3 py-1.5 text-sm rounded-md border bg-transparent"
-                      style={{
-                        borderColor: 'var(--border-default)',
-                        color: 'var(--text-primary)',
-                      }}
+                      className="w-full pl-8 pr-3 py-1.5 text-sm rounded-md border border-border-default bg-transparent text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
                     />
                   </div>
 
@@ -453,7 +439,11 @@ export const DemoWorkspacePage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setSpeakerFilter(null)}
-                      className={`lp-filter-toggle ${speakerFilter === null ? 'is-on' : ''}`}
+                      className={`px-2.5 py-1 rounded-xs text-xs font-medium border transition-colors ${
+                        speakerFilter === null
+                          ? 'bg-accent-dim border-accent-border text-accent'
+                          : 'bg-transparent border-border-subtle text-text-secondary hover:text-text-primary'
+                      }`}
                     >
                       All ({payload.speakers.length})
                     </button>
@@ -466,7 +456,11 @@ export const DemoWorkspacePage: React.FC = () => {
                             prev === sp.name ? null : sp.name
                           )
                         }
-                        className={`lp-filter-toggle ${speakerFilter === sp.name ? 'is-on' : ''}`}
+                        className={`px-2.5 py-1 rounded-xs text-xs font-medium border transition-colors ${
+                          speakerFilter === sp.name
+                            ? 'bg-accent-dim border-accent-border text-accent'
+                            : 'bg-transparent border-border-subtle text-text-secondary hover:text-text-primary'
+                        }`}
                       >
                         {sp.name}
                       </button>
@@ -474,8 +468,7 @@ export const DemoWorkspacePage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openSignupModal('enroll')}
-                      className="inline-flex items-center gap-1 text-xs font-medium ml-auto px-2 py-1 rounded"
-                      style={{ color: 'var(--accent)' }}
+                      className="inline-flex items-center gap-1 text-xs font-medium ml-auto px-2 py-1 rounded text-accent hover:bg-accent-dim transition-colors"
                     >
                       <MicrophoneIcon className="w-3.5 h-3.5" aria-hidden="true" />
                       Enroll voice
@@ -484,14 +477,11 @@ export const DemoWorkspacePage: React.FC = () => {
                 </div>
               )}
 
-              <div className="lp-inspector-body" role="tabpanel">
+              <div className="flex-1 p-4 flex flex-col gap-2 overflow-y-auto" role="tabpanel">
                 {tab === 'transcript' && (
                   <>
                     {filteredSegments.length === 0 ? (
-                      <p
-                        className="text-sm py-6 text-center"
-                        style={{ color: 'var(--text-tertiary)' }}
-                      >
+                      <p className="text-sm py-6 text-center text-text-tertiary">
                         No matching lines in this clip.
                       </p>
                     ) : (
@@ -502,25 +492,33 @@ export const DemoWorkspacePage: React.FC = () => {
                             key={seg.id}
                             type="button"
                             onClick={() => jumpToSegment(seg.id)}
-                            className={`lp-seg-card ${isCurrent ? 'is-active' : ''}`}
+                            className={`w-full text-left p-3 rounded-md border transition-colors flex flex-col gap-1.5 cursor-pointer ${
+                              isCurrent
+                                ? 'bg-accent-dim border-accent-border'
+                                : 'bg-transparent border-transparent hover:bg-subtle'
+                            }`}
                           >
-                            <span className="lp-seg-meta">
-                              <span className="lp-seg-time lp-tabular">
+                            <span className="flex items-center gap-2.5 flex-wrap text-sm">
+                              <span className="text-text-tertiary font-medium tabular-nums">
                                 {seg.startLabel}
                               </span>
-                              <span className="lp-seg-speaker">
+                              <span className="inline-flex items-center gap-1.5 font-medium text-text-primary">
                                 <span
-                                  className="lp-seg-dot"
+                                  className="w-2 h-2 rounded-full shrink-0"
                                   style={{ backgroundColor: seg.speakerColorVar }}
                                   aria-hidden="true"
                                 />
                                 {seg.speaker}
                               </span>
                               {seg.audioCue && (
-                                <span className="lp-row-cue">{seg.audioCue}</span>
+                                <span className="px-2 py-0.5 rounded-xs text-xs font-medium bg-subtle text-text-secondary border border-border-subtle">
+                                  {seg.audioCue}
+                                </span>
                               )}
                             </span>
-                            <span className="lp-seg-translation">{seg.text}</span>
+                            <span className="text-sm leading-relaxed text-text-secondary">
+                              {seg.text}
+                            </span>
                           </button>
                         );
                       })
@@ -530,36 +528,45 @@ export const DemoWorkspacePage: React.FC = () => {
 
                 {tab === 'chat' && (
                   <div className="space-y-4">
-                    <p className="lp-qa-note">
+                    <p className="text-sm text-text-tertiary m-0">
                       Illustrative walkthrough · Cached answers for instant preview
                     </p>
                     <div
-                      className="lp-qa-list"
+                      className="flex flex-col border-b border-border-subtle pb-2.5"
                       role="tablist"
                       aria-label="Suggested demo questions"
                     >
-                      {payload.questions.map((q) => (
-                        <button
-                          key={q.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={activeQuestion.id === q.id}
-                          className="lp-qa-prompt"
-                          onClick={() => {
-                            setActiveQuestionId(q.id);
-                            jumpToSegment(q.citedSegmentId);
-                          }}
-                        >
-                          {q.prompt}
-                        </button>
-                      ))}
+                      {payload.questions.map((q) => {
+                        const selected = activeQuestion.id === q.id;
+                        return (
+                          <button
+                            key={q.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={selected}
+                            className={`block w-full px-2.5 py-2 rounded-sm text-sm font-medium text-left cursor-pointer transition-colors ${
+                              selected
+                                ? 'bg-accent-dim text-text-primary'
+                                : 'bg-transparent text-text-secondary hover:bg-subtle hover:text-text-primary'
+                            }`}
+                            onClick={() => {
+                              setActiveQuestionId(q.id);
+                              jumpToSegment(q.citedSegmentId);
+                            }}
+                          >
+                            {q.prompt}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <div>
-                      <p className="lp-qa-answer">{activeQuestion.answer}</p>
+                      <p className="text-sm leading-relaxed text-text-primary m-0">
+                        {activeQuestion.answer}
+                      </p>
                       <button
                         type="button"
-                        className="lp-qa-cite"
+                        className="inline-flex items-center mt-3 px-2 py-1 rounded-xs border border-accent-border bg-accent-dim text-accent text-sm font-semibold tabular-nums cursor-pointer transition-colors hover:border-accent hover:bg-accent-dim2"
                         onClick={() => jumpToSegment(activeQuestion.citedSegmentId)}
                       >
                         Jump to {activeQuestion.citedLabel}
@@ -568,13 +575,11 @@ export const DemoWorkspacePage: React.FC = () => {
 
                     <form
                       onSubmit={handleCustomQuestionSubmit}
-                      className="pt-4 border-t"
-                      style={{ borderColor: 'var(--border-subtle)' }}
+                      className="pt-4 border-t border-border-subtle"
                     >
                       <label
                         htmlFor="demo-custom-question"
-                        className="block text-xs font-medium mb-1.5"
-                        style={{ color: 'var(--text-tertiary)' }}
+                        className="block text-xs font-medium mb-1.5 text-text-tertiary"
                       >
                         Ask your own question
                       </label>
@@ -585,15 +590,11 @@ export const DemoWorkspacePage: React.FC = () => {
                           value={customQuestion}
                           onChange={(e) => setCustomQuestion(e.target.value)}
                           placeholder="e.g. Who speaks after tower clear?"
-                          className="flex-1 px-3 py-1.5 text-sm rounded-md border bg-transparent"
-                          style={{
-                            borderColor: 'var(--border-default)',
-                            color: 'var(--text-primary)',
-                          }}
+                          className="flex-1 px-3 py-1.5 text-sm rounded-md border border-border-default bg-transparent text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
                         />
                         <button
                           type="submit"
-                          className="lp-cta lp-cta--compact"
+                          className={`${CTA_BASE} h-9 px-3`}
                           aria-label="Ask question"
                         >
                           <PaperAirplaneIcon className="w-4 h-4" aria-hidden="true" />
@@ -607,49 +608,52 @@ export const DemoWorkspacePage: React.FC = () => {
                   <div className="space-y-4">
                     <div className="flex items-center justify-between gap-2">
                       <div
-                        className="lp-segmented"
+                        className="inline-flex p-0.5 rounded-md bg-base border border-border-subtle"
                         role="tablist"
                         aria-label="Subtitle export format"
                       >
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={exportFormat === 'srt'}
-                          className="lp-segmented-tab"
-                          onClick={() => setExportFormat('srt')}
-                        >
-                          SRT
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={exportFormat === 'vtt'}
-                          className="lp-segmented-tab"
-                          onClick={() => setExportFormat('vtt')}
-                        >
-                          WebVTT
-                        </button>
+                        {(['srt', 'vtt'] as const).map((fmt) => (
+                          <button
+                            key={fmt}
+                            type="button"
+                            role="tab"
+                            aria-selected={exportFormat === fmt}
+                            className={`px-3 py-1 rounded-sm text-sm font-medium transition-colors cursor-pointer ${
+                              exportFormat === fmt
+                                ? 'bg-surface text-text-primary shadow-xs'
+                                : 'text-text-secondary hover:text-text-primary'
+                            }`}
+                            onClick={() => setExportFormat(fmt)}
+                          >
+                            {fmt === 'srt' ? 'SRT' : 'WebVTT'}
+                          </button>
+                        ))}
                       </div>
 
                       <button
                         type="button"
                         onClick={handleDownloadDemoSubtitles}
-                        className="lp-github-pill"
+                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-sm border border-border-subtle text-text-secondary text-sm font-medium transition-colors hover:text-text-primary hover:bg-subtle hover:border-border-default"
                       >
                         <ArrowDownTrayIcon className="w-4 h-4" aria-hidden="true" />
                         <span>Download sample</span>
                       </button>
                     </div>
 
-                    <pre className="lp-export-block">{formattedExport}</pre>
+                    <pre className="m-0 p-3.5 rounded-md bg-base border border-border-subtle font-sans text-sm leading-relaxed text-text-secondary tabular-nums whitespace-pre-wrap overflow-x-auto">
+                      {formattedExport}
+                    </pre>
 
                     <button
                       type="button"
                       onClick={() => openSignupModal('export')}
-                      className="lp-cta w-full"
+                      className={`${CTA_BASE} h-11 px-5 w-full`}
                     >
                       <span>Export subtitles for your own video</span>
-                      <ArrowRightIcon className="lp-cta-arrow" aria-hidden="true" />
+                      <ArrowRightIcon
+                        className="w-[15px] h-[15px] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+                        aria-hidden="true"
+                      />
                     </button>
                   </div>
                 )}
@@ -659,34 +663,28 @@ export const DemoWorkspacePage: React.FC = () => {
         </div>
 
         {/* Bottom conversion banner */}
-        <section
-          className="mt-8 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4 border"
-          style={{
-            background: 'var(--bg-surface)',
-            borderColor: 'var(--border-subtle)',
-          }}
-        >
+        <section className="mt-8 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4 border border-border-subtle bg-surface">
           <div>
-            <h2
-              className="text-base font-semibold m-0"
-              style={{ color: 'var(--text-primary)' }}
-            >
+            <h2 className="text-base font-semibold text-text-primary m-0">
               Ready to try it on your own recordings?
             </h2>
-            <p className="text-sm mt-1 m-0" style={{ color: 'var(--text-secondary)' }}>
+            <p className="text-sm mt-1 m-0 text-text-secondary">
               Free while in beta · No credit card · Handles files up to{' '}
               {SITE_CONFIG.betaMaxFileHours} hours.
             </p>
           </div>
           <Link
             to="/register"
-            className="lp-cta"
+            className={`${CTA_BASE} h-11 px-5`}
             onClick={() =>
               trackDemoEvent('demo_try_free_click', { source: 'demo_banner' })
             }
           >
             <span>Try it free</span>
-            <ArrowRightIcon className="lp-cta-arrow" aria-hidden="true" />
+            <ArrowRightIcon
+              className="w-[15px] h-[15px] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+              aria-hidden="true"
+            />
           </Link>
         </section>
       </main>
@@ -694,26 +692,20 @@ export const DemoWorkspacePage: React.FC = () => {
       {/* Sign-up modal for account-gated actions */}
       {signupTrigger && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: 'rgba(0, 0, 0, 0.6)', backdropFilter: 'blur(4px)' }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-labelledby="demo-signup-modal-title"
           onClick={() => setSignupTrigger(null)}
         >
           <div
-            className="w-full max-w-md rounded-xl p-6 border shadow-xl"
-            style={{
-              background: 'var(--bg-surface)',
-              borderColor: 'var(--border-default)',
-            }}
+            className="w-full max-w-md rounded-xl p-6 border border-border-default bg-surface shadow-lg"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4 mb-3">
               <h2
                 id="demo-signup-modal-title"
-                className="text-lg font-semibold m-0"
-                style={{ color: 'var(--text-primary)' }}
+                className="text-lg font-semibold text-text-primary m-0"
               >
                 {MODAL_COPY[signupTrigger].heading}
               </h2>
@@ -721,25 +713,20 @@ export const DemoWorkspacePage: React.FC = () => {
                 type="button"
                 onClick={() => setSignupTrigger(null)}
                 aria-label="Close modal"
-                className="p-1 rounded hover:opacity-80"
-                style={{ color: 'var(--text-tertiary)' }}
+                className="p-1 rounded text-text-tertiary hover:text-text-primary transition-colors"
               >
                 <XMarkIcon className="w-5 h-5" />
               </button>
             </div>
 
-            <p
-              className="text-sm leading-relaxed mb-4"
-              style={{ color: 'var(--text-secondary)' }}
-            >
+            <p className="text-sm leading-relaxed mb-4 text-text-secondary">
               {MODAL_COPY[signupTrigger].description}
             </p>
 
-            <ul
-              className="text-sm space-y-1.5 mb-6 pl-4 list-disc"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <li>Upload video or audio up to {SITE_CONFIG.betaMaxFileHours} hours (4 GB max)</li>
+            <ul className="text-sm space-y-1.5 mb-6 pl-4 list-disc text-text-secondary">
+              <li>
+                Upload video or audio up to {SITE_CONFIG.betaMaxFileHours} hours (4 GB max)
+              </li>
               <li>Automatic speaker separation, voice memory, and face search</li>
               <li>Free-form chat with clickable timestamps and SRT/WebVTT export</li>
             </ul>
@@ -747,7 +734,7 @@ export const DemoWorkspacePage: React.FC = () => {
             <div className="flex flex-col gap-2.5">
               <Link
                 to="/register"
-                className="lp-cta w-full"
+                className={`${CTA_BASE} h-11 px-5 w-full`}
                 onClick={() =>
                   trackDemoEvent('demo_try_free_click', {
                     source: 'demo_modal',
@@ -756,16 +743,22 @@ export const DemoWorkspacePage: React.FC = () => {
                 }
               >
                 <span>Try it free</span>
-                <ArrowRightIcon className="lp-cta-arrow" aria-hidden="true" />
+                <ArrowRightIcon
+                  className="w-[15px] h-[15px] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                />
               </Link>
               <div className="flex items-center justify-between text-sm pt-1">
-                <Link to="/login" className="lp-secondary-link">
+                <Link
+                  to="/login"
+                  className="text-text-secondary hover:text-accent transition-colors"
+                >
                   Already have an account? Sign in
                 </Link>
                 <button
                   type="button"
                   onClick={() => setSignupTrigger(null)}
-                  className="lp-secondary-link"
+                  className="text-text-secondary hover:text-accent transition-colors"
                 >
                   Keep exploring
                 </button>

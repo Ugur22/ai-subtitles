@@ -17,7 +17,7 @@ export const PrivacyPage: React.FC = () => {
           Netherlands. For privacy questions or data requests, email{' '}
           <a
             href={`mailto:${SITE_CONFIG.contactEmail}`}
-            className="lp-inline-link"
+            className="text-text-primary underline underline-offset-[3px] decoration-border-default hover:decoration-accent transition-colors"
           >
             {SITE_CONFIG.contactEmail}
           </a>
@@ -116,7 +116,7 @@ export const PrivacyPage: React.FC = () => {
           contacting{' '}
           <a
             href={`mailto:${SITE_CONFIG.contactEmail}`}
-            className="lp-inline-link"
+            className="text-text-primary underline underline-offset-[3px] decoration-border-default hover:decoration-accent transition-colors"
           >
             {SITE_CONFIG.contactEmail}
           </a>

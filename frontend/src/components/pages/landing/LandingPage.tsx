@@ -27,6 +27,12 @@ const NAV_SECTIONS = [
   { id: 'faq', label: 'FAQ' },
 ] as const;
 
+const CTA_BASE =
+  'group inline-flex items-center justify-center gap-2 rounded-md border border-transparent bg-text-primary text-base dark:bg-accent dark:text-accent-text text-sm font-semibold tracking-[-0.01em] whitespace-nowrap transition duration-150 hover:opacity-90 hover:-translate-y-px active:scale-[0.97]';
+
+const INLINE_LINK =
+  'text-text-secondary underline underline-offset-[3px] decoration-border-default transition-colors hover:text-text-primary hover:decoration-accent';
+
 const GitHubMark: React.FC<{ className?: string }> = ({ className }) => (
   <svg
     viewBox="0 0 24 24"
@@ -89,7 +95,7 @@ export const LandingPage: React.FC = () => {
     height: stepRail.height,
     opacity: stepRail.ready ? 1 : 0,
     immediate: prefersReducedMotion || !stepRail.ready,
-    config: { tension: 360, friction: 38 }, // critically damped (damping ≈ 1.0)
+    config: { tension: 360, friction: 38 },
   });
 
   useEffect(() => {
@@ -222,52 +228,86 @@ export const LandingPage: React.FC = () => {
   return (
     <div
       ref={rootRef}
-      className={`lp-root ${isThemeTransitioning ? 'is-theme-transitioning' : ''}`}
+      className={`min-h-screen bg-base text-text-primary font-sans text-base leading-relaxed overflow-x-clip relative transition-colors duration-300 ${
+        isThemeTransitioning ? 'lp-theme-transitioning' : ''
+      }`}
     >
       <div className="lp-hero-wash">
         {/* Single-line borderless header with clean scroll separation */}
-        <header className={`lp-header ${scrolled ? 'is-scrolled' : ''}`}>
-          <div className="lp-container lp-header-inner">
-            <Link to="/" className="lp-brand">
+        <header
+          className={`sticky top-0 z-40 border-b transition-colors duration-200 ${
+            scrolled
+              ? 'lp-header-scrolled border-border-subtle'
+              : 'border-transparent bg-transparent'
+          }`}
+        >
+          <div className="w-full max-w-page mx-auto px-5 sm:px-10 flex items-center justify-between gap-6 h-[68px]">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-2.5 text-text-primary text-[1.1875rem] font-bold tracking-[-0.025em] whitespace-nowrap shrink-0"
+            >
               <img
                 src="/subtitle-icon.svg?v=5"
                 alt=""
                 aria-hidden="true"
-                className="lp-brand-icon"
+                className="w-8 h-8 rounded-lg block"
                 width={32}
                 height={32}
               />
               <span>AI Subs</span>
             </Link>
 
-            <nav className="lp-nav" aria-label="Primary navigation">
-              {NAV_SECTIONS.map((section) => (
-                <a
-                  key={section.id}
-                  href={`#${section.id}`}
-                  onClick={(e) => handleSectionLinkClick(e, section.id)}
-                  className={`lp-nav-link ${activeSection === section.id ? 'is-active' : ''}`}
-                >
-                  {section.label}
-                </a>
-              ))}
+            <nav className="hidden sm:flex items-center gap-7" aria-label="Primary navigation">
+              {NAV_SECTIONS.map((section) => {
+                const isActive = activeSection === section.id;
+                return (
+                  <a
+                    key={section.id}
+                    href={`#${section.id}`}
+                    onClick={(e) => handleSectionLinkClick(e, section.id)}
+                    className={`relative py-1 text-sm font-medium whitespace-nowrap transition-colors after:content-[''] after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:rounded-full after:bg-accent after:origin-left after:transition-transform after:duration-200 ${
+                      isActive
+                        ? 'text-text-primary after:scale-x-100'
+                        : 'text-text-secondary hover:text-text-primary after:scale-x-0'
+                    }`}
+                  >
+                    {section.label}
+                  </a>
+                );
+              })}
             </nav>
 
-            <div className="lp-header-actions">
+            <div className="flex items-center gap-3.5 shrink-0">
               <button
                 type="button"
                 onClick={handleToggleTheme}
-                className={`lp-theme-btn ${theme === 'dark' ? 'is-dark' : 'is-light'}`}
+                className="group relative inline-flex items-center justify-center w-9 h-9 rounded-sm border border-transparent text-text-secondary hover:text-text-primary hover:bg-subtle hover:border-border-subtle active:scale-95 overflow-hidden transition-colors"
                 aria-label={
                   theme === 'dark'
                     ? 'Switch to light theme'
                     : 'Switch to dark theme'
                 }
               >
-                <span className="lp-theme-icon lp-theme-icon--sun" aria-hidden="true">
+                <span
+                  data-no-theme-fade
+                  aria-hidden="true"
+                  className={`absolute inset-0 inline-flex items-center justify-center transition-all duration-500 ${
+                    theme === 'dark'
+                      ? 'opacity-100 rotate-0 scale-100 group-hover:rotate-[22deg] group-hover:scale-105'
+                      : 'opacity-0 -rotate-75 scale-50'
+                  }`}
+                >
                   <SunIcon className="w-[18px] h-[18px]" />
                 </span>
-                <span className="lp-theme-icon lp-theme-icon--moon" aria-hidden="true">
+                <span
+                  data-no-theme-fade
+                  aria-hidden="true"
+                  className={`absolute inset-0 inline-flex items-center justify-center transition-all duration-500 ${
+                    theme === 'dark'
+                      ? 'opacity-0 rotate-75 scale-50'
+                      : 'opacity-100 rotate-0 scale-100 group-hover:-rotate-12 group-hover:scale-105'
+                  }`}
+                >
                   <MoonIcon className="w-[18px] h-[18px]" />
                 </span>
               </button>
@@ -276,7 +316,7 @@ export const LandingPage: React.FC = () => {
                 href={SITE_CONFIG.githubRepoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="lp-github-pill"
+                className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-sm border border-border-subtle text-text-secondary text-sm font-medium transition-colors hover:text-text-primary hover:bg-subtle hover:border-border-default"
                 aria-label={
                   githubStars !== null
                     ? `AI Subs on GitHub (${githubStars} stars)`
@@ -285,17 +325,20 @@ export const LandingPage: React.FC = () => {
               >
                 <GitHubMark className="w-4 h-4" />
                 {githubStars !== null && (
-                  <span className="lp-tabular">{githubStars.toLocaleString()}</span>
+                  <span className="tabular-nums">{githubStars.toLocaleString()}</span>
                 )}
               </a>
 
               {!isAuthenticated && (
-                <Link to="/login" className="lp-nav-link">
+                <Link
+                  to="/login"
+                  className="text-sm font-medium text-text-secondary hover:text-text-primary whitespace-nowrap transition-colors"
+                >
                   Sign in
                 </Link>
               )}
 
-              <Link to={primaryCtaTo} className="lp-cta lp-cta--compact">
+              <Link to={primaryCtaTo} className={`${CTA_BASE} h-9 px-4`}>
                 {primaryCtaLabel}
               </Link>
             </div>
@@ -304,42 +347,55 @@ export const LandingPage: React.FC = () => {
 
         {/* Monumental centered hero + wide interactive studio workbench */}
         <main>
-          <section className="lp-hero">
-            <div className="lp-container">
-              <div className="lp-hero-copy">
-                <h1 className="lp-h1 lp-hero-enter">
+          <section className="pt-10 sm:pt-16 pb-16 sm:pb-24">
+            <div className="w-full max-w-page mx-auto px-5 sm:px-10">
+              <div className="max-w-[920px] mx-auto text-center">
+                <h1 className="font-serif text-[clamp(3rem,6.8vw,5.75rem)] font-medium leading-[0.98] tracking-[-0.035em] text-text-primary m-0 [text-wrap:balance] lp-hero-enter">
                   Video that remembers everything.
                 </h1>
-                <p className="lp-hero-lead lp-hero-enter lp-hero-enter--delay-1">
+                <p className="text-base leading-relaxed text-text-secondary max-w-[54ch] mx-auto mt-5 mb-7 lp-hero-enter lp-hero-enter--delay-1">
                   Who spoke, what appeared on screen, and when the room laughed.
                   Upload once, then search or ask anything with clickable
                   timestamps.
                 </p>
-                <div className="lp-hero-cta-row lp-hero-enter lp-hero-enter--delay-2">
-                  <Link to={primaryCtaTo} className="lp-cta">
+                <div className="inline-flex flex-wrap items-center justify-center gap-x-6 gap-y-3 lp-hero-enter lp-hero-enter--delay-2">
+                  <Link to={primaryCtaTo} className={`${CTA_BASE} h-11 px-5`}>
                     <span>{primaryCtaLabel}</span>
-                    <ArrowRightIcon className="lp-cta-arrow" aria-hidden="true" />
+                    <ArrowRightIcon
+                      className="w-[15px] h-[15px] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+                      aria-hidden="true"
+                    />
                   </Link>
-                  <Link to="/demo" className="lp-secondary-link">
+                  <Link
+                    to="/demo"
+                    className="text-sm font-medium text-text-secondary hover:text-accent py-2 px-1 transition-colors"
+                  >
                     Explore the Apollo 11 demo →
                   </Link>
                 </div>
-                <p className="lp-hero-reassurance lp-hero-enter lp-hero-enter--delay-2">
+                <p className="text-sm text-text-tertiary mt-3.5 m-0 lp-hero-enter lp-hero-enter--delay-2">
                   Free to try · No credit card · Handles files up to{' '}
                   {SITE_CONFIG.betaMaxFileHours} hours
                 </p>
               </div>
 
-              <div className="lp-hero-stage lp-hero-enter lp-hero-enter--delay-3">
+              <div className="mt-10 sm:mt-14 lp-hero-enter lp-hero-enter--delay-3">
                 <StudioWorkbench />
               </div>
 
               {/* Who it's for strip */}
-              <div className="lp-audience-strip" aria-label="Who AI Subs is for">
+              <div
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8 mt-10 sm:mt-14 pt-8 border-t border-border-subtle"
+                aria-label="Who AI Subs is for"
+              >
                 {AUDIENCE_USE_CASES.map((item) => (
-                  <div key={item.audience} className="lp-audience-item">
-                    <h2 className="lp-audience-title">{item.audience}</h2>
-                    <p className="lp-audience-desc">{item.useCase}</p>
+                  <div key={item.audience} className="flex flex-col gap-1.5">
+                    <h2 className="text-sm font-semibold text-text-primary m-0">
+                      {item.audience}
+                    </h2>
+                    <p className="text-sm leading-snug text-text-secondary m-0">
+                      {item.useCase}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -347,22 +403,28 @@ export const LandingPage: React.FC = () => {
           </section>
 
           {/* Interactive 4-step workflow stage */}
-          <section id="workflow" className="lp-section">
-            <div className="lp-container lp-reveal">
-              <h2 className="lp-h2">Upload once. Walk away.</h2>
-              <p className="lp-section-lead">
+          <section
+            id="workflow"
+            className="py-16 sm:py-24 border-t border-border-subtle scroll-mt-[72px]"
+          >
+            <div className="w-full max-w-page mx-auto px-5 sm:px-10 lp-reveal">
+              <h2 className="font-serif text-[clamp(1.875rem,3.2vw,2.5rem)] font-medium leading-[1.08] tracking-[-0.028em] text-text-primary m-0 [text-wrap:balance]">
+                Upload once. Walk away.
+              </h2>
+              <p className="text-base text-text-secondary max-w-[58ch] mt-4 m-0">
                 Drop in a multi-hour recording and close the tab. Progress is
                 saved as it goes, so long files never restart from zero.
               </p>
 
-              <div className="lp-pipeline-grid">
+              <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] gap-8 lg:gap-16 mt-12 items-start">
                 <div
-                  className="lp-step-list"
+                  className="relative flex flex-col border-t border-border-subtle"
                   role="tablist"
                   aria-label="How AI Subs works"
                 >
                   <animated.span
-                    className="lp-step-indicator"
+                    data-no-theme-fade
+                    className="absolute -left-3 top-0 w-0.5 rounded bg-accent pointer-events-none will-change-transform"
                     aria-hidden="true"
                     style={{
                       height: stepRailSpring.height,
@@ -381,16 +443,36 @@ export const LandingPage: React.FC = () => {
                         type="button"
                         role="tab"
                         aria-selected={selected}
-                        className="lp-step-tab"
+                        className="group grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3 items-baseline w-full py-4 px-1 border-b border-border-subtle bg-transparent text-left cursor-pointer"
                         onClick={() => setActiveStageId(stage.id)}
                       >
-                        <span className="lp-step-num">{stage.stepNumber}</span>
-                        <span className="lp-step-title">{stage.title}</span>
                         <span
-                          className={`lp-step-summary-wrap ${selected ? 'is-open' : ''}`}
+                          className={`text-sm font-semibold tabular-nums ${
+                            selected ? 'text-accent' : 'text-text-tertiary'
+                          }`}
+                        >
+                          {stage.stepNumber}
+                        </span>
+                        <span
+                          className={`text-base font-semibold transition-colors ${
+                            selected
+                              ? 'text-text-primary'
+                              : 'text-text-secondary group-hover:text-text-primary'
+                          }`}
+                        >
+                          {stage.title}
+                        </span>
+                        <span
+                          className={`col-start-2 grid transition-all duration-200 ${
+                            selected
+                              ? 'grid-rows-[1fr] opacity-100'
+                              : 'grid-rows-[0fr] opacity-0'
+                          }`}
                           aria-hidden={!selected}
                         >
-                          <span className="lp-step-summary">{stage.summary}</span>
+                          <span className="overflow-hidden text-base text-text-secondary pt-1">
+                            {stage.summary}
+                          </span>
                         </span>
                       </button>
                     );
@@ -398,23 +480,38 @@ export const LandingPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <div className="lp-pipeline-stage">
+                  <div className="grid rounded-lg bg-surface border border-border-subtle">
                     {PIPELINE_STAGES.map((stage) => {
                       const isActive = stage.id === activeStage.id;
                       return (
                         <div
                           key={stage.id}
-                          className={`lp-pipeline-panel ${isActive ? 'is-active' : ''}`}
+                          className={`col-start-1 row-start-1 p-6 sm:p-9 flex flex-col transition-opacity duration-200 ${
+                            isActive
+                              ? 'opacity-100 visible pointer-events-auto'
+                              : 'opacity-0 invisible pointer-events-none'
+                          }`}
                           role="tabpanel"
                           aria-hidden={!isActive}
                         >
-                          <h3 className="lp-panel-heading">{stage.heading}</h3>
-                          <p className="lp-panel-body">{stage.description}</p>
-                          <ul className="lp-detail-list">
+                          <h3 className="text-base font-semibold text-text-primary m-0 mb-3">
+                            {stage.heading}
+                          </h3>
+                          <p className="text-base text-text-secondary m-0 mb-6 max-w-[56ch]">
+                            {stage.description}
+                          </p>
+                          <ul className="list-none m-0 mt-auto p-0 border-t border-border-subtle">
                             {stage.details.map((detail) => (
-                              <li key={detail.label} className="lp-detail-item">
-                                <span className="lp-detail-label">{detail.label}</span>
-                                <span className="lp-detail-value">{detail.value}</span>
+                              <li
+                                key={detail.label}
+                                className="flex justify-between gap-6 py-3.5 border-b border-border-subtle text-base"
+                              >
+                                <span className="text-text-secondary">
+                                  {detail.label}
+                                </span>
+                                <span className="text-text-primary font-medium text-right tabular-nums">
+                                  {detail.value}
+                                </span>
                               </li>
                             ))}
                           </ul>
@@ -422,13 +519,13 @@ export const LandingPage: React.FC = () => {
                       );
                     })}
                   </div>
-                  <p className="lp-under-hood">
+                  <p className="text-sm text-text-tertiary mt-4 m-0">
                     Under the hood: Cloud Run L4 GPUs, Supabase Realtime,{' '}
                     <a
                       href={SITE_CONFIG.githubRepoUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="lp-inline-link"
+                      className={INLINE_LINK}
                     >
                       open source on GitHub
                     </a>
@@ -440,21 +537,31 @@ export const LandingPage: React.FC = () => {
           </section>
 
           {/* Multimodal intelligence spread */}
-          <section id="capabilities" className="lp-section">
-            <div className="lp-container lp-reveal">
-              <h2 className="lp-h2">
+          <section
+            id="capabilities"
+            className="py-16 sm:py-24 border-t border-border-subtle scroll-mt-[72px]"
+          >
+            <div className="w-full max-w-page mx-auto px-5 sm:px-10 lp-reveal">
+              <h2 className="font-serif text-[clamp(1.875rem,3.2vw,2.5rem)] font-medium leading-[1.08] tracking-[-0.028em] text-text-primary m-0 [text-wrap:balance]">
                 Find any moment by what was said, shown or heard.
               </h2>
-              <p className="lp-section-lead">
+              <p className="text-base text-text-secondary max-w-[58ch] mt-4 m-0">
                 Face detection, scene indexing, and sound cues run alongside
                 speech recognition so you can search every layer of a recording.
               </p>
 
-              <div className="lp-capability-list">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 mt-11">
                 {MULTIMODAL_CAPABILITIES.map((cap) => (
-                  <div key={cap.title} className="lp-capability-item">
-                    <h3 className="lp-capability-title">{cap.title}</h3>
-                    <p className="lp-capability-desc">{cap.description}</p>
+                  <div
+                    key={cap.title}
+                    className="pt-4 border-t border-border-default"
+                  >
+                    <h3 className="text-base font-semibold text-text-primary m-0 mb-2">
+                      {cap.title}
+                    </h3>
+                    <p className="text-sm leading-relaxed text-text-secondary m-0">
+                      {cap.description}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -462,10 +569,15 @@ export const LandingPage: React.FC = () => {
           </section>
 
           {/* Agentic multimodal retrieval storytelling */}
-          <section id="retrieval" className="lp-section">
-            <div className="lp-container lp-reveal">
-              <h2 className="lp-h2">It knows where to look.</h2>
-              <p className="lp-section-lead">
+          <section
+            id="retrieval"
+            className="py-16 sm:py-24 border-t border-border-subtle scroll-mt-[72px]"
+          >
+            <div className="w-full max-w-page mx-auto px-5 sm:px-10 lp-reveal">
+              <h2 className="font-serif text-[clamp(1.875rem,3.2vw,2.5rem)] font-medium leading-[1.08] tracking-[-0.028em] text-text-primary m-0 [text-wrap:balance]">
+                It knows where to look.
+              </h2>
+              <p className="text-base text-text-secondary max-w-[58ch] mt-4 m-0">
                 Some answers are spoken. Others are hidden in a frame, a silent
                 moment, or the wider story. The AI knows when to look further.
               </p>
@@ -475,23 +587,35 @@ export const LandingPage: React.FC = () => {
           </section>
 
           {/* AI model provider band */}
-          <section id="models" className="lp-section">
-            <div className="lp-container lp-reveal">
-              <h2 className="lp-h2">Choose the AI that answers your questions.</h2>
-              <p className="lp-section-lead">
+          <section
+            id="models"
+            className="py-16 sm:py-24 border-t border-border-subtle scroll-mt-[72px]"
+          >
+            <div className="w-full max-w-page mx-auto px-5 sm:px-10 lp-reveal">
+              <h2 className="font-serif text-[clamp(1.875rem,3.2vw,2.5rem)] font-medium leading-[1.08] tracking-[-0.028em] text-text-primary m-0 [text-wrap:balance]">
+                Choose the AI that answers your questions.
+              </h2>
+              <p className="text-base text-text-secondary max-w-[58ch] mt-4 m-0">
                 Works right away with Grok, no setup needed. Prefer another
                 model? Add your own key for Anthropic, OpenAI, Groq, or
                 DeepSeek, or run it locally with Ollama.
               </p>
 
-              <div className="lp-providers-grid">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border border-border-subtle rounded-lg bg-surface overflow-hidden mt-10 divide-x divide-y lg:divide-y-0 divide-border-subtle">
                 {LLM_PROVIDERS.map((provider) => (
-                  <div key={provider.id} className="lp-provider-cell">
-                    <span className="lp-provider-logo-wrap">
-                      <ProviderLogo id={provider.id} className="lp-provider-logo" />
+                  <div
+                    key={provider.id}
+                    className="group p-5 flex flex-col gap-1 transition-colors hover:bg-base"
+                  >
+                    <span className="inline-flex items-center justify-center w-[34px] h-[34px] rounded-sm border border-border-subtle bg-base text-text-primary mb-3 transition-colors group-hover:border-accent-border group-hover:text-accent">
+                      <ProviderLogo id={provider.id} className="w-[18px] h-[18px] block" />
                     </span>
-                    <span className="lp-provider-name">{provider.name}</span>
-                    <span className="lp-provider-role">{provider.role}</span>
+                    <span className="text-base font-semibold text-text-primary">
+                      {provider.name}
+                    </span>
+                    <span className="text-sm text-text-secondary">
+                      {provider.role}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -499,40 +623,57 @@ export const LandingPage: React.FC = () => {
           </section>
 
           {/* FAQ accordion */}
-          <section id="faq" className="lp-section">
-            <div className="lp-container lp-reveal">
-              <h2 className="lp-h2">Frequently asked questions.</h2>
-              <p className="lp-section-lead">
+          <section
+            id="faq"
+            className="py-16 sm:py-24 border-t border-border-subtle scroll-mt-[72px]"
+          >
+            <div className="w-full max-w-page mx-auto px-5 sm:px-10 lp-reveal">
+              <h2 className="font-serif text-[clamp(1.875rem,3.2vw,2.5rem)] font-medium leading-[1.08] tracking-[-0.028em] text-text-primary m-0 [text-wrap:balance]">
+                Frequently asked questions.
+              </h2>
+              <p className="text-base text-text-secondary max-w-[58ch] mt-4 m-0">
                 Cost, privacy, file limits, and self-hosting details.
               </p>
 
-              <div className="lp-faq-list">
+              <div className="mt-10 border-t border-border-subtle max-w-[780px]">
                 {FAQ_ITEMS.map((item) => {
                   const isOpen = openFaqId === item.id;
                   const panelId = `faq-panel-${item.id}`;
                   return (
-                    <div key={item.id} className="lp-faq-item">
+                    <div key={item.id} className="border-b border-border-subtle">
                       <button
                         type="button"
-                        className="lp-faq-trigger"
+                        className="flex items-center justify-between gap-5 w-full py-5 bg-transparent text-text-primary text-base font-semibold text-left cursor-pointer transition-colors hover:text-accent"
                         aria-expanded={isOpen}
                         aria-controls={panelId}
                         onClick={() =>
                           setOpenFaqId((prev) => (prev === item.id ? null : item.id))
                         }
                       >
-                        <span className="lp-faq-question">{item.question}</span>
+                        <span className="flex-1">{item.question}</span>
                         <ChevronDownIcon
-                          className={`lp-faq-chevron ${isOpen ? 'is-open' : ''}`}
+                          className={`w-[18px] h-[18px] shrink-0 transition-transform duration-200 ${
+                            isOpen ? 'rotate-180 text-accent' : 'text-text-tertiary'
+                          }`}
                           aria-hidden="true"
                         />
                       </button>
                       <div
                         id={panelId}
-                        className={`lp-faq-answer-wrap ${isOpen ? 'is-open' : ''}`}
+                        className={`grid transition-all duration-200 ${
+                          isOpen
+                            ? 'grid-rows-[1fr] opacity-100'
+                            : 'grid-rows-[0fr] opacity-0'
+                        }`}
                         aria-hidden={!isOpen}
                       >
-                        <p className="lp-faq-answer">{item.answer}</p>
+                        <p
+                          className={`overflow-hidden text-base leading-relaxed text-text-secondary m-0 max-w-[64ch] ${
+                            isOpen ? 'pb-5' : 'pb-0'
+                          }`}
+                        >
+                          {item.answer}
+                        </p>
                       </div>
                     </div>
                   );
@@ -542,19 +683,27 @@ export const LandingPage: React.FC = () => {
           </section>
 
           {/* Closing CTA */}
-          <section className="lp-closing">
-            <div className="lp-container lp-reveal">
-              <h2 className="lp-h2">Upload your first video.</h2>
-              <p className="lp-closing-lead">
+          <section className="text-center py-20 sm:py-28 border-t border-border-subtle">
+            <div className="w-full max-w-page mx-auto px-5 sm:px-10 lp-reveal">
+              <h2 className="font-serif text-[clamp(1.875rem,3.2vw,2.5rem)] font-medium leading-[1.08] tracking-[-0.028em] text-text-primary m-0 [text-wrap:balance]">
+                Upload your first video.
+              </h2>
+              <p className="text-base text-text-secondary max-w-[48ch] mx-auto mt-4 mb-8">
                 Transcribe a recording, separate speakers, and export SRT or
                 WebVTT subtitles — or explore the Apollo 11 demo first.
               </p>
-              <div className="lp-hero-cta-row">
-                <Link to={primaryCtaTo} className="lp-cta">
+              <div className="inline-flex flex-wrap items-center justify-center gap-x-6 gap-y-3">
+                <Link to={primaryCtaTo} className={`${CTA_BASE} h-11 px-5`}>
                   <span>{primaryCtaLabel}</span>
-                  <ArrowRightIcon className="lp-cta-arrow" aria-hidden="true" />
+                  <ArrowRightIcon
+                    className="w-[15px] h-[15px] shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
                 </Link>
-                <Link to="/demo" className="lp-secondary-link">
+                <Link
+                  to="/demo"
+                  className="text-sm font-medium text-text-secondary hover:text-accent py-2 px-1 transition-colors"
+                >
                   Explore the Apollo 11 demo →
                 </Link>
               </div>
@@ -564,17 +713,19 @@ export const LandingPage: React.FC = () => {
       </div>
 
       {/* 4-column footer + sign-off */}
-      <footer className="lp-footer">
-        <div className="lp-container">
-          <div className="lp-footer-grid">
-            <div className="lp-footer-col">
-              <h3 className="lp-footer-heading">Product</h3>
-              <ul className="lp-footer-list">
+      <footer className="border-t border-border-subtle pt-14 pb-10">
+        <div className="w-full max-w-page mx-auto px-5 sm:px-10">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-8 pb-10 border-b border-border-subtle">
+            <div className="flex flex-col gap-3">
+              <h3 className="text-sm font-semibold text-text-primary m-0">
+                Product
+              </h3>
+              <ul className="list-none m-0 p-0 flex flex-col gap-2">
                 <li>
                   <a
                     href="#workflow"
                     onClick={(e) => handleSectionLinkClick(e, 'workflow')}
-                    className="lp-footer-link"
+                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
                   >
                     How it works
                   </a>
@@ -583,7 +734,7 @@ export const LandingPage: React.FC = () => {
                   <a
                     href="#capabilities"
                     onClick={(e) => handleSectionLinkClick(e, 'capabilities')}
-                    className="lp-footer-link"
+                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
                   >
                     Features
                   </a>
@@ -592,28 +743,33 @@ export const LandingPage: React.FC = () => {
                   <a
                     href="#faq"
                     onClick={(e) => handleSectionLinkClick(e, 'faq')}
-                    className="lp-footer-link"
+                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
                   >
                     FAQ
                   </a>
                 </li>
                 <li>
-                  <Link to="/demo" className="lp-footer-link">
+                  <Link
+                    to="/demo"
+                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
+                  >
                     Apollo 11 demo
                   </Link>
                 </li>
               </ul>
             </div>
 
-            <div className="lp-footer-col">
-              <h3 className="lp-footer-heading">Open source</h3>
-              <ul className="lp-footer-list">
+            <div className="flex flex-col gap-3">
+              <h3 className="text-sm font-semibold text-text-primary m-0">
+                Open source
+              </h3>
+              <ul className="list-none m-0 p-0 flex flex-col gap-2">
                 <li>
                   <a
                     href={SITE_CONFIG.githubRepoUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="lp-footer-link"
+                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
                   >
                     GitHub repo
                   </a>
@@ -623,7 +779,7 @@ export const LandingPage: React.FC = () => {
                     href={SITE_CONFIG.selfHostingGuideUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="lp-footer-link"
+                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
                   >
                     Self-hosting guide
                   </a>
@@ -633,7 +789,7 @@ export const LandingPage: React.FC = () => {
                     href={SITE_CONFIG.reportIssueUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="lp-footer-link"
+                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
                   >
                     Report an issue
                   </a>
@@ -641,15 +797,17 @@ export const LandingPage: React.FC = () => {
               </ul>
             </div>
 
-            <div className="lp-footer-col">
-              <h3 className="lp-footer-heading">Built by</h3>
-              <ul className="lp-footer-list">
+            <div className="flex flex-col gap-3">
+              <h3 className="text-sm font-semibold text-text-primary m-0">
+                Built by
+              </h3>
+              <ul className="list-none m-0 p-0 flex flex-col gap-2">
                 <li>
                   <a
                     href={SITE_CONFIG.authorSiteUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="lp-footer-link"
+                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
                   >
                     ugurertas.nl
                   </a>
@@ -659,7 +817,7 @@ export const LandingPage: React.FC = () => {
                     href={SITE_CONFIG.linkedinUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="lp-footer-link"
+                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
                   >
                     LinkedIn
                   </a>
@@ -667,7 +825,7 @@ export const LandingPage: React.FC = () => {
                 <li>
                   <a
                     href={`mailto:${SITE_CONFIG.contactEmail}`}
-                    className="lp-footer-link"
+                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
                   >
                     Contact
                   </a>
@@ -675,16 +833,24 @@ export const LandingPage: React.FC = () => {
               </ul>
             </div>
 
-            <div className="lp-footer-col">
-              <h3 className="lp-footer-heading">Legal</h3>
-              <ul className="lp-footer-list">
+            <div className="flex flex-col gap-3">
+              <h3 className="text-sm font-semibold text-text-primary m-0">
+                Legal
+              </h3>
+              <ul className="list-none m-0 p-0 flex flex-col gap-2">
                 <li>
-                  <Link to="/privacy" className="lp-footer-link">
+                  <Link
+                    to="/privacy"
+                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
+                  >
                     Privacy policy
                   </Link>
                 </li>
                 <li>
-                  <Link to="/terms" className="lp-footer-link">
+                  <Link
+                    to="/terms"
+                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
+                  >
                     Terms
                   </Link>
                 </li>
@@ -692,25 +858,28 @@ export const LandingPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="lp-footer-signoff">
-            <Link to="/" className="lp-brand">
+          <div className="flex flex-wrap items-center justify-between gap-5 pt-7">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-2 text-text-primary text-lg font-bold tracking-[-0.025em] whitespace-nowrap"
+            >
               <img
                 src="/subtitle-icon.svg?v=5"
                 alt=""
                 aria-hidden="true"
-                className="lp-brand-icon lp-brand-icon--footer"
+                className="w-[26px] h-[26px] rounded-[7px] block"
                 width={26}
                 height={26}
               />
               <span>AI Subs</span>
             </Link>
-            <p className="lp-footer-note">
+            <p className="text-sm text-text-tertiary m-0">
               Built in Rotterdam by Ugur Ertas ·{' '}
               <a
                 href={SITE_CONFIG.githubRepoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="lp-inline-link"
+                className={INLINE_LINK}
               >
                 Open source on GitHub
               </a>{' '}
