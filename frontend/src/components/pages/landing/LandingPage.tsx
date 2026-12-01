@@ -174,12 +174,12 @@ export const LandingPage: React.FC = () => {
             <div className="lp-container">
               <div className="lp-hero-copy">
                 <h1 className="lp-h1 lp-hero-enter">
-                  Every word, voice, and frame, searchable.
+                  Video that remembers everything.
                 </h1>
                 <p className="lp-hero-lead lp-hero-enter lp-hero-enter--delay-1">
-                  Transcribe long-form video on dedicated GPUs, identify every
-                  speaker, and ask grounded questions with instant timestamp
-                  citations.
+                  Who spoke, what appeared on screen, and when the room laughed.
+                  Upload once, then search or ask anything with clickable
+                  timestamps.
                 </p>
                 <Link
                   to={primaryCtaTo}
@@ -199,11 +199,12 @@ export const LandingPage: React.FC = () => {
           <section id="workflow" className="lp-section">
             <div className="lp-container lp-reveal">
               <h2 className="lp-h2">
-                From raw footage to a searchable archive.
+                How a job runs.
               </h2>
               <p className="lp-section-lead">
-                Heavy inference runs on isolated Cloud Run L4 GPUs while your
-                library stays fast, resumable, and synced in real time.
+                Cloud Run L4 GPUs handle transcription, diarization, and
+                indexing. Supabase pushes progress updates to your browser as
+                each chunk finishes.
               </p>
 
               <div className="lp-pipeline-grid">
@@ -266,11 +267,13 @@ export const LandingPage: React.FC = () => {
           {/* Multimodal intelligence spread */}
           <section id="capabilities" className="lp-section">
             <div className="lp-container lp-reveal">
-              <h2 className="lp-h2">See beyond the spoken track.</h2>
+              <h2 className="lp-h2">
+                Index what appears on screen and in the audio.
+              </h2>
               <p className="lp-section-lead">
-                Dialogue is only half the recording. AI Subs indexes faces,
-                visual frames, and non-speech audio cues so your questions stay
-                grounded in the full video.
+                AI Subs runs face detection, frame captioning, and acoustic
+                tagging alongside speech recognition so chat answers cover
+                visuals and sound.
               </p>
 
               <div className="lp-multimodal-grid">
@@ -283,8 +286,8 @@ export const LandingPage: React.FC = () => {
                     loading="lazy"
                   />
                   <figcaption className="lp-editorial-caption">
-                    Built for editors, journalists, and podcast producers
-                    working across long interviews and multi-speaker shoots.
+                    Used for multi-hour interviews, panel recordings, and
+                    documentary edits.
                   </figcaption>
                 </figure>
 
@@ -303,11 +306,11 @@ export const LandingPage: React.FC = () => {
           {/* Bring your own model band */}
           <section id="models" className="lp-section">
             <div className="lp-container lp-reveal">
-              <h2 className="lp-h2">Run chat on the model you trust.</h2>
+              <h2 className="lp-h2">Bring your own LLM provider.</h2>
               <p className="lp-section-lead">
-                Connect your own encrypted API key for cloud providers or point
-                to a local Ollama instance. Switch models per workflow without
-                re-processing your transcripts.
+                Add your own API key, stored encrypted per user, or connect a
+                local Ollama server. You can change chat models without
+                re-transcribing the video.
               </p>
 
               <div className="lp-providers-grid">
@@ -325,11 +328,11 @@ export const LandingPage: React.FC = () => {
           <section className="lp-closing">
             <div className="lp-container lp-reveal">
               <h2 className="lp-h2">
-                Turn hours of footage into answers in minutes.
+                Upload your first video.
               </h2>
               <p className="lp-closing-lead">
-                Create an account to upload your first file, explore speaker
-                diarization, and export clean subtitles.
+                Create an account to transcribe a file, tag speakers, and
+                download SRT or WebVTT subtitles.
               </p>
               <Link to={primaryCtaTo} className="lp-cta">
                 {isAuthenticated ? 'Open studio' : 'Create an account'}
