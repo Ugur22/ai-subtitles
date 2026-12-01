@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { animated, useSpring } from 'react-spring';
-import { MoonIcon, SunIcon } from '@heroicons/react/24/outline';
+import { ArrowRightIcon, MoonIcon, SunIcon } from '@heroicons/react/24/outline';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTheme } from '../../../hooks/useTheme';
 import {
@@ -190,12 +190,12 @@ export const LandingPage: React.FC = () => {
           <div className="lp-container lp-header-inner">
             <Link to="/" className="lp-brand">
               <img
-                src="/subtitle-icon.svg?v=3"
+                src="/subtitle-icon.svg?v=5"
                 alt=""
                 aria-hidden="true"
                 className="lp-brand-icon"
-                width={28}
-                height={28}
+                width={32}
+                height={32}
               />
               <span>AI Subs</span>
             </Link>
@@ -262,7 +262,8 @@ export const LandingPage: React.FC = () => {
                   to={primaryCtaTo}
                   className="lp-cta lp-hero-enter lp-hero-enter--delay-2"
                 >
-                  {primaryCtaLabel}
+                  <span>{primaryCtaLabel}</span>
+                  <ArrowRightIcon className="lp-cta-arrow" aria-hidden="true" />
                 </Link>
               </div>
 
@@ -425,7 +426,10 @@ export const LandingPage: React.FC = () => {
                 download SRT or WebVTT subtitles.
               </p>
               <Link to={primaryCtaTo} className="lp-cta">
-                {isAuthenticated ? 'Open studio' : 'Create an account'}
+                <span>
+                  {isAuthenticated ? 'Open studio' : 'Create an account'}
+                </span>
+                <ArrowRightIcon className="lp-cta-arrow" aria-hidden="true" />
               </Link>
             </div>
           </section>
@@ -437,12 +441,12 @@ export const LandingPage: React.FC = () => {
         <div className="lp-container lp-footer-inner">
           <Link to="/" className="lp-brand">
             <img
-              src="/subtitle-icon.svg?v=3"
+              src="/subtitle-icon.svg?v=5"
               alt=""
               aria-hidden="true"
-              className="lp-brand-icon"
-              width={24}
-              height={24}
+              className="lp-brand-icon lp-brand-icon--footer"
+              width={26}
+              height={26}
             />
             <span>AI Subs</span>
           </Link>

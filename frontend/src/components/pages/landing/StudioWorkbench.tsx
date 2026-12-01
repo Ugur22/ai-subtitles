@@ -174,9 +174,10 @@ export const StudioWorkbench: React.FC = () => {
         <div className="lp-cinema">
           <div className="lp-frame-wrap">
             <img
+              key={activeSegment.imageSrc}
               src={activeSegment.imageSrc}
               alt={activeSegment.imageAlt}
-              className="lp-frame-img"
+              className="lp-frame-img lp-frame-fade"
               width={1280}
               height={720}
             />
