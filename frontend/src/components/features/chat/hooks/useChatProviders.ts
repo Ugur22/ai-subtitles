@@ -2,9 +2,18 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getProviderModels, getProviders, type ProviderModels } from "../../../../services/llm";
 import { queryKeys } from "../../../../lib/queryKeys";
-import type { ReasoningEffort } from "../types";
+import type { PlannerMode, ReasoningEffort } from "../types";
 
 const modelStorageKey = (provider: string) => `chat-model:${provider}`;
+const PLANNER_MODE_STORAGE_KEY = "chat-planner-mode";
+
+const readSavedPlannerMode = (): PlannerMode => {
+  try {
+    return localStorage.getItem(PLANNER_MODE_STORAGE_KEY) === "same" ? "same" : "auto";
+  } catch {
+    return "auto";
+  }
+};
 
 const readSavedModel = (provider: string): string | null => {
   try {
@@ -52,6 +61,7 @@ export function useChatProviders() {
   const selectedModel = listing ? pickModel(listing, modelChoices[selectedProvider] ?? savedModel) : "";
 
   const [effortChoices, setEffortChoices] = useState<Record<string, ReasoningEffort>>({});
+  const [plannerMode, setPlannerModeState] = useState<PlannerMode>(() => readSavedPlannerMode());
   const effortKey = `${selectedProvider}:${selectedModel}`;
   const effortOptions = reasoningEfforts[selectedModel] ?? [];
   const chosenEffort = effortChoices[effortKey];
@@ -77,6 +87,15 @@ export function useChatProviders() {
     });
   };
 
+  const selectPlannerMode = (mode: PlannerMode) => {
+    setPlannerModeState(mode);
+    try {
+      localStorage.setItem(PLANNER_MODE_STORAGE_KEY, mode);
+    } catch {
+      /* storage unavailable */
+    }
+  };
+
   return {
     providers,
     loadingProviders: providersQuery.isPending,
@@ -92,6 +111,8 @@ export function useChatProviders() {
     effortOptions,
     selectedEffort,
     selectEffort,
+    plannerMode,
+    selectPlannerMode,
   };
 }
 

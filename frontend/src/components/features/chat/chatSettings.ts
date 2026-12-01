@@ -1,4 +1,9 @@
-import type { ReasoningEffort } from "./types";
+import type { PlannerMode, ReasoningEffort } from "./types";
+
+export const PLANNER_MODE_LABELS: Record<PlannerMode, string> = {
+  auto: "Auto · fast model",
+  same: "Same as answer model",
+};
 
 export const EFFORT_LABELS: Record<ReasoningEffort, string> = {
   low: "Low · faster",

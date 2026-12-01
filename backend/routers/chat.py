@@ -536,11 +536,14 @@ async def chat_with_video_stream(request: Request, chat_request: ChatRequest) ->
             async for event in stream_answer(prepared, provider_name):
                 yield _sse(event)
 
-            yield _sse({
+            done_event = {
                 "type": "done",
                 "provider_used": provider_name or llm_manager.default_provider,
-                "video_hash": chat_request.video_hash
-            })
+                "video_hash": chat_request.video_hash,
+            }
+            if prepared and prepared.planner_model:
+                done_event["planner_model"] = prepared.planner_model
+            yield _sse(done_event)
             _meter_chat_message(_stream_user_id, "chat/stream")
 
         except ChatPipelineError as e:

@@ -1,6 +1,14 @@
-import { EFFORT_LABELS, FIELD_LABEL_CLASS, FIELD_WIDTH_CLASS, PROVIDER_LABELS, VISION_SUPPORTED_PROVIDERS } from "./chatSettings";
+import {
+  EFFORT_LABELS,
+  FIELD_LABEL_CLASS,
+  FIELD_WIDTH_CLASS,
+  PLANNER_MODE_LABELS,
+  PROVIDER_LABELS,
+  VISION_SUPPORTED_PROVIDERS,
+} from "./chatSettings";
 import { SelectChevron, Spinner } from "./controls";
 import type { ChatProvidersState } from "./hooks/useChatProviders";
+import type { PlannerMode } from "./types";
 
 interface ChatSettingsPanelProps {
   chatProviders: ChatProvidersState;
@@ -33,6 +41,8 @@ export const ChatSettingsPanel: React.FC<ChatSettingsPanelProps> = ({
     effortOptions,
     selectedEffort,
     selectEffort,
+    plannerMode,
+    selectPlannerMode,
   } = chatProviders;
 
   return (
@@ -156,6 +166,27 @@ export const ChatSettingsPanel: React.FC<ChatSettingsPanelProps> = ({
                 {effortOptions.map((effort) => (
                   <option key={effort} value={effort}>{EFFORT_LABELS[effort]}</option>
                 ))}
+              </select>
+              <SelectChevron />
+            </div>
+          </>
+        )}
+
+        {providersLoaded && (
+          <>
+            <label htmlFor="chat-planner" className={FIELD_LABEL_CLASS} style={{ color: "var(--text-secondary)" }}>
+              Planner
+            </label>
+            <div className="relative min-w-0">
+              <select
+                id="chat-planner"
+                value={plannerMode}
+                onChange={(event) => selectPlannerMode(event.target.value as PlannerMode)}
+                className={`input-base appearance-none text-xs pl-2.5 pr-8 py-1.5 cursor-pointer font-medium ${FIELD_WIDTH_CLASS}`}
+                title="Auto uses a faster, lower-cost sibling model for the agentic lookup loop."
+              >
+                <option value="auto">{PLANNER_MODE_LABELS.auto}</option>
+                <option value="same">{PLANNER_MODE_LABELS.same}</option>
               </select>
               <SelectChevron />
             </div>

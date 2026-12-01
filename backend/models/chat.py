@@ -3,7 +3,7 @@ Chat and RAG Pydantic models
 """
 from typing import List, Literal, Optional, Dict, Any
 from pydantic import BaseModel, Field
-from services.model_catalog import ReasoningEffort
+from services.model_catalog import PlannerMode, ReasoningEffort
 
 
 class IndexVideoRequest(BaseModel):
@@ -51,6 +51,19 @@ class ChatRequest(BaseModel):
         description="Model ID for the chosen provider (defaults to the provider's configured model)",
     )
     reasoning_effort: Optional[ReasoningEffort] = None
+    planner_mode: Optional[PlannerMode] = Field(
+        "auto",
+        description="Planner routing mode for the agentic tool loop: 'auto' (fast sibling model), 'same' (use answering model), or 'custom'.",
+    )
+    planner_provider: Optional[str] = Field(
+        None,
+        description="Optional override provider for the agentic planner when planner_mode='custom'.",
+    )
+    planner_model: Optional[str] = Field(
+        None,
+        pattern=r"^[A-Za-z0-9._:/-]{1,100}$",
+        description="Optional override model ID for the agentic planner when planner_mode='custom'.",
+    )
     n_results: Optional[int] = Field(8, description="Number of context chunks to retrieve")
     include_visuals: Optional[bool] = Field(False, description="Include visual analysis from video screenshots (requires vision-capable model)")
     n_images: Optional[int] = Field(6, description="Number of relevant images to include when include_visuals=True")
