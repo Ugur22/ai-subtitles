@@ -1123,42 +1123,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Multimodal spread (image + hairline 2x2 matrix) */
-.lp-multimodal-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: clamp(2rem, 5vw, 4rem);
-  margin-top: 3rem;
-  align-items: start;
-}
-
-.lp-editorial-figure {
-  margin: 0;
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  background-color: var(--bg-subtle);
-}
-
-.lp-editorial-figure img {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  display: block;
-}
-
-.lp-editorial-caption {
-  padding: 0.875rem 1.125rem;
-  font-size: var(--lp-sm);
-  color: var(--text-secondary);
-  border-top: 1px solid var(--border-subtle);
-  background-color: var(--bg-surface);
-}
-
+/* Multimodal capabilities (clean 4-column typographic band) */
 .lp-capability-list {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2rem 2.25rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2rem clamp(1.5rem, 3vw, 2.25rem);
+  margin-top: 2.75rem;
 }
 
 .lp-capability-item {
@@ -1174,30 +1144,550 @@
 }
 
 .lp-capability-desc {
-  font-size: var(--lp-body);
+  font-size: var(--lp-sm);
+  line-height: 1.6;
   color: var(--text-secondary);
   margin: 0;
+}
+
+/* ─── Agentic Multimodal Retrieval Showcase (.lp-rag-*) ────────────────────── */
+.lp-rag-wrap {
+  margin-top: 3rem;
+}
+
+.lp-rag-card {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  background-color: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  padding: clamp(1.375rem, 3vw, 2.25rem);
+}
+
+.lp-rag-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.lp-rag-eyebrow-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.lp-rag-eyebrow {
+  font-size: var(--lp-sm);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.lp-rag-meta {
+  font-size: var(--lp-sm);
+  color: var(--text-tertiary);
+}
+
+.lp-rag-questions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.lp-rag-q-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.45rem 0.875rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-base);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--lp-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    color 160ms var(--ease-out);
+}
+
+.lp-rag-q-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-default);
+  background-color: var(--bg-subtle);
+}
+
+.lp-rag-q-btn[aria-selected='true'] {
+  background-color: var(--accent-dim);
+  border-color: var(--accent-border);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.lp-rag-active-prompt {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding-top: 0.5rem;
+  padding-bottom: 1.125rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lp-rag-prompt-text {
+  font-size: clamp(1.125rem, 1.8vw, 1.375rem);
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.lp-rag-strategy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: var(--lp-sm);
+  font-weight: 500;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+/* 3-frame documentary filmstrip */
+.lp-rag-filmstrip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.875rem;
+  margin-top: 1.375rem;
+}
+
+.lp-rag-frame-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity 220ms var(--ease-out);
+}
+
+.lp-rag-frame-btn.is-dimmed {
+  opacity: 0.45;
+}
+
+.lp-rag-frame-btn.is-dimmed:hover {
+  opacity: 0.85;
+}
+
+.lp-rag-thumb-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1.5px solid var(--border-subtle);
+  background-color: var(--bg-subtle);
+  transition:
+    border-color 220ms var(--ease-out),
+    box-shadow 220ms var(--ease-out);
+}
+
+.lp-rag-frame-btn.is-inspected .lp-rag-thumb-wrap,
+.lp-rag-frame-btn.is-focused .lp-rag-thumb-wrap {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-dim);
+}
+
+.lp-rag-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 320ms var(--ease-out);
+}
+
+.lp-rag-frame-badge {
+  position: absolute;
+  left: 0.5rem;
+  bottom: 0.5rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--radius-xs);
+  background-color: rgba(20, 20, 24, 0.78);
+  color: #FAF9F6;
+  font-size: var(--lp-sm);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.lp-rag-frame-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.lp-rag-frame-time {
+  font-size: var(--lp-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.lp-rag-frame-btn.is-inspected .lp-rag-frame-time,
+.lp-rag-frame-btn.is-focused .lp-rag-frame-time {
+  color: var(--accent);
+}
+
+.lp-rag-frame-label {
+  font-size: var(--lp-sm);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Audio waveform & silent-gap inspection window */
+.lp-rag-timeline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 0.625rem;
+  height: 92px;
+  margin-top: 1.25rem;
+}
+
+.lp-rag-wave-segment {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  height: 100%;
+  padding: 0.5rem 0.625rem;
+  border-radius: var(--radius-md);
+  border: 1.5px solid transparent;
+  transition:
+    background-color 240ms var(--ease-out),
+    border-color 240ms var(--ease-out);
+}
+
+.lp-rag-wave-segment.is-focused-window {
+  background-color: var(--accent-dim);
+  border-color: var(--accent-border);
+}
+
+.lp-rag-wave-bars {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 28px;
+}
+
+.lp-rag-bar {
+  flex: 1 1 3px;
+  max-width: 4px;
+  border-radius: 999px;
+  background-color: var(--border-default);
+  transition: background-color 240ms var(--ease-out);
+}
+
+.lp-rag-bar.is-active {
+  background-color: color-mix(in srgb, var(--text-tertiary) 68%, transparent);
+}
+
+.lp-rag-bar.is-accent {
+  background-color: var(--accent);
+}
+
+.lp-rag-gap-window {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  height: 100%;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-md);
+  border: 1.5px dashed var(--accent-border);
+  background-color: color-mix(in srgb, var(--accent) 4%, transparent);
+  transition:
+    border-color 260ms var(--ease-out),
+    background-color 260ms var(--ease-out);
+}
+
+.lp-rag-gap-window.is-highlighted {
+  border-color: var(--accent);
+  background-color: var(--accent-dim);
+}
+
+.lp-rag-gap-line {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  flex: 1 1 auto;
+}
+
+.lp-rag-gap-dots {
+  width: 100%;
+  border-top: 2px dotted var(--accent);
+  opacity: 0.75;
+}
+
+.lp-rag-gap-caption {
+  font-size: var(--lp-sm);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+/* Focused frame caption/dialogue bar */
+.lp-rag-frame-note {
+  display: flex;
+  align-items: baseline;
+  gap: 0.625rem;
+  margin-top: 0.875rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+  font-size: var(--lp-sm);
+  color: var(--text-secondary);
+}
+
+.lp-rag-note-time {
+  font-weight: 600;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.lp-rag-note-text {
+  line-height: 1.5;
+}
+
+/* Evidence trace list */
+.lp-rag-trace {
+  list-style: none;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.lp-rag-trace-item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-size: var(--lp-sm);
+  color: var(--text-secondary);
+  opacity: 0.36;
+  transform: translateY(3px);
+  transition:
+    opacity 260ms var(--ease-out),
+    transform 260ms var(--ease-out),
+    color 200ms var(--ease-out);
+}
+
+.lp-rag-trace-item.is-reached {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.lp-rag-trace-item.is-current {
+  color: var(--text-primary);
+}
+
+.lp-rag-trace-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.lp-rag-trace-text {
+  flex: 1 1 auto;
+}
+
+.lp-rag-trace-detail {
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+/* Grounded answer block */
+.lp-rag-answer-block {
+  margin-top: 1.375rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border-subtle);
+  opacity: 0.35;
+  transform: translateY(4px);
+  transition:
+    opacity 280ms var(--ease-out),
+    transform 280ms var(--ease-out);
+}
+
+.lp-rag-answer-block.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.lp-rag-answer-text {
+  font-size: var(--lp-body);
+  line-height: 1.6;
+  color: var(--text-primary);
+  margin: 0.5rem 0 0;
+  max-width: 72ch;
+}
+
+.lp-rag-citations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.875rem;
+}
+
+.lp-rag-cite-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.625rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--accent-border);
+  background-color: var(--accent-dim);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: var(--lp-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out);
+}
+
+.lp-rag-cite-pill:hover,
+.lp-rag-cite-pill.is-selected {
+  border-color: var(--accent);
+  background-color: var(--accent-dim2);
+}
+
+/* 3-stage editorial strip below the card */
+.lp-rag-stages {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(1.25rem, 3vw, 2.5rem);
+  margin-top: 2rem;
+}
+
+.lp-rag-stage-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.375rem;
+  padding: 1rem 0 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 180ms var(--ease-out);
+}
+
+.lp-rag-stage-btn:hover {
+  border-top-color: var(--border-default);
+}
+
+.lp-rag-stage-btn.is-active {
+  border-top-color: var(--accent);
+}
+
+.lp-rag-stage-num {
+  font-size: var(--lp-sm);
+  font-weight: 600;
+  color: var(--text-tertiary);
+  transition: color 180ms var(--ease-out);
+}
+
+.lp-rag-stage-btn.is-active .lp-rag-stage-num,
+.lp-rag-stage-btn.is-completed .lp-rag-stage-num {
+  color: var(--accent);
+}
+
+.lp-rag-stage-title {
+  font-size: var(--lp-body);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.lp-rag-stage-desc {
+  font-size: var(--lp-sm);
+  color: var(--text-secondary);
+  line-height: 1.5;
 }
 
 /* Providers band */
 .lp-providers-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  border-top: 1px solid var(--border-subtle);
-  border-bottom: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  overflow: hidden;
   margin-top: 2.5rem;
 }
 
 .lp-provider-cell {
-  padding: 1.375rem 0.75rem;
+  padding: 1.5rem 1.125rem;
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+  transition: background-color 160ms var(--ease-out);
+}
+
+.lp-provider-cell:hover {
+  background-color: var(--bg-base);
 }
 
 .lp-provider-cell:last-child {
   border-right: 0;
+}
+
+.lp-provider-logo-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  margin-bottom: 0.75rem;
+  transition:
+    border-color 160ms var(--ease-out),
+    color 160ms var(--ease-out);
+}
+
+.lp-provider-cell:hover .lp-provider-logo-wrap {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.lp-provider-logo {
+  width: 18px;
+  height: 18px;
+  display: block;
 }
 
 .lp-provider-name {
@@ -1263,9 +1753,12 @@
     border-bottom: 1px solid var(--border-subtle);
   }
 
-  .lp-pipeline-grid,
-  .lp-multimodal-grid {
+  .lp-pipeline-grid {
     grid-template-columns: 1fr;
+  }
+
+  .lp-capability-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .lp-providers-grid {
@@ -1292,6 +1785,33 @@
 
   .lp-capability-list {
     grid-template-columns: 1fr;
+  }
+
+  .lp-rag-filmstrip {
+    grid-template-columns: 1fr;
+  }
+
+  .lp-rag-timeline {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+
+  .lp-rag-gap-window,
+  .lp-rag-wave-segment {
+    height: 76px;
+  }
+
+  .lp-rag-trace-item {
+    flex-wrap: wrap;
+  }
+
+  .lp-rag-trace-detail {
+    margin-left: 1.75rem;
+  }
+
+  .lp-rag-stages {
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
   }
 
   .lp-providers-grid {
@@ -1337,7 +1857,7 @@
 
   .lp-workbench,
   .lp-pipeline-stage,
-  .lp-editorial-figure {
+  .lp-rag-card {
     border-color: var(--border-default);
   }
 }
@@ -1355,7 +1875,6 @@
   .lp-inspector,
   .lp-filter-bar,
   .lp-pipeline-stage,
-  .lp-editorial-caption,
   .lp-section,
   .lp-footer,
   .lp-frame-img,
@@ -1372,6 +1891,20 @@
   .lp-step-tab,
   .lp-step-title,
   .lp-step-summary-wrap,
+  .lp-rag-q-btn,
+  .lp-rag-frame-btn,
+  .lp-rag-thumb-wrap,
+  .lp-rag-thumb,
+  .lp-rag-wave-segment,
+  .lp-rag-bar,
+  .lp-rag-gap-window,
+  .lp-rag-trace-item,
+  .lp-rag-answer-block,
+  .lp-rag-cite-pill,
+  .lp-rag-stage-btn,
+  .lp-rag-stage-num,
+  .lp-provider-cell,
+  .lp-provider-logo-wrap,
   .lp-reveal {
     transition: none !important;
   }

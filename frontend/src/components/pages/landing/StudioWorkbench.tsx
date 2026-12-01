@@ -154,8 +154,8 @@ export const StudioWorkbench: React.FC = () => {
       {/* Top workspace chrome mirroring the real video view */}
       <div className="lp-wb-topbar">
         <div className="lp-wb-file">
-          <span className="lp-wb-filename">studio_documentary_cut.mp4</span>
-          <span className="lp-wb-filemeta lp-tabular">42:38 · FR</span>
+          <span className="lp-wb-filename">apollo_11_mission_control_1969.mp4</span>
+          <span className="lp-wb-filemeta lp-tabular">05:00 · NASA Archive</span>
         </div>
 
         <button
@@ -174,8 +174,8 @@ export const StudioWorkbench: React.FC = () => {
         <div className="lp-cinema">
           <div className="lp-frame-wrap">
             <img
-              src="/landing/documentary-frame.jpg"
-              alt="Two industrial designers examining a brushed-aluminum prototype on a sunlit studio workbench"
+              src={activeSegment.imageSrc}
+              alt={activeSegment.imageAlt}
               className="lp-frame-img"
               width={1280}
               height={720}
@@ -218,7 +218,7 @@ export const StudioWorkbench: React.FC = () => {
               </div>
 
               <span className="lp-cinema-time lp-tabular">
-                {activeSegment.startLabel} / 42:38
+                {activeSegment.startLabel} / 05:00
               </span>
             </div>
 
