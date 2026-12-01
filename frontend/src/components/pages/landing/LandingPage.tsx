@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { animated, useSpring } from 'react-spring';
 import { MoonIcon, SunIcon } from '@heroicons/react/24/outline';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTheme } from '../../../hooks/useTheme';
@@ -22,7 +23,51 @@ export const LandingPage: React.FC = () => {
   const [scrolled, setScrolled] = useState(false);
   const [activeStageId, setActiveStageId] = useState(PIPELINE_STAGES[0].id);
   const [activeSection, setActiveSection] = useState<string | null>(null);
+  const [isThemeTransitioning, setIsThemeTransitioning] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const themeTimerRef = useRef<number | null>(null);
+  const stepRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [stepRail, setStepRail] = useState({ y: 0, height: 0, ready: false });
+
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const measureStepRail = useCallback(() => {
+    const el = stepRefs.current[activeStageId];
+    if (!el) return;
+    setStepRail({
+      y: el.offsetTop + 12,
+      height: Math.max(0, el.offsetHeight - 24),
+      ready: el.offsetHeight > 0,
+    });
+  }, [activeStageId]);
+
+  useLayoutEffect(() => {
+    measureStepRail();
+    window.addEventListener('resize', measureStepRail);
+    const activeEl = stepRefs.current[activeStageId];
+    const observer =
+      activeEl && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(measureStepRail)
+        : null;
+    if (observer && activeEl) {
+      observer.observe(activeEl);
+    }
+    return () => {
+      window.removeEventListener('resize', measureStepRail);
+      observer?.disconnect();
+    };
+  }, [activeStageId, measureStepRail]);
+
+  const stepRailSpring = useSpring({
+    y: stepRail.y,
+    height: stepRail.height,
+    opacity: stepRail.ready ? 1 : 0,
+    immediate: prefersReducedMotion || !stepRail.ready,
+    config: { tension: 360, friction: 38 }, // critically damped (damping ≈ 1.0)
+  });
 
   useEffect(() => {
     const onScroll = () => {
@@ -103,11 +148,40 @@ export const LandingPage: React.FC = () => {
     PIPELINE_STAGES.find((stage) => stage.id === activeStageId) ??
     PIPELINE_STAGES[0];
 
+  useEffect(() => {
+    return () => {
+      if (themeTimerRef.current !== null) {
+        window.clearTimeout(themeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleToggleTheme = () => {
+    if (prefersReducedMotion) {
+      toggleTheme();
+      return;
+    }
+    setIsThemeTransitioning(true);
+    if (themeTimerRef.current !== null) {
+      window.clearTimeout(themeTimerRef.current);
+    }
+    window.requestAnimationFrame(() => {
+      toggleTheme();
+    });
+    themeTimerRef.current = window.setTimeout(() => {
+      setIsThemeTransitioning(false);
+      themeTimerRef.current = null;
+    }, 640);
+  };
+
   const primaryCtaTo = isAuthenticated ? '/' : '/register';
   const primaryCtaLabel = isAuthenticated ? 'Open studio' : 'Start transcribing';
 
   return (
-    <div ref={rootRef} className="lp-root">
+    <div
+      ref={rootRef}
+      className={`lp-root ${isThemeTransitioning ? 'is-theme-transitioning' : ''}`}
+    >
       <div className="lp-hero-wash">
         {/* Single-line borderless header with clean scroll separation */}
         <header className={`lp-header ${scrolled ? 'is-scrolled' : ''}`}>
@@ -140,19 +214,20 @@ export const LandingPage: React.FC = () => {
             <div className="lp-header-actions">
               <button
                 type="button"
-                onClick={toggleTheme}
-                className="lp-theme-btn"
+                onClick={handleToggleTheme}
+                className={`lp-theme-btn ${theme === 'dark' ? 'is-dark' : 'is-light'}`}
                 aria-label={
                   theme === 'dark'
                     ? 'Switch to light theme'
                     : 'Switch to dark theme'
                 }
               >
-                {theme === 'dark' ? (
-                  <SunIcon className="w-[18px] h-[18px]" aria-hidden="true" />
-                ) : (
-                  <MoonIcon className="w-[18px] h-[18px]" aria-hidden="true" />
-                )}
+                <span className="lp-theme-icon lp-theme-icon--sun" aria-hidden="true">
+                  <SunIcon className="w-[18px] h-[18px]" />
+                </span>
+                <span className="lp-theme-icon lp-theme-icon--moon" aria-hidden="true">
+                  <MoonIcon className="w-[18px] h-[18px]" />
+                </span>
               </button>
 
               {!isAuthenticated && (
@@ -213,11 +288,23 @@ export const LandingPage: React.FC = () => {
                   role="tablist"
                   aria-label="Processing pipeline steps"
                 >
+                  <animated.span
+                    className="lp-step-indicator"
+                    aria-hidden="true"
+                    style={{
+                      height: stepRailSpring.height,
+                      opacity: stepRailSpring.opacity,
+                      transform: stepRailSpring.y.to((y) => `translateY(${y}px)`),
+                    }}
+                  />
                   {PIPELINE_STAGES.map((stage) => {
                     const selected = stage.id === activeStage.id;
                     return (
                       <button
                         key={stage.id}
+                        ref={(el) => {
+                          stepRefs.current[stage.id] = el;
+                        }}
                         type="button"
                         role="tab"
                         aria-selected={selected}
@@ -226,11 +313,12 @@ export const LandingPage: React.FC = () => {
                       >
                         <span className="lp-step-num">{stage.stepNumber}</span>
                         <span className="lp-step-title">{stage.title}</span>
-                        {selected && (
-                          <span className="lp-step-summary lp-swap">
-                            {stage.summary}
-                          </span>
-                        )}
+                        <span
+                          className={`lp-step-summary-wrap ${selected ? 'is-open' : ''}`}
+                          aria-hidden={!selected}
+                        >
+                          <span className="lp-step-summary">{stage.summary}</span>
+                        </span>
                       </button>
                     );
                   })}

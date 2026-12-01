@@ -3,11 +3,40 @@ import toast from 'react-hot-toast';
 import type { User } from '../../services/auth';
 import * as authService from '../../services/auth';
 import { AuthContext } from '../../hooks/useAuth';
-import { clearStoredJobs } from '../../hooks/useJobStorage';
+import { clearStoredJobs, JOBS_CACHE_KEY } from '../../hooks/useJobStorage';
+
+export const SESSION_HINT_KEY = 'ai-subs-session';
+
+function hasSessionHint(): boolean {
+  try {
+    return (
+      localStorage.getItem(SESSION_HINT_KEY) === '1' ||
+      localStorage.getItem(JOBS_CACHE_KEY) !== null
+    );
+  } catch {
+    return true;
+  }
+}
+
+function setSessionHint(): void {
+  try {
+    localStorage.setItem(SESSION_HINT_KEY, '1');
+  } catch {
+    // Ignore storage errors (private mode / quota)
+  }
+}
+
+function clearSessionHint(): void {
+  try {
+    localStorage.removeItem(SESSION_HINT_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(() => hasSessionHint());
   const [error, setError] = useState<string | null>(null);
 
   const fetchUser = useCallback(async (retries = 3) => {
@@ -15,6 +44,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       try {
         const userData = await authService.getCurrentUser();
         setUser(userData);
+        setSessionHint();
         setError(null);
         setIsLoading(false);
         return;
@@ -24,6 +54,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
         if (status === 401 || status === 403) {
           setUser(null);
+          clearSessionHint();
+          clearStoredJobs();
           setIsLoading(false);
           return;
         }
@@ -36,6 +68,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   }, []);
 
   useEffect(() => {
+    if (!hasSessionHint()) {
+      setIsLoading(false);
+      return;
+    }
     fetchUser();
   }, [fetchUser]);
 
@@ -45,6 +81,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       clearStoredJobs();
       await authService.login(email, password);
+      setSessionHint();
       await fetchUser();
       toast.success('Logged in successfully!');
     } catch (error) {
@@ -60,6 +97,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const logout = useCallback(async () => {
     // Before the request: a failed logout must not leave this user's jobs behind.
     clearStoredJobs();
+    clearSessionHint();
     try {
       await authService.logout();
       setUser(null);
@@ -92,6 +130,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       const response = await authService.verifyEmail(userId, code);
       setUser(response.user);
+      setSessionHint();
       toast.success('Email verified successfully!');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Verification failed';
