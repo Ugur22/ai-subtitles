@@ -11,7 +11,6 @@ import os
 import threading
 import numpy as np
 from typing import Dict, List, Optional, Tuple
-from pyannote.audio import Inference, Model
 
 from services.supabase_service import SupabaseService
 
@@ -25,27 +24,34 @@ class SpeakerRecognitionSystem:
     """
 
     def __init__(self):
-        """Initialize the speaker recognition system"""
-        # Initialize pyannote embedding model
-        # This extracts voice embeddings (voice prints)
-        try:
-            # Load environment variables
-            from dotenv import load_dotenv
-            load_dotenv()
+        self._embedding_model = None
+        self._model_lock = threading.Lock()
 
-            hf_token = os.getenv("HUGGINGFACE_TOKEN")
-            if not hf_token:
-                raise ValueError("HUGGINGFACE_TOKEN not found in environment variables")
+    def _get_embedding_model(self):
+        if self._embedding_model is not None:
+            return self._embedding_model
+        with self._model_lock:
+            if self._embedding_model is not None:
+                return self._embedding_model
+            try:
+                from dotenv import load_dotenv
+                from pyannote.audio import Inference, Model
 
-            print("Loading speaker embedding model...")
+                load_dotenv()
 
-            self.embedding_model = Inference(Model.from_pretrained("pyannote/embedding", token=hf_token))
-            print("Speaker embedding model loaded successfully")
-        except Exception as e:
-            print(f"Error loading embedding model: {e}")
-            print("You may need to accept pyannote.audio model conditions at:")
-            print("https://huggingface.co/pyannote/embedding")
-            raise
+                hf_token = os.getenv("HUGGINGFACE_TOKEN")
+                if not hf_token:
+                    raise ValueError("HUGGINGFACE_TOKEN not found in environment variables")
+
+                print("Loading speaker embedding model...")
+                self._embedding_model = Inference(Model.from_pretrained("pyannote/embedding", token=hf_token))
+                print("Speaker embedding model loaded successfully")
+            except Exception as e:
+                print(f"Error loading embedding model: {e}")
+                print("You may need to accept pyannote.audio model conditions at:")
+                print("https://huggingface.co/pyannote/embedding")
+                raise
+        return self._embedding_model
 
     def extract_embedding(self, audio_path: str, start_time: float = None,
                          end_time: float = None) -> np.ndarray:
@@ -61,17 +67,18 @@ class SpeakerRecognitionSystem:
             numpy array representing the voice embedding
         """
         try:
+            embedding_model = self._get_embedding_model()
             if start_time is not None and end_time is not None:
                 # Extract embedding from specific segment
                 from pyannote.core import Segment
                 segment = Segment(start_time, end_time)
-                embedding = self.embedding_model({
+                embedding = embedding_model({
                     'uri': audio_path,
                     'audio': audio_path
                 }, segment)
             else:
                 # Extract embedding from entire file
-                embedding = self.embedding_model(audio_path)
+                embedding = embedding_model(audio_path)
 
             return embedding
         except Exception as e:
