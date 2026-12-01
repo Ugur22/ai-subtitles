@@ -87,10 +87,16 @@
 }
 
 .lp-brand-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
   display: block;
+}
+
+.lp-brand-icon--footer {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
 }
 
 .lp-nav {
@@ -240,6 +246,17 @@
 .lp-cta:hover {
   opacity: 0.92;
   transform: translateY(-1px);
+}
+
+.lp-cta-arrow {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  transition: transform 160ms var(--ease-out);
+}
+
+.lp-cta:hover .lp-cta-arrow {
+  transform: translateX(3px);
 }
 
 .lp-cta:active {
@@ -892,6 +909,26 @@
   }
 }
 
+@keyframes lpFrameFade {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes lpRagFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes lpTrackProgress {
   from {
     transform: scaleX(0);
@@ -919,6 +956,30 @@
 
 .lp-swap {
   animation: lpSwapIn 200ms var(--ease-out) both;
+}
+
+.lp-frame-fade {
+  animation: lpFrameFade 180ms var(--ease-out) both;
+}
+
+.lp-rag-stagger {
+  animation: lpRagFadeIn 260ms var(--ease-out) both;
+}
+
+.lp-rag-stagger--0 {
+  animation-delay: 0ms;
+}
+
+.lp-rag-stagger--1 {
+  animation-delay: 75ms;
+}
+
+.lp-rag-stagger--2 {
+  animation-delay: 150ms;
+}
+
+.lp-rag-stagger--3 {
+  animation-delay: 210ms;
 }
 
 .lp-reveal {
@@ -1211,7 +1272,13 @@
   transition:
     background-color 160ms var(--ease-out),
     border-color 160ms var(--ease-out),
-    color 160ms var(--ease-out);
+    color 160ms var(--ease-out),
+    transform 120ms var(--ease-out);
+}
+
+.lp-rag-q-btn:active {
+  transform: scale(0.97);
+  transition: transform 90ms ease-out;
 }
 
 .lp-rag-q-btn:hover {
@@ -1491,16 +1558,13 @@
   font-size: var(--lp-sm);
   color: var(--text-secondary);
   opacity: 0.36;
-  transform: translateY(3px);
   transition:
-    opacity 260ms var(--ease-out),
-    transform 260ms var(--ease-out),
-    color 200ms var(--ease-out);
+    opacity 200ms var(--ease-out),
+    color 180ms var(--ease-out);
 }
 
 .lp-rag-trace-item.is-reached {
   opacity: 1;
-  transform: translateY(0);
 }
 
 .lp-rag-trace-item.is-current {
@@ -1530,15 +1594,11 @@
   padding-top: 1.25rem;
   border-top: 1px solid var(--border-subtle);
   opacity: 0.35;
-  transform: translateY(4px);
-  transition:
-    opacity 280ms var(--ease-out),
-    transform 280ms var(--ease-out);
+  transition: opacity 220ms var(--ease-out);
 }
 
 .lp-rag-answer-block.is-visible {
   opacity: 1;
-  transform: translateY(0);
 }
 
 .lp-rag-answer-text {
@@ -1571,7 +1631,13 @@
   cursor: pointer;
   transition:
     background-color 150ms var(--ease-out),
-    border-color 150ms var(--ease-out);
+    border-color 150ms var(--ease-out),
+    transform 120ms var(--ease-out);
+}
+
+.lp-rag-cite-pill:active {
+  transform: scale(0.96);
+  transition: transform 90ms ease-out;
 }
 
 .lp-rag-cite-pill:hover,
@@ -1600,7 +1666,14 @@
   text-align: left;
   font-family: inherit;
   cursor: pointer;
-  transition: border-color 180ms var(--ease-out);
+  transition:
+    border-color 180ms var(--ease-out),
+    transform 120ms var(--ease-out);
+}
+
+.lp-rag-stage-btn:active {
+  transform: scale(0.985);
+  transition: transform 90ms ease-out;
 }
 
 .lp-rag-stage-btn:hover {
@@ -1865,6 +1938,7 @@
 @media (prefers-reduced-motion: reduce) {
   .lp-header,
   .lp-cta,
+  .lp-cta-arrow,
   .lp-nav-link,
   .lp-nav-link::after,
   .lp-theme-btn,
@@ -1917,6 +1991,8 @@
 
   .lp-hero-enter,
   .lp-swap,
+  .lp-frame-fade,
+  .lp-rag-stagger,
   .lp-track-bar--playing {
     animation: none !important;
   }

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   CheckCircleIcon,
   PlayCircleIcon,
@@ -22,74 +22,20 @@ const RIGHT_WAVE_BARS = [
 ];
 
 export const AgenticRagShowcase: React.FC = () => {
-  const prefersReducedMotion =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
   const [scenarioId, setScenarioId] = useState(RAG_SCENARIOS[0].id);
-  const [stageIndex, setStageIndex] = useState<number>(
-    prefersReducedMotion ? 2 : 0
-  );
+  const [stageIndex, setStageIndex] = useState<number>(2);
   const [focusedFrameId, setFocusedFrameId] = useState<string | null>(null);
-  const [hasEntered, setHasEntered] = useState(prefersReducedMotion);
-  const [manualStageLock, setManualStageLock] = useState(false);
-
-  const sectionRef = useRef<HTMLDivElement>(null);
 
   const scenario =
     RAG_SCENARIOS.find((item) => item.id === scenarioId) ?? RAG_SCENARIOS[0];
 
-  // Observe when the showcase enters the viewport to start the gentle progression once
-  useEffect(() => {
-    if (prefersReducedMotion || hasEntered) return;
-    const node = sectionRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') {
-      setHasEntered(true);
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setHasEntered(true);
-          observer.disconnect();
-        }
-      },
-      { threshold: 0.25 }
-    );
-
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [prefersReducedMotion, hasEntered]);
-
-  // Brief, non-blocking 3-stage progression on entry or question switch
-  useEffect(() => {
-    if (prefersReducedMotion) {
-      setStageIndex(2);
-      return;
-    }
-    if (!hasEntered || manualStageLock) return;
-
-    setStageIndex(0);
-    const t1 = window.setTimeout(() => setStageIndex(1), 650);
-    const t2 = window.setTimeout(() => setStageIndex(2), 1450);
-
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
-  }, [scenarioId, hasEntered, manualStageLock, prefersReducedMotion]);
-
   const handleSelectScenario = (nextId: string) => {
     setScenarioId(nextId);
     setFocusedFrameId(null);
-    setManualStageLock(false);
-    setHasEntered(true);
+    setStageIndex(2);
   };
 
   const handleSelectStage = (idx: number) => {
-    setManualStageLock(true);
     setStageIndex(idx);
   };
 
@@ -99,7 +45,7 @@ export const AgenticRagShowcase: React.FC = () => {
 
   const activeFrame: RagFrame | null =
     RAG_FRAMES.find((f) => f.id === focusedFrameId) ??
-    (stageIndex >= 1 && scenario.investigatedFrameId
+    (scenario.investigatedFrameId
       ? RAG_FRAMES.find((f) => f.id === scenario.investigatedFrameId) ?? null
       : null);
 
@@ -114,8 +60,15 @@ export const AgenticRagShowcase: React.FC = () => {
       scenario.investigatedFrameId === 'frame-0230');
   const isRightFocused = focusedFrameId === 'frame-0350';
 
+  const noteTime = activeFrame ? activeFrame.time : '01:15–03:50';
+  const noteText = activeFrame
+    ? scenario.waveformMode === 'silent-gap' && activeFrame.id === 'frame-0230'
+      ? activeFrame.caption
+      : activeFrame.dialogue
+    : 'Episode and scene summaries cover all three archival chapters without scanning raw footage.';
+
   return (
-    <div ref={sectionRef} className="lp-rag-wrap">
+    <div className="lp-rag-wrap">
       <div
         className="lp-rag-card"
         aria-label="Illustrative walkthrough of multimodal video retrieval"
@@ -310,21 +263,20 @@ export const AgenticRagShowcase: React.FC = () => {
           </div>
         </div>
 
-        {/* Contextual evidence note for the currently inspected/clicked frame */}
-        {activeFrame && (
-          <div className="lp-rag-frame-note">
-            <span className="lp-rag-note-time lp-tabular">{activeFrame.time}</span>
-            <span className="lp-rag-note-text">
-              {scenario.waveformMode === 'silent-gap' &&
-              activeFrame.id === 'frame-0230'
-                ? activeFrame.caption
-                : activeFrame.dialogue}
-            </span>
-          </div>
-        )}
+        {/* Contextual evidence note — always mounted to prevent layout shift */}
+        <div className="lp-rag-frame-note">
+          <span className="lp-rag-note-time lp-tabular">{noteTime}</span>
+          <span key={`${scenario.id}-${noteTime}`} className="lp-rag-note-text lp-swap">
+            {noteText}
+          </span>
+        </div>
 
-        {/* Compact 3-line evidence trace */}
-        <ul className="lp-rag-trace" aria-label="Retrieval evidence steps">
+        {/* Compact 3-line evidence trace with smooth CSS stagger on scenario switch */}
+        <ul
+          key={scenario.id}
+          className="lp-rag-trace"
+          aria-label="Retrieval evidence steps"
+        >
           {scenario.traceSteps.map((step, idx) => {
             const reached = stageIndex >= idx;
             const isCurrent = stageIndex === idx;
@@ -333,6 +285,8 @@ export const AgenticRagShowcase: React.FC = () => {
                 key={step.stage}
                 className={[
                   'lp-rag-trace-item',
+                  'lp-rag-stagger',
+                  `lp-rag-stagger--${idx}`,
                   reached ? 'is-reached' : '',
                   isCurrent ? 'is-current' : '',
                 ]
@@ -357,7 +311,10 @@ export const AgenticRagShowcase: React.FC = () => {
 
         {/* Grounded answer & clickable timestamp citations */}
         <div
-          className={`lp-rag-answer-block ${isConnected ? 'is-visible' : ''}`}
+          key={`answer-${scenario.id}`}
+          className={`lp-rag-answer-block lp-rag-stagger lp-rag-stagger--3 ${
+            isConnected ? 'is-visible' : ''
+          }`}
           aria-live="polite"
         >
           <span className="lp-rag-eyebrow">Grounded answer</span>
