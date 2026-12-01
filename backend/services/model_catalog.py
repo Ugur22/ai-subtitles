@@ -2,7 +2,7 @@
 
 import hashlib
 import time
-from typing import Dict, List, Literal, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 
 import httpx
 
@@ -13,6 +13,7 @@ CACHE_TTL_SECONDS = 300
 FAILURE_TTL_SECONDS = 60
 
 ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
+PlannerMode = Literal["auto", "same", "custom"]
 
 
 def reasoning_effort_options(provider: str, model: str) -> List[ReasoningEffort]:
@@ -24,6 +25,74 @@ def reasoning_effort_options(provider: str, model: str) -> List[ReasoningEffort]
     if model == "grok-4.5":
         return ["low", "medium", "high"]
     return []
+
+
+def select_fast_planner_model(
+    provider: str,
+    answer_model: Optional[str],
+    available_models: Optional[List[str]] = None,
+) -> Tuple[Optional[str], Optional[ReasoningEffort]]:
+    """Choose a faster, cheaper sibling model on the same provider for agentic planning.
+
+    Returns ``(model_id, reasoning_effort)``. Falls back to ``(answer_model, None)``
+    when the provider is already fast/local or no safer sibling is found.
+    """
+    normalized = (provider or "").lower()
+    if normalized == "grok":
+        normalized = "xai"
+    models = available_models or []
+    lowered_answer = (answer_model or "").lower()
+
+    if normalized == "xai":
+        if "fast" not in lowered_answer and "mini" not in lowered_answer:
+            fast_non_reasoning = sorted(
+                (m for m in models if "fast" in m.lower() and "non-reasoning" in m.lower()),
+                reverse=True,
+            )
+            if fast_non_reasoning:
+                return fast_non_reasoning[0], None
+            fast_models = sorted(
+                (m for m in models if "fast" in m.lower() or "mini" in m.lower()),
+                reverse=True,
+            )
+            if fast_models:
+                return fast_models[0], None
+        if answer_model and reasoning_effort_options("xai", answer_model):
+            return answer_model, "low"
+        return answer_model, None
+
+    if normalized == "anthropic":
+        if "haiku" in lowered_answer:
+            return answer_model, None
+        haikus = sorted(
+            (m for m in models if "haiku" in m.lower()),
+            reverse=True,
+        )
+        if haikus:
+            return haikus[0], None
+        return answer_model, None
+
+    if normalized == "openai":
+        if "mini" in lowered_answer or "nano" in lowered_answer:
+            return answer_model, None
+        for preferred in ("gpt-4.1-mini", "gpt-4o-mini", "gpt-5-mini"):
+            if preferred in models:
+                return preferred, None
+        minis = sorted(
+            (m for m in models if m.lower().startswith("gpt-") and "mini" in m.lower()),
+            reverse=True,
+        )
+        if minis:
+            return minis[0], None
+        return answer_model, None
+
+    if normalized == "deepseek":
+        if "reasoner" in lowered_answer:
+            if not models or "deepseek-chat" in models:
+                return "deepseek-chat", None
+        return answer_model, None
+
+    return answer_model, None
 
 # Key-level errors: another endpoint with the same key cannot succeed.
 _KEY_ERROR_STATUSES = (401, 402, 403, 429)

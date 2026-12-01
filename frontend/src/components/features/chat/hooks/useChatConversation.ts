@@ -6,13 +6,14 @@ import { advancePhases, parseStreamSources, parseToolCalls, takeSseDataLines } f
 import { buildConversationHistory, newMessageId, settleStreamingMessages, updateMessageById, updateStreamingProgress } from "../messages";
 import { PHASE_LABELS, isPhaseId } from "../phases";
 import { useStableCallback } from "../../../../hooks/useStableCallback";
-import type { Message, PersonComparisonData, ReasoningEffort, SwapState, TimelineFrame } from "../types";
+import type { Message, PersonComparisonData, PlannerMode, ReasoningEffort, SwapState, TimelineFrame } from "../types";
 
 interface ChatConversationOptions {
   videoHash: string | null;
   selectedProvider: string;
   selectedModel: string;
   selectedEffort: ReasoningEffort | undefined;
+  plannerMode?: PlannerMode;
   includeVisuals: boolean;
   customInstructions: string;
 }
@@ -22,6 +23,7 @@ export function useChatConversation({
   selectedProvider,
   selectedModel,
   selectedEffort,
+  plannerMode = "auto",
   includeVisuals,
   customInstructions,
 }: ChatConversationOptions) {
@@ -48,6 +50,7 @@ export function useChatConversation({
           provider: selectedProvider,
           model: selectedModel || undefined,
           reasoning_effort: selectedEffort,
+          planner_mode: plannerMode,
           n_results: 8,
           include_visuals: includeVisuals,
           n_images: includeVisuals ? 6 : undefined,

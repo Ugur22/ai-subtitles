@@ -171,6 +171,20 @@ class BaseLLMProvider(ABC):
         # Default implementation for non-vision models: ignore images
         return await self.generate(messages, temperature, max_tokens)
 
+    async def generate_with_images_stream(
+        self,
+        messages: List[Dict[str, Any]],
+        image_paths: List[str],
+        temperature: float = 0.7,
+        max_tokens: int = 2000,
+    ) -> AsyncIterator[str]:
+        """Stream a response with image inputs. Defaults to generate_with_images()."""
+        text = await self.generate_with_images(
+            messages, image_paths, temperature=temperature, max_tokens=max_tokens
+        )
+        if text:
+            yield text
+
     async def generate_stream(
         self,
         messages: List[Dict[str, str]],
@@ -532,6 +546,80 @@ class OpenAIProvider(OpenAIToolsMixin, BaseLLMProvider):
                 "OpenAI", e, timeout_seconds=request_timeout, model=self.model, image_count=len(image_paths)
             ) from e
 
+    async def generate_with_images_stream(
+        self,
+        messages: List[Dict[str, Any]],
+        image_paths: List[str],
+        temperature: float = 0.7,
+        max_tokens: int = 2000,
+    ) -> AsyncIterator[str]:
+        import json as _json
+
+        if not self.api_key or self.api_key == "your_openai_api_key_here":
+            raise Exception("OpenAI API key not configured")
+
+        loaded, _ = await _load_images_as_base64(image_paths)
+        if not loaded:
+            async for chunk in self.generate_stream(messages, temperature, max_tokens):
+                yield chunk
+            return
+
+        last_user_idx = max(
+            (i for i, m in enumerate(messages) if m.get("role") == "user"),
+            default=-1,
+        )
+        formatted_messages = []
+        for idx, msg in enumerate(messages):
+            if idx == last_user_idx:
+                content = [{"type": "text", "text": msg["content"]}]
+                for img_b64, media_type in loaded:
+                    content.append({
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{media_type};base64,{img_b64}"},
+                    })
+                formatted_messages.append({"role": msg["role"], "content": content})
+            else:
+                formatted_messages.append(msg)
+
+        payload = {**self._build_payload(formatted_messages, max_tokens), "stream": True}
+        request_timeout = 240.0
+        try:
+            async with httpx.AsyncClient(timeout=request_timeout) as client:
+                async with client.stream(
+                    "POST",
+                    f"{self.base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {self.api_key}",
+                        "Content-Type": "application/json",
+                        "Accept": "text/event-stream",
+                    },
+                    json=payload,
+                ) as response:
+                    if response.is_error:
+                        await response.aread()
+                        self._raise_for_status(response)
+                    async for line in response.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            break
+                        try:
+                            chunk = _json.loads(raw)
+                        except Exception:
+                            continue
+                        choices = chunk.get("choices") or []
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        token = delta.get("content")
+                        if token:
+                            yield token
+        except Exception as e:
+            raise _vision_retry_failure(
+                "OpenAI", e, timeout_seconds=request_timeout, model=self.model, image_count=len(image_paths)
+            ) from e
+
 
 class AnthropicProvider(BaseLLMProvider):
     """Anthropic (Claude) cloud LLM provider"""
@@ -743,6 +831,91 @@ class AnthropicProvider(BaseLLMProvider):
                 "Anthropic", e, timeout_seconds=request_timeout, model=self.model, image_count=len(image_paths)
             ) from e
 
+    async def generate_with_images_stream(
+        self,
+        messages: List[Dict[str, Any]],
+        image_paths: List[str],
+        temperature: float = 0.7,
+        max_tokens: int = 2000,
+    ) -> AsyncIterator[str]:
+        import json as _json
+
+        if not self.api_key or self.api_key == "your_anthropic_api_key_here":
+            raise Exception("Anthropic API key not configured")
+
+        loaded, _ = await _load_images_as_base64(image_paths)
+        image_data = [{"data": encoded, "media_type": media_type} for encoded, media_type in loaded]
+        if not image_data:
+            async for chunk in self.generate_stream(messages, temperature, max_tokens):
+                yield chunk
+            return
+
+        system_message = None
+        user_messages = []
+        last_user_idx = max(
+            (i for i, m in enumerate(messages) if m.get("role") == "user"),
+            default=-1,
+        )
+        for idx, msg in enumerate(messages):
+            if msg["role"] == "system":
+                system_message = msg["content"]
+            elif idx == last_user_idx:
+                content_blocks = [{"type": "text", "text": msg["content"]}]
+                for img in image_data:
+                    content_blocks.append({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": img["media_type"],
+                            "data": img["data"],
+                        },
+                    })
+                user_messages.append({"role": msg["role"], "content": content_blocks})
+            else:
+                user_messages.append({"role": msg["role"], "content": msg["content"]})
+
+        payload: Dict[str, Any] = {
+            "model": self.model,
+            "messages": user_messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,
+        }
+        if system_message:
+            payload["system"] = system_message
+
+        request_timeout = 120.0
+        try:
+            async with httpx.AsyncClient(timeout=request_timeout) as client:
+                async with client.stream(
+                    "POST",
+                    f"{self.base_url}/messages",
+                    headers={
+                        "x-api-key": self.api_key,
+                        "anthropic-version": "2023-06-01",
+                        "Content-Type": "application/json",
+                        "Accept": "text/event-stream",
+                    },
+                    json=payload,
+                ) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        try:
+                            event = _json.loads(raw)
+                        except Exception:
+                            continue
+                        if event.get("type") == "content_block_delta":
+                            delta = event.get("delta") or {}
+                            if delta.get("type") == "text_delta" and delta.get("text"):
+                                yield delta["text"]
+        except Exception as e:
+            raise _vision_retry_failure(
+                "Anthropic", e, timeout_seconds=request_timeout, model=self.model, image_count=len(image_paths)
+            ) from e
+
 
 class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
     """xAI Grok cloud LLM provider (OpenAI-compatible API)"""
@@ -847,6 +1020,86 @@ class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
     def is_available(self) -> bool:
         """Check if xAI API key is configured"""
         return bool(self.api_key and self.api_key != "your_xai_api_key_here")
+
+    async def generate_with_images_stream(
+        self,
+        messages: List[Dict[str, Any]],
+        image_paths: List[str],
+        temperature: float = 0.7,
+        max_tokens: int = 2000,
+    ) -> AsyncIterator[str]:
+        import json as _json
+
+        if not self.api_key or self.api_key == "your_xai_api_key_here":
+            raise Exception("xai_api_key_missing: xAI API key not configured")
+
+        image_paths = image_paths[: self.max_vision_images]
+        loaded, _ = await _load_images_as_base64(image_paths)
+        if not loaded:
+            async for chunk in self.generate_stream(messages, temperature, max_tokens):
+                yield chunk
+            return
+
+        last_user_idx = max(
+            (i for i, m in enumerate(messages) if m.get("role") == "user"),
+            default=-1,
+        )
+        formatted_messages = []
+        for idx, msg in enumerate(messages):
+            if idx == last_user_idx:
+                content = [{"type": "text", "text": msg["content"]}]
+                for img_b64, media_type in loaded:
+                    content.append({
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{media_type};base64,{img_b64}"},
+                    })
+                formatted_messages.append({"role": msg["role"], "content": content})
+            else:
+                formatted_messages.append(msg)
+
+        request_timeout = float(os.getenv("XAI_VISION_TIMEOUT_SECONDS", "120"))
+        timeout = httpx.Timeout(request_timeout, connect=10.0, write=30.0, pool=10.0)
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream(
+                    "POST",
+                    f"{self.base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {self.api_key}",
+                        "Content-Type": "application/json",
+                        "Accept": "text/event-stream",
+                    },
+                    json={
+                        "model": self.model,
+                        **self._reasoning_parameters(),
+                        "messages": formatted_messages,
+                        "temperature": temperature,
+                        "max_tokens": max_tokens,
+                        "stream": True,
+                    },
+                ) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            break
+                        try:
+                            chunk = _json.loads(raw)
+                        except Exception:
+                            continue
+                        choices = chunk.get("choices") or []
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        token = delta.get("content")
+                        if token:
+                            yield token
+        except Exception as e:
+            raise _vision_retry_failure(
+                "Grok", e, timeout_seconds=request_timeout, model=self.model, image_count=len(image_paths)
+            ) from e
 
     def supports_vision(self) -> bool:
         """Grok supports vision with grok-vision models"""

@@ -1,6 +1,7 @@
 import type { FaceBbox } from "../../../services/api";
 import type { FriendlyErrorType } from "./chatErrors";
 export type { ChatProviderStatus, ReasoningEffort } from "../../../services/llm";
+export type PlannerMode = "auto" | "same";
 
 export interface ComparisonFrame {
   url?: string;

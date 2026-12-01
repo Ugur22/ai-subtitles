@@ -37,6 +37,7 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
     selectedProvider: chatProviders.selectedProvider,
     selectedModel: chatProviders.selectedModel,
     selectedEffort: chatProviders.selectedEffort,
+    plannerMode: chatProviders.plannerMode,
     includeVisuals,
     customInstructions,
   });

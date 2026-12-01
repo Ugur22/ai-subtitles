@@ -1,7 +1,13 @@
 """LLM provider resolution, saved-key lookup and provider error mapping for chat."""
 from typing import List, Optional
 from fastapi import HTTPException, Request
-from services.model_catalog import ReasoningEffort
+from services.model_catalog import (
+    PlannerMode,
+    ReasoningEffort,
+    list_models,
+    reasoning_effort_options,
+    select_fast_planner_model,
+)
 from services.provider_http import VisionTimeoutError, is_credit_exhausted
 
 # Import LLM module
@@ -159,6 +165,72 @@ async def _get_chat_provider(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+async def _get_planner_provider(
+    request: Request,
+    provider_name: Optional[str],
+    answer_model: Optional[str],
+    fallback_provider,
+    planner_mode: Optional[PlannerMode] = "auto",
+    planner_provider_name: Optional[str] = None,
+    planner_model: Optional[str] = None,
+):
+    mode = planner_mode or "auto"
+    if mode == "same":
+        return fallback_provider
+
+    if mode == "custom" and planner_provider_name:
+        try:
+            effort: Optional[ReasoningEffort] = (
+                "low"
+                if planner_model and reasoning_effort_options(planner_provider_name, planner_model)
+                else None
+            )
+            return await _get_chat_provider(
+                request,
+                planner_provider_name,
+                model=planner_model,
+                reasoning_effort=effort,
+            )
+        except Exception as e:
+            print(f"[Chat] Custom planner provider {planner_provider_name} unavailable, falling back: {e}")
+            return fallback_provider
+
+    resolved_provider = provider_name or llm_manager.default_provider
+    key_provider = _stored_key_provider_name(resolved_provider)
+    if not key_provider:
+        return fallback_provider
+
+    saved_key = await _get_saved_provider_key(_request_user_id(request), resolved_provider)
+    if not saved_key:
+        return fallback_provider
+
+    available_models: List[str] = []
+    try:
+        available_models = await list_models(key_provider, saved_key, timeout=4.0)
+    except Exception:
+        available_models = []
+
+    effective_answer_model = answer_model or getattr(fallback_provider, "model", None)
+    fast_model, fast_effort = select_fast_planner_model(
+        resolved_provider, effective_answer_model, available_models
+    )
+
+    current_effort = getattr(fallback_provider, "reasoning_effort", None)
+    if fast_model == effective_answer_model and fast_effort == current_effort:
+        return fallback_provider
+
+    try:
+        return llm_manager.get_provider(
+            resolved_provider,
+            api_key_override=saved_key,
+            model_override=fast_model,
+            reasoning_effort=fast_effort,
+        )
+    except Exception as e:
+        print(f"[Chat] Fast planner model {fast_model} unavailable, falling back: {e}")
+        return fallback_provider
 
 
 async def _generate_visual_observations_with_fallback(

@@ -5,6 +5,7 @@ the SSE events) and end with exactly one result object. The stream endpoint
 forwards the events; the JSON endpoint drains them via `final_result`.
 """
 import asyncio
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Dict, List, Optional, Union
 
@@ -22,6 +23,7 @@ from services.chat.providers import (
     _classify_provider_error,
     _generate_visual_observations_with_fallback,
     _get_chat_provider,
+    _get_planner_provider,
     _provider_error_message,
     llm_manager,
 )
@@ -98,6 +100,7 @@ class Prepared:
     use_images: bool
     text_only_with_images: bool
     retrieved: Optional[Retrieved] = None
+    planner_model: Optional[str] = None
 
 
 def phase(name: str, label: str) -> Dict[str, str]:
@@ -275,7 +278,16 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
 async def prepare_generation(ctx: ChatContext, retrieved: Retrieved) -> AsyncIterator[Union[dict, Prepared]]:
     req = ctx.chat_request
     provider = await _get_chat_provider(ctx.request, ctx.provider_name, req.model, req.reasoning_effort)
-    async for item in augment_with_summaries(ctx, provider, retrieved):
+    planner_provider = await _get_planner_provider(
+        ctx.request,
+        ctx.provider_name,
+        req.model,
+        fallback_provider=provider,
+        planner_mode=getattr(req, "planner_mode", "auto"),
+        planner_provider_name=getattr(req, "planner_provider", None),
+        planner_model=getattr(req, "planner_model", None),
+    )
+    async for item in augment_with_summaries(ctx, planner_provider, retrieved):
         if isinstance(item, dict):
             yield item
         else:
@@ -324,6 +336,7 @@ async def prepare_generation(ctx: ChatContext, retrieved: Retrieved) -> AsyncIte
         use_images=use_images,
         text_only_with_images=has_screenshots and not provider_supports_vision,
         retrieved=retrieved,
+        planner_model=getattr(planner_provider, "model", None),
     )
 
 
@@ -349,57 +362,84 @@ async def stream_answer(prepared: Prepared, provider_name: Optional[str]) -> Asy
 
     if prepared.use_images:
         print(f"Using vision-capable model for analysis with {len(prepared.image_paths)} images")
-        # Vision providers don't stream, so the call blocks for ~10s with no
-        # bytes on the socket; heartbeats keep proxies from dropping it.
-        vision_task = asyncio.create_task(
-            provider.generate_with_images(
-                messages,
-                prepared.image_paths,
-                temperature=0.7,
-                max_tokens=2000,
-            )
-        )
-        while not vision_task.done():
-            try:
-                await asyncio.wait_for(
-                    asyncio.shield(vision_task), timeout=HEARTBEAT_SECONDS
-                )
-            except asyncio.TimeoutError:
-                yield phase("generating", "Writing answer")
-            except BaseException as e:
-                print(f"[chat/stream] vision task interrupted before completion: {type(e).__name__}: {e}")
-                break
-        vision_err: Optional[BaseException] = None
+        generating = phase("generating", "Writing answer")
+        vision_err: Optional[Exception] = None
         text_err: Optional[Exception] = None
+        streamed_chunks: list[str] = []
+        chunk_count = 0
+
+        stream_iter = provider.generate_with_images_stream(
+            messages,
+            prepared.image_paths,
+            temperature=0.7,
+            max_tokens=2000,
+        )
         try:
-            answer = vision_task.result()
-        except BaseException as e:
+            async with aclosing(stream_iter):
+                while True:
+                    next_task = asyncio.create_task(stream_iter.__anext__())
+                    try:
+                        async for beat in _await_with_heartbeat(next_task, generating):
+                            yield beat
+                        chunk = next_task.result()
+                    except StopAsyncIteration:
+                        break
+                    finally:
+                        if not next_task.done():
+                            next_task.cancel()
+                    if chunk:
+                        chunk_count += 1
+                        streamed_chunks.append(chunk)
+                        yield {"type": "token", "content": chunk}
+        except Exception as e:
             vision_err = e
-            print(f"[chat/stream] generate_with_images failed: {type(e).__name__}: {e}")
-            answer = ""
-        answer = (answer or "").strip()
-        print(f"[chat/stream] vision answer length: {len(answer)}")
-        if answer:
-            _has_direct = "## direct answer" in answer.lower()
-            _has_visual = "## visual observation" in answer.lower()
-            print(
-                f"[chat/stream] headings present — direct_answer={_has_direct} "
-                f"visual_observations={_has_visual} "
-                f"preview={answer[:160]!r}"
+            print(f"[chat/stream] generate_with_images_stream failed: {type(e).__name__}: {e}")
+
+        answer = "".join(streamed_chunks).strip()
+        if len(answer) < 20 and (chunk_count == 0 or vision_err is None):
+            vision_task = asyncio.create_task(
+                provider.generate_with_images(
+                    messages,
+                    prepared.image_paths,
+                    temperature=0.7,
+                    max_tokens=2000,
+                )
             )
-        if len(answer) < 20:
-            print("[chat/stream] Vision returned empty/short; falling back to text-only generate()")
             try:
-                answer = await provider.generate(messages, temperature=0.7, max_tokens=2000)
+                async for beat in _await_with_heartbeat(vision_task, generating):
+                    yield beat
+                fallback_answer = (vision_task.result() or "").strip()
             except Exception as e:
-                text_err = e
-                print(f"[chat/stream] text fallback after vision failed: {e}")
-                answer = ""
-            print(f"[chat/stream] text fallback returned {len(answer or '')} chars")
+                vision_err = e
+                print(f"[chat/stream] generate_with_images failed: {type(e).__name__}: {e}")
+                fallback_answer = ""
+            finally:
+                if not vision_task.done():
+                    vision_task.cancel()
+            if len(fallback_answer) >= 20:
+                if chunk_count > 0:
+                    yield {"type": "reset"}
+                yield {"type": "token", "content": fallback_answer}
+                return
+            answer = fallback_answer or answer
+
+        print(f"[chat/stream] vision answer length: {len(answer)} (chunks={chunk_count})")
+        if len(answer) >= 20:
+            return
+
+        print("[chat/stream] Vision returned empty/short; falling back to text-only generate()")
+        try:
+            answer = (await provider.generate(messages, temperature=0.7, max_tokens=2000) or "").strip()
+        except Exception as e:
+            text_err = e
+            print(f"[chat/stream] text fallback after vision failed: {e}")
+            answer = ""
+        print(f"[chat/stream] text fallback returned {len(answer)} chars")
         if answer:
+            if chunk_count > 0:
+                yield {"type": "reset"}
             yield {"type": "token", "content": answer}
         elif vision_err or text_err:
-            # Surface the provider error instead of pretending the model returned nothing.
             yield provider_error_event(text_err or vision_err, provider_name)
         else:
             yield {
