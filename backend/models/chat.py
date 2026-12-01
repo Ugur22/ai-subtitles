@@ -30,13 +30,15 @@ class UserImageAttachment(BaseModel):
     @classmethod
     def _validate_base64_image(cls, value: str) -> str:
         raw = value.strip()
-        if raw.startswith("data:"):
+        normalized_mime: Optional[str] = None
+        if raw[:5].lower() == "data:":
             if ";base64," not in raw:
                 raise ValueError("Image data URL must be base64-encoded")
             header, payload = raw.split(";base64,", 1)
             mime = header[5:].lower()
             if mime not in ALLOWED_IMAGE_MEDIA_TYPES:
                 raise ValueError(f"Unsupported image media type: {mime}")
+            normalized_mime = mime
         else:
             payload = raw
         try:
@@ -47,7 +49,9 @@ class UserImageAttachment(BaseModel):
             raise ValueError("Image data is empty")
         if len(decoded) > MAX_USER_IMAGE_BYTES:
             raise ValueError("Image exceeds the 5 MB limit")
-        return raw
+        if normalized_mime is not None:
+            return f"data:{normalized_mime};base64,{payload}"
+        return payload
 
 
 class IndexVideoRequest(BaseModel):

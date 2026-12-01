@@ -10,17 +10,13 @@ describe("AssistantMessageContent streaming disclosures", () => {
       <AssistantMessageContent content={partial} role="assistant" isStreaming />,
     );
 
-    // Direct answer is visible immediately.
     expect(screen.getByText("Short direct answer.")).toBeTruthy();
 
-    // Key Analysis starts collapsed as a disclosure button even before 1500 chars,
-    // with an active Writing indicator while streaming.
     const keyAnalysisBtn = screen.getByRole("button", { name: /Key Analysis/i });
     expect(keyAnalysisBtn.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByText("Writing…")).toBeTruthy();
     expect(screen.queryByText("First point")).toBeNull();
 
-    // User opens Key Analysis while still streaming; it should stay open after streaming ends.
     fireEvent.click(keyAnalysisBtn);
     expect(keyAnalysisBtn.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("First point")).toBeTruthy();

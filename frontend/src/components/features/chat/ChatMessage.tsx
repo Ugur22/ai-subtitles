@@ -131,7 +131,11 @@ export const ChatMessage = memo(function ChatMessage({
       )}
       {match(message.status)
         .with({ kind: "error" }, ({ retryQuestion }) => (
-          <ErrorMessageDisplay content={message.content} retryQuestion={retryQuestion} onRetry={onRetry} />
+          <ErrorMessageDisplay
+            content={message.content}
+            retryQuestion={retryQuestion}
+            onRetry={(question) => onRetry(question, message.original_attachments)}
+          />
         ))
         .with({ kind: "streaming" }, ({ phases, screenshotCount }) => (
           <>

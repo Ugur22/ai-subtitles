@@ -30,6 +30,8 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
 }) => {
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<ChatImageAttachment[]>([]);
+  const attachmentsRef = useRef<ChatImageAttachment[]>(attachments);
+  attachmentsRef.current = attachments;
   const [includeVisuals, setIncludeVisuals] = useState(true);
   const [screenshotModal, setScreenshotModal] = useState<ScreenshotModalState | null>(null);
   const [customInstructions, setCustomInstructions] = useState<string>("");
@@ -90,17 +92,15 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
       }
       if (prepared.length === 0) return;
 
-      setAttachments((prev) => {
-        const remaining = MAX_CHAT_IMAGES - prev.length;
-        if (remaining <= 0) {
-          toast.error(`You can attach up to ${MAX_CHAT_IMAGES} images per message.`);
-          return prev;
-        }
-        if (prepared.length > remaining) {
-          toast.error(`Only the first ${remaining} image(s) were added (max ${MAX_CHAT_IMAGES}).`);
-        }
-        return [...prev, ...prepared.slice(0, remaining)];
-      });
+      const remaining = MAX_CHAT_IMAGES - attachmentsRef.current.length;
+      if (remaining <= 0) {
+        toast.error(`You can attach up to ${MAX_CHAT_IMAGES} images per message.`);
+        return;
+      }
+      if (prepared.length > remaining) {
+        toast.error(`Only the first ${remaining} image(s) were added (max ${MAX_CHAT_IMAGES}).`);
+      }
+      setAttachments((prev) => [...prev, ...prepared].slice(0, MAX_CHAT_IMAGES));
     })();
   }, []);
 

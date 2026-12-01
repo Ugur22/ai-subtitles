@@ -71,9 +71,6 @@ export const AssistantMessageContent: React.FC<{
   const directAnswerIdx = sections.findIndex((s) =>
     s.heading.toLowerCase().includes("direct answer"),
   );
-  // Collapse secondary sections consistently as soon as they appear (instead of
-  // flipping on a character-length threshold mid-stream, which caused sections
-  // to snap shut while typing or right as generation finished).
   const shouldCollapseSecondary = hasMultipleSections && directAnswerIdx !== -1;
 
   return (

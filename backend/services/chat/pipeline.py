@@ -160,7 +160,6 @@ async def _await_with_heartbeat(task: asyncio.Task, event: dict) -> AsyncIterato
 
 
 def _prepare_user_images(attachments: Optional[list]) -> tuple[List[str], List[str]]:
-    """Normalize validated user image attachments into data URLs and display names."""
     if not attachments:
         return [], []
     urls: List[str] = []

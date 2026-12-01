@@ -1,4 +1,3 @@
-"""Tests for user-uploaded image attachments in chat."""
 import asyncio
 import base64
 import io
@@ -26,6 +25,9 @@ def test_user_image_attachment_validation():
 
     att_url = UserImageAttachment(data=data_url, media_type="image/png", name="ref.png")
     assert att_url.data == data_url
+
+    att_upper = UserImageAttachment(data=f"DATA:IMAGE/PNG;base64,{raw_b64}", media_type="image/png")
+    assert att_upper.data == data_url
 
     att_raw = UserImageAttachment(data=raw_b64, media_type="image/png")
     assert att_raw.data == raw_b64

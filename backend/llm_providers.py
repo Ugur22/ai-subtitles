@@ -46,17 +46,7 @@ def _compress_image(image_bytes: bytes, max_dimension: int = 1024, quality: int 
 
 
 def _load_image_as_base64(img_path: str) -> Optional[tuple[str, str]]:
-    """
-    Load an image from a data URL, HTTP(S) URL, or local path, compress it, and return as base64.
-
-    Args:
-        img_path: data:image/...;base64,... URL, http(s) URL, or local file path
-
-    Returns:
-        Tuple of (base64_data, media_type) or None if failed
-    """
     try:
-        # Check if it's an inline base64 data URL (e.g. user-uploaded chat image)
         if img_path.startswith('data:image/'):
             if ';base64,' not in img_path:
                 print("Warning: Invalid image data URL (missing ;base64,)")
