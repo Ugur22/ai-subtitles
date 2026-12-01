@@ -123,7 +123,7 @@ export const getCurrentUser = async (): Promise<User> => {
   });
 
   if (!response.ok) {
-    throw new Error('Not authenticated');
+    throw Object.assign(new Error('Not authenticated'), { status: response.status });
   }
 
   return response.json();
