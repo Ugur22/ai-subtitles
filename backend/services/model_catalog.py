@@ -45,7 +45,6 @@ def select_fast_planner_model(
 
     if normalized == "xai":
         if "fast" not in lowered_answer and "mini" not in lowered_answer:
-            # Prefer a non-reasoning fast Grok model if listed, else any fast/mini Grok.
             fast_non_reasoning = sorted(
                 (m for m in models if "fast" in m.lower() and "non-reasoning" in m.lower()),
                 reverse=True,
@@ -93,7 +92,6 @@ def select_fast_planner_model(
                 return "deepseek-chat", None
         return answer_model, None
 
-    # Groq and Ollama are already fast/local.
     return answer_model, None
 
 # Key-level errors: another endpoint with the same key cannot succeed.

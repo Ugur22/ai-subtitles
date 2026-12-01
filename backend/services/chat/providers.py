@@ -176,11 +176,6 @@ async def _get_planner_provider(
     planner_provider_name: Optional[str] = None,
     planner_model: Optional[str] = None,
 ):
-    """Resolve a lightweight provider for the agentic planning loop.
-
-    Never fails the request: any lookup or instantiation error falls back to
-    ``fallback_provider`` so chat always proceeds.
-    """
     mode = planner_mode or "auto"
     if mode == "same":
         return fallback_provider
@@ -215,7 +210,6 @@ async def _get_planner_provider(
     try:
         available_models = await list_models(key_provider, saved_key, timeout=4.0)
     except Exception:
-        # Catalog lookup is best-effort; Grok effort-downgrade and DeepSeek chat still work.
         available_models = []
 
     effective_answer_model = answer_model or getattr(fallback_provider, "model", None)

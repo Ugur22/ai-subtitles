@@ -553,15 +553,13 @@ class OpenAIProvider(OpenAIToolsMixin, BaseLLMProvider):
         temperature: float = 0.7,
         max_tokens: int = 2000,
     ) -> AsyncIterator[str]:
-        """Stream response with images using OpenAI Vision SSE."""
         import json as _json
 
         if not self.api_key or self.api_key == "your_openai_api_key_here":
             raise Exception("OpenAI API key not configured")
 
         loaded, _ = await _load_images_as_base64(image_paths)
-        image_data = [encoded for encoded, _ in loaded]
-        if not image_data:
+        if not loaded:
             async for chunk in self.generate_stream(messages, temperature, max_tokens):
                 yield chunk
             return
@@ -574,10 +572,10 @@ class OpenAIProvider(OpenAIToolsMixin, BaseLLMProvider):
         for idx, msg in enumerate(messages):
             if idx == last_user_idx:
                 content = [{"type": "text", "text": msg["content"]}]
-                for img_b64 in image_data:
+                for img_b64, media_type in loaded:
                     content.append({
                         "type": "image_url",
-                        "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"},
+                        "image_url": {"url": f"data:{media_type};base64,{img_b64}"},
                     })
                 formatted_messages.append({"role": msg["role"], "content": content})
             else:
@@ -597,7 +595,9 @@ class OpenAIProvider(OpenAIToolsMixin, BaseLLMProvider):
                     },
                     json=payload,
                 ) as response:
-                    self._raise_for_status(response)
+                    if response.is_error:
+                        await response.aread()
+                        self._raise_for_status(response)
                     async for line in response.aiter_lines():
                         if not line or not line.startswith("data:"):
                             continue
@@ -838,7 +838,6 @@ class AnthropicProvider(BaseLLMProvider):
         temperature: float = 0.7,
         max_tokens: int = 2000,
     ) -> AsyncIterator[str]:
-        """Stream response with images using Anthropic Messages SSE."""
         import json as _json
 
         if not self.api_key or self.api_key == "your_anthropic_api_key_here":
@@ -1029,7 +1028,6 @@ class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
         temperature: float = 0.7,
         max_tokens: int = 2000,
     ) -> AsyncIterator[str]:
-        """Stream response with images using Grok (xAI) Vision SSE."""
         import json as _json
 
         if not self.api_key or self.api_key == "your_xai_api_key_here":
@@ -1037,8 +1035,7 @@ class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
 
         image_paths = image_paths[: self.max_vision_images]
         loaded, _ = await _load_images_as_base64(image_paths)
-        image_data = [encoded for encoded, _ in loaded]
-        if not image_data:
+        if not loaded:
             async for chunk in self.generate_stream(messages, temperature, max_tokens):
                 yield chunk
             return
@@ -1051,10 +1048,10 @@ class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
         for idx, msg in enumerate(messages):
             if idx == last_user_idx:
                 content = [{"type": "text", "text": msg["content"]}]
-                for img_b64 in image_data:
+                for img_b64, media_type in loaded:
                     content.append({
                         "type": "image_url",
-                        "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"},
+                        "image_url": {"url": f"data:{media_type};base64,{img_b64}"},
                     })
                 formatted_messages.append({"role": msg["role"], "content": content})
             else:

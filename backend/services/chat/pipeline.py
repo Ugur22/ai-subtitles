@@ -5,6 +5,7 @@ the SSE events) and end with exactly one result object. The stream endpoint
 forwards the events; the JSON endpoint drains them via `final_result`.
 """
 import asyncio
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Dict, List, Optional, Union
 
@@ -361,75 +362,66 @@ async def stream_answer(prepared: Prepared, provider_name: Optional[str]) -> Asy
 
     if prepared.use_images:
         print(f"Using vision-capable model for analysis with {len(prepared.image_paths)} images")
-        vision_err: Optional[BaseException] = None
+        generating = phase("generating", "Writing answer")
+        vision_err: Optional[Exception] = None
         text_err: Optional[Exception] = None
         streamed_chunks: list[str] = []
         chunk_count = 0
 
-        # Prefer true vision streaming when available; keep 5s heartbeats during TTFT.
-        if hasattr(provider, "generate_with_images_stream"):
-            stream_iter = provider.generate_with_images_stream(
-                messages,
-                prepared.image_paths,
-                temperature=0.7,
-                max_tokens=2000,
-            )
-            try:
+        stream_iter = provider.generate_with_images_stream(
+            messages,
+            prepared.image_paths,
+            temperature=0.7,
+            max_tokens=2000,
+        )
+        try:
+            async with aclosing(stream_iter):
                 while True:
                     next_task = asyncio.create_task(stream_iter.__anext__())
-                    while not next_task.done():
-                        try:
-                            await asyncio.wait_for(
-                                asyncio.shield(next_task), timeout=HEARTBEAT_SECONDS
-                            )
-                        except asyncio.TimeoutError:
-                            yield phase("generating", "Writing answer")
                     try:
+                        async for beat in _await_with_heartbeat(next_task, generating):
+                            yield beat
                         chunk = next_task.result()
                     except StopAsyncIteration:
                         break
+                    finally:
+                        if not next_task.done():
+                            next_task.cancel()
                     if chunk:
                         chunk_count += 1
                         streamed_chunks.append(chunk)
                         yield {"type": "token", "content": chunk}
-            except BaseException as e:
-                vision_err = e
-                print(f"[chat/stream] generate_with_images_stream failed: {type(e).__name__}: {e}")
+        except Exception as e:
+            vision_err = e
+            print(f"[chat/stream] generate_with_images_stream failed: {type(e).__name__}: {e}")
 
         answer = "".join(streamed_chunks).strip()
-        if len(answer) < 20:
-            # Fallback to non-streaming vision call (e.g. mocks without stream or short reasoning stream).
-            if chunk_count == 0 or vision_err is None:
-                vision_task = asyncio.create_task(
-                    provider.generate_with_images(
-                        messages,
-                        prepared.image_paths,
-                        temperature=0.7,
-                        max_tokens=2000,
-                    )
+        if len(answer) < 20 and (chunk_count == 0 or vision_err is None):
+            vision_task = asyncio.create_task(
+                provider.generate_with_images(
+                    messages,
+                    prepared.image_paths,
+                    temperature=0.7,
+                    max_tokens=2000,
                 )
-                while not vision_task.done():
-                    try:
-                        await asyncio.wait_for(
-                            asyncio.shield(vision_task), timeout=HEARTBEAT_SECONDS
-                        )
-                    except asyncio.TimeoutError:
-                        yield phase("generating", "Writing answer")
-                    except BaseException as e:
-                        print(f"[chat/stream] vision task interrupted before completion: {type(e).__name__}: {e}")
-                        break
-                try:
-                    fallback_answer = (vision_task.result() or "").strip()
-                except BaseException as e:
-                    vision_err = e
-                    print(f"[chat/stream] generate_with_images failed: {type(e).__name__}: {e}")
-                    fallback_answer = ""
-                if len(fallback_answer) >= 20:
-                    if chunk_count > 0:
-                        yield {"type": "reset"}
-                    yield {"type": "token", "content": fallback_answer}
-                    return
-                answer = fallback_answer or answer
+            )
+            try:
+                async for beat in _await_with_heartbeat(vision_task, generating):
+                    yield beat
+                fallback_answer = (vision_task.result() or "").strip()
+            except Exception as e:
+                vision_err = e
+                print(f"[chat/stream] generate_with_images failed: {type(e).__name__}: {e}")
+                fallback_answer = ""
+            finally:
+                if not vision_task.done():
+                    vision_task.cancel()
+            if len(fallback_answer) >= 20:
+                if chunk_count > 0:
+                    yield {"type": "reset"}
+                yield {"type": "token", "content": fallback_answer}
+                return
+            answer = fallback_answer or answer
 
         print(f"[chat/stream] vision answer length: {len(answer)} (chunks={chunk_count})")
         if len(answer) >= 20:
@@ -448,7 +440,6 @@ async def stream_answer(prepared: Prepared, provider_name: Optional[str]) -> Asy
                 yield {"type": "reset"}
             yield {"type": "token", "content": answer}
         elif vision_err or text_err:
-            # Surface the provider error instead of pretending the model returned nothing.
             yield provider_error_event(text_err or vision_err, provider_name)
         else:
             yield {
