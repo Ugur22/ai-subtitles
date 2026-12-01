@@ -159,6 +159,22 @@ async def _await_with_heartbeat(task: asyncio.Task, event: dict) -> AsyncIterato
             yield event
 
 
+def _prepare_user_images(attachments: Optional[list]) -> tuple[List[str], List[str]]:
+    if not attachments:
+        return [], []
+    urls: List[str] = []
+    names: List[str] = []
+    for idx, att in enumerate(attachments, start=1):
+        raw = att.data.strip()
+        if raw.startswith("data:image/"):
+            data_url = raw
+        else:
+            data_url = f"data:{att.media_type};base64,{raw}"
+        urls.append(data_url)
+        names.append((att.name or "").strip() or f"Uploaded image {idx}")
+    return urls, names
+
+
 async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, Retrieved]]:
     req = ctx.chat_request
     question = req.question
@@ -208,7 +224,8 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
     search_results, context, sources = await _retrieve_text_context(
         video_hash, retrieval_question, req.n_results or 8
     )
-    if not search_results and not ctx.include_visuals:
+    has_user_images = bool(getattr(req, "user_images", None))
+    if not search_results and not ctx.include_visuals and not has_user_images:
         yield EarlyAnswer(response=_no_results(ctx), metered=False)
         return
 
@@ -264,7 +281,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
         audio_context=audio_context,
         audio_sources=audio_sources,
     )
-    if not retrieved.all_sources:
+    if not retrieved.all_sources and not has_user_images:
         yield EarlyAnswer(
             response=_no_results(ctx),
             metered=False,
@@ -293,19 +310,22 @@ async def prepare_generation(ctx: ChatContext, retrieved: Retrieved) -> AsyncIte
         else:
             retrieved = item
     provider_supports_vision = provider.supports_vision()
-    has_screenshots = ctx.include_visuals and bool(retrieved.image_paths)
+    screenshot_paths = retrieved.image_paths if ctx.include_visuals else []
+    user_image_urls, user_image_names = _prepare_user_images(getattr(req, "user_images", None))
+    combined_image_paths = [*screenshot_paths, *user_image_urls]
+    has_any_images = bool(combined_image_paths)
 
     visual_context = retrieved.visual_context
-    if has_screenshots and not provider_supports_vision:
+    if has_any_images and not provider_supports_vision:
         observations = _generate_visual_observations_with_fallback(
             request=ctx.request,
             question=retrieved.question,
-            image_paths=retrieved.image_paths,
+            image_paths=combined_image_paths,
             visual_context=visual_context,
             final_provider_name=ctx.provider_name,
         )
         if ctx.report_progress:
-            inspecting = phase("analyzing_visuals", "Inspecting screenshots")
+            inspecting = phase("analyzing_visuals", "Inspecting images")
             yield inspecting
             task = asyncio.create_task(observations)
             async for beat in _await_with_heartbeat(task, inspecting):
@@ -318,7 +338,7 @@ async def prepare_generation(ctx: ChatContext, retrieved: Retrieved) -> AsyncIte
 
     # Built after provider resolution so non-vision providers get the
     # observations as text instead of image payloads.
-    use_images = has_screenshots and provider_supports_vision
+    use_images = has_any_images and provider_supports_vision
     messages = _build_chat_messages(
         question=retrieved.question,
         context=retrieved.context,
@@ -328,13 +348,15 @@ async def prepare_generation(ctx: ChatContext, retrieved: Retrieved) -> AsyncIte
         custom_instructions=req.custom_instructions,
         conversation_history=req.conversation_history,
         overview_context=retrieved.overview_context,
+        user_image_names=user_image_names,
+        screenshot_count=len(screenshot_paths),
     )
     yield Prepared(
         provider=provider,
         messages=messages,
-        image_paths=retrieved.image_paths,
+        image_paths=combined_image_paths,
         use_images=use_images,
-        text_only_with_images=has_screenshots and not provider_supports_vision,
+        text_only_with_images=has_any_images and not provider_supports_vision,
         retrieved=retrieved,
         planner_model=getattr(planner_provider, "model", None),
     )

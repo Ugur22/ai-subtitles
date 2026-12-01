@@ -46,18 +46,18 @@ def _compress_image(image_bytes: bytes, max_dimension: int = 1024, quality: int 
 
 
 def _load_image_as_base64(img_path: str) -> Optional[tuple[str, str]]:
-    """
-    Load an image from a URL or local path, compress it, and return as base64.
-
-    Args:
-        img_path: URL (http/https) or local file path
-
-    Returns:
-        Tuple of (base64_data, media_type) or None if failed
-    """
     try:
+        if img_path.startswith('data:image/'):
+            if ';base64,' not in img_path:
+                print("Warning: Invalid image data URL (missing ;base64,)")
+                return None
+            _, b64_payload = img_path.split(';base64,', 1)
+            image_bytes = base64.b64decode(b64_payload, validate=True)
+            if len(image_bytes) > 5 * 1024 * 1024:
+                print("Warning: Inline image data URL exceeds 5 MB limit")
+                return None
         # Check if it's a URL
-        if img_path.startswith('http://') or img_path.startswith('https://'):
+        elif img_path.startswith('http://') or img_path.startswith('https://'):
             # Download from URL
             import httpx
             with httpx.Client(timeout=30.0, follow_redirects=True) as client:
@@ -86,7 +86,8 @@ def _load_image_as_base64(img_path: str) -> Optional[tuple[str, str]]:
         return (encoded, 'image/jpeg')
 
     except Exception as e:
-        print(f"Warning: Failed to load image {img_path}: {str(e)}")
+        label = img_path[:48] + "..." if img_path.startswith('data:') else img_path
+        print(f"Warning: Failed to load image {label}: {str(e)}")
         return None
 
 

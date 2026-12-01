@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useState, useLayoutEffect, useRef } from "react";
+import toast from "react-hot-toast";
 import { useTransition, animated } from "react-spring";
 import { ChatComposer } from "./ChatComposer";
 import { ChatMessage } from "./ChatMessage";
@@ -9,7 +10,8 @@ import { VideoSummaryStepper } from "./VideoSummaryStepper";
 import { useChatConversation } from "./hooks/useChatConversation";
 import { useChatIndexing } from "./hooks/useChatIndexing";
 import { useChatProviders } from "./hooks/useChatProviders";
-import type { ScreenshotModalState } from "./types";
+import { MAX_CHAT_IMAGES, prepareChatImageAttachment } from "./imageAttachments";
+import type { ChatImageAttachment, ScreenshotModalState } from "./types";
 
 interface ChatPanelProps {
   videoHash: string | null;
@@ -27,6 +29,9 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
   accessToken,
 }) => {
   const [input, setInput] = useState("");
+  const [attachments, setAttachments] = useState<ChatImageAttachment[]>([]);
+  const attachmentsRef = useRef<ChatImageAttachment[]>(attachments);
+  attachmentsRef.current = attachments;
   const [includeVisuals, setIncludeVisuals] = useState(true);
   const [screenshotModal, setScreenshotModal] = useState<ScreenshotModalState | null>(null);
   const [customInstructions, setCustomInstructions] = useState<string>("");
@@ -72,13 +77,49 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
     });
   };
 
-  const sendMessage = (text: string) => {
-    if (conversation.sendMessage(text)) setInput("");
+  const handleAddAttachments = useCallback((files: FileList | File[]) => {
+    const fileArray = Array.from(files);
+    if (fileArray.length === 0) return;
+
+    void (async () => {
+      const prepared: ChatImageAttachment[] = [];
+      for (const file of fileArray) {
+        try {
+          prepared.push(await prepareChatImageAttachment(file));
+        } catch (err: unknown) {
+          toast.error(err instanceof Error ? err.message : "Could not attach image.");
+        }
+      }
+      if (prepared.length === 0) return;
+
+      const remaining = MAX_CHAT_IMAGES - attachmentsRef.current.length;
+      if (remaining <= 0) {
+        toast.error(`You can attach up to ${MAX_CHAT_IMAGES} images per message.`);
+        return;
+      }
+      if (prepared.length > remaining) {
+        toast.error(`Only the first ${remaining} image(s) were added (max ${MAX_CHAT_IMAGES}).`);
+      }
+      setAttachments((prev) => [...prev, ...prepared].slice(0, MAX_CHAT_IMAGES));
+    })();
+  }, []);
+
+  const handleRemoveAttachment = useCallback((id: string) => {
+    setAttachments((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const sendMessage = (text: string, customAttachments?: ChatImageAttachment[]) => {
+    const toSend = customAttachments ?? attachments;
+    if (conversation.sendMessage(text, { attachments: toSend })) {
+      setInput("");
+      if (!customAttachments) setAttachments([]);
+    }
   };
 
   const startNewChat = () => {
     conversation.newChat();
     setInput("");
+    setAttachments([]);
     setScreenshotModal(null);
   };
 
@@ -202,6 +243,9 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
       <ChatComposer
         input={input}
         setInput={setInput}
+        attachments={attachments}
+        onAddAttachments={handleAddAttachments}
+        onRemoveAttachment={handleRemoveAttachment}
         loading={loading}
         customInstructions={customInstructions}
         setCustomInstructions={setCustomInstructions}

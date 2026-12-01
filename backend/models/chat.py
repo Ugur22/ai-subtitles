@@ -2,8 +2,56 @@
 Chat and RAG Pydantic models
 """
 from typing import List, Literal, Optional, Dict, Any
-from pydantic import BaseModel, Field
+import base64
+import binascii
+from pydantic import BaseModel, Field, field_validator
 from services.model_catalog import PlannerMode, ReasoningEffort
+
+MAX_USER_IMAGES = 4
+MAX_USER_IMAGE_BYTES = 5 * 1024 * 1024
+ALLOWED_IMAGE_MEDIA_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
+
+
+class UserImageAttachment(BaseModel):
+    """User-uploaded image passed to the chat model as extra visual context."""
+    data: str = Field(
+        ...,
+        min_length=1,
+        max_length=7_500_000,
+        description="Base64-encoded image payload or data:image/...;base64,... URL",
+    )
+    media_type: Literal["image/jpeg", "image/png", "image/webp", "image/gif"] = Field(
+        "image/jpeg",
+        description="MIME type of the image",
+    )
+    name: Optional[str] = Field(None, max_length=200, description="Optional filename")
+
+    @field_validator("data")
+    @classmethod
+    def _validate_base64_image(cls, value: str) -> str:
+        raw = value.strip()
+        normalized_mime: Optional[str] = None
+        if raw[:5].lower() == "data:":
+            if ";base64," not in raw:
+                raise ValueError("Image data URL must be base64-encoded")
+            header, payload = raw.split(";base64,", 1)
+            mime = header[5:].lower()
+            if mime not in ALLOWED_IMAGE_MEDIA_TYPES:
+                raise ValueError(f"Unsupported image media type: {mime}")
+            normalized_mime = mime
+        else:
+            payload = raw
+        try:
+            decoded = base64.b64decode(payload, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("Invalid base64 image data") from exc
+        if not decoded:
+            raise ValueError("Image data is empty")
+        if len(decoded) > MAX_USER_IMAGE_BYTES:
+            raise ValueError("Image exceeds the 5 MB limit")
+        if normalized_mime is not None:
+            return f"data:{normalized_mime};base64,{payload}"
+        return payload
 
 
 class IndexVideoRequest(BaseModel):
@@ -72,6 +120,11 @@ class ChatRequest(BaseModel):
         None,
         description="Previous conversation messages for multi-turn context. "
                     "List of {role: 'user'|'assistant', content: string}"
+    )
+    user_images: Optional[List[UserImageAttachment]] = Field(
+        None,
+        max_length=MAX_USER_IMAGES,
+        description="Optional user-uploaded images sent to the model as extra visual context (up to 4 images)",
     )
 
     model_config = {

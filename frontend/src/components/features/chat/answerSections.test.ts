@@ -17,6 +17,15 @@ describe("splitIntoSections", () => {
       "Details",
     ]);
   });
+
+  it("drops an incomplete trailing heading marker while streaming", () => {
+    expect(splitIntoSections("## Direct Answer\nYes.\n##", { isStreaming: true })).toEqual([
+      { heading: "Direct Answer", body: "Yes." },
+    ]);
+    expect(splitIntoSections("## Direct Answer\nYes.\n##", { isStreaming: false })).toEqual([
+      { heading: "Direct Answer", body: "Yes.\n##" },
+    ]);
+  });
 });
 
 describe("parsePersonComparisonSection", () => {
