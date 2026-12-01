@@ -151,6 +151,16 @@ def early_answer_events(early: EarlyAnswer, provider_name: Optional[str], video_
     ]
 
 
+_STREAM_END = object()
+
+
+async def _next_chunk(stream_iter: AsyncIterator[str]) -> Any:
+    try:
+        return await stream_iter.__anext__()
+    except StopAsyncIteration:
+        return _STREAM_END
+
+
 async def _await_with_heartbeat(task: asyncio.Task, event: dict) -> AsyncIterator[dict]:
     while not task.done():
         try:
@@ -399,16 +409,16 @@ async def stream_answer(prepared: Prepared, provider_name: Optional[str]) -> Asy
         try:
             async with aclosing(stream_iter):
                 while True:
-                    next_task = asyncio.create_task(stream_iter.__anext__())
+                    next_task = asyncio.create_task(_next_chunk(stream_iter))
                     try:
                         async for beat in _await_with_heartbeat(next_task, generating):
                             yield beat
                         chunk = next_task.result()
-                    except StopAsyncIteration:
-                        break
                     finally:
                         if not next_task.done():
                             next_task.cancel()
+                    if chunk is _STREAM_END:
+                        break
                     if chunk:
                         chunk_count += 1
                         streamed_chunks.append(chunk)
