@@ -77,61 +77,62 @@ export const AUDIENCE_USE_CASES: AudienceUseCase[] = [
 export const DEMO_SEGMENTS: DemoSegment[] = [
   {
     id: 'seg-1',
-    startLabel: '01:15',
-    endLabel: '01:28',
-    progressPct: 22,
-    srtRange: '00:01:15,120 --> 00:01:28,480',
-    vttRange: '00:01:15.120 --> 00:01:28.480',
-    speaker: 'Launch Control',
+    startLabel: '00:46',
+    endLabel: '00:58',
+    progressPct: 18,
+    srtRange: '00:00:46,120 --> 00:00:58,480',
+    vttRange: '00:00:46.120 --> 00:00:58.480',
+    speaker: 'Thom',
     speakerColorVar: 'var(--sp-1)',
-    text: 'T-minus 15 seconds, guidance is internal. Twelve, eleven, ten, nine, ignition sequence start.',
-    imageSrc: '/landing/apollo-control-room.jpg',
+    text: 'Look Celia, we have to follow our passions. You have your robotics, and I just want to be awesome in space.',
+    imageSrc: '/landing/tos-bridge.jpg',
     imageAlt:
-      'NASA flight controllers monitoring console displays during the Apollo 11 launch',
+      'Thom and Celia arguing on an Amsterdam canal bridge as Celia extends her bionic robotic hand',
   },
   {
     id: 'seg-2',
-    startLabel: '01:48',
-    endLabel: '02:02',
-    progressPct: 44,
-    srtRange: '00:01:48,040 --> 00:02:02,900',
-    vttRange: '00:01:48.040 --> 00:02:02.900',
-    speaker: 'Public Affairs',
+    startLabel: '01:02',
+    endLabel: '01:12',
+    progressPct: 38,
+    srtRange: '00:01:02,040 --> 00:01:12,900',
+    vttRange: '00:01:02.040 --> 00:01:12.900',
+    speaker: 'Celia',
     speakerColorVar: 'var(--sp-2)',
-    text: 'Six, five, four, three, two, one, zero, all engines running. Liftoff! We have a liftoff, 32 minutes past the hour.',
-    imageSrc: '/landing/apollo-console.jpg',
+    text: "Why don't you just admit that you're freaked out by my robot hand?",
+    imageSrc: '/landing/tos-bridge.jpg',
     imageAlt:
-      'Apollo 11 flight controller logging telemetry beside glowing CRT displays in Mission Control',
-    audioCue: 'Engine roar',
+      'Celia gesturing with her bionic arm toward Thom across the Amsterdam bridge railing',
+    audioCue: 'Traffic & wind',
   },
   {
     id: 'seg-3',
-    startLabel: '02:30',
-    endLabel: '02:48',
-    progressPct: 68,
-    srtRange: '00:02:30,300 --> 00:02:48,760',
-    vttRange: '00:02:30.300 --> 00:02:48.760',
-    speaker: 'Launch Control',
+    startLabel: '03:12',
+    endLabel: '03:28',
+    progressPct: 62,
+    srtRange: '00:03:12,300 --> 00:03:28,760',
+    vttRange: '00:03:12.300 --> 00:03:28.760',
+    speaker: 'Thom',
     speakerColorVar: 'var(--sp-1)',
-    text: 'Liftoff on Apollo 11. Tower cleared — Saturn V clears the umbilical arm at Launch Pad 39A.',
-    imageSrc: '/landing/apollo-pad39a.jpg',
+    text: "Forty years later, the dome over the Oude Kerk is all that's left of old Amsterdam.",
+    imageSrc: '/landing/tos-amsterdam.jpg',
     imageAlt:
-      'Red umbilical swing arm attached to the Saturn V rocket at Launch Pad 39A with the Florida coast behind it',
+      'Futuristic Amsterdam skyline with a massive industrial dome beside the Oude Kerk spire and a hovering ship in the clouds',
+    audioCue: 'Synth score',
   },
   {
     id: 'seg-4',
-    startLabel: '03:50',
-    endLabel: '04:04',
-    progressPct: 88,
-    srtRange: '00:03:50,150 --> 00:04:04,800',
-    vttRange: '00:03:50.150 --> 00:04:04.800',
-    speaker: 'Houston',
+    startLabel: '07:24',
+    endLabel: '07:36',
+    progressPct: 86,
+    srtRange: '00:07:24,150 --> 00:07:36,800',
+    vttRange: '00:07:24.150 --> 00:07:36.800',
+    speaker: 'Barley',
     speakerColorVar: 'var(--sp-3)',
-    text: 'Roger, roll. Houston now controlling — downrange telemetry is nominal across the room.',
-    imageSrc: '/landing/apollo-console.jpg',
+    text: 'Hold the perimeter inside the church — keep the memory simulation running!',
+    imageSrc: '/landing/tos-lab.jpg',
     imageAlt:
-      'Flight controller recording downrange telemetry notes at a Houston Mission Control console',
-    audioCue: 'Radio tone',
+      'Barley swinging down on a rope inside the ruined Oude Kerk hall during the robot attack',
+    audioCue: 'Explosion',
   },
 ];
 
@@ -145,31 +146,31 @@ export const TIMELINE_SLICES = [
 
 export const DEMO_QUESTIONS: DemoQuestion[] = [
   {
-    id: 'q-timeline',
-    prompt: 'When does Houston take over from Launch Control?',
+    id: 'q-hand',
+    prompt: 'Why do Thom and Celia argue on the bridge?',
     answer:
-      'At 03:50, after tower clear, Houston confirms the roll maneuver and takes over mission control as controllers monitor downrange telemetry.',
-    citedSegmentId: 'seg-4',
-    citedTime: '03:50',
-    citedLabel: '03:50',
-  },
-  {
-    id: 'q-pad',
-    prompt: 'Where does the Saturn V launch tower appear on screen?',
-    answer:
-      'The exterior camera cuts to the red umbilical swing arm against the Saturn V hull at Launch Pad 39A as the rocket clears the tower.',
-    citedSegmentId: 'seg-3',
-    citedTime: '02:30',
-    citedLabel: '02:30',
-  },
-  {
-    id: 'q-liftoff',
-    prompt: 'When is liftoff called during the countdown?',
-    answer:
-      'At 01:48, Public Affairs counts down to zero, confirms all engines running, and announces liftoff at 32 minutes past the hour.',
+      "At 00:46 and 01:02, Thom says they need to follow separate passions — robotics versus space — and Celia confronts him about being freaked out by her robot hand.",
     citedSegmentId: 'seg-2',
-    citedTime: '01:48',
-    citedLabel: '01:48',
+    citedTime: '01:02',
+    citedLabel: '01:02',
+  },
+  {
+    id: 'q-skyline',
+    prompt: 'Where does the hovering ship appear over Amsterdam?',
+    answer:
+      'At 03:12, the wide shot cuts to the foggy future Amsterdam skyline, showing the massive dome beside the Oude Kerk spire with a hovering craft above the rooftops.',
+    citedSegmentId: 'seg-3',
+    citedTime: '03:12',
+    citedLabel: '03:12',
+  },
+  {
+    id: 'q-barley',
+    prompt: 'When does Barley drop in to defend the simulation?',
+    answer:
+      'At 07:24, Barley swings down on a rope inside the church hall and shouts to hold the perimeter so the memory simulation stays online.',
+    citedSegmentId: 'seg-4',
+    citedTime: '07:24',
+    citedLabel: '07:24',
   },
 ];
 
@@ -279,7 +280,7 @@ export interface LandingProvider {
 }
 
 export const LLM_PROVIDERS: LandingProvider[] = [
-  { id: 'grok', name: 'Grok', role: 'Included default' },
+  { id: 'grok', name: 'Grok', role: 'xAI models' },
   { id: 'anthropic', name: 'Anthropic', role: 'Claude models' },
   { id: 'openai', name: 'OpenAI', role: 'GPT models' },
   { id: 'groq', name: 'Groq', role: 'Fast hosted models' },
@@ -292,13 +293,13 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: 'cost',
     question: 'What does it cost?',
     answer:
-      'Free while in beta. You only pay your AI provider if you choose to bring your own key.',
+      'Free while in beta. For video chat, you bring your own AI provider key (or connect a local Ollama server) and only pay your provider for what you use.',
   },
   {
     id: 'api-key',
     question: 'Do I need my own AI key?',
     answer:
-      'No. Chat works right away with Grok as the default provider. If you prefer another model, you can add a key for Anthropic, OpenAI, Groq, or DeepSeek, or connect a local Ollama server. Keys are stored encrypted per user.',
+      'Yes, for chat. Add your own key for Grok, Anthropic, OpenAI, Groq, or DeepSeek — stored encrypted per user — or connect a local Ollama server. Transcription, speaker separation, and subtitle export need no key.',
   },
   {
     id: 'file-length',
@@ -338,7 +339,7 @@ export const FAQ_ITEMS: FaqItem[] = [
   {
     id: 'who',
     question: "Who's behind this?",
-    answer: `Ugur Ertas, a developer in Rotterdam. Questions or feedback: ${SITE_CONFIG.contactEmail}.`,
+    answer: 'Ugur Ertas, a developer in Rotterdam.',
   },
 ];
 
@@ -383,39 +384,39 @@ export interface RagStageMeta {
 export const RAG_FRAMES: RagFrame[] = [
   {
     id: 'frame-0115',
-    time: '01:15',
-    label: 'Launch Control countdown',
-    imageSrc: '/landing/apollo-control-room.jpg',
+    time: '01:02',
+    label: 'Canal bridge argument',
+    imageSrc: '/landing/tos-bridge.jpg',
     imageAlt:
-      'Apollo 11 flight controllers seated along console rows during pre-launch checks',
+      'Thom and Celia arguing on an Amsterdam canal bridge as Celia extends her bionic robotic hand',
     caption:
-      'Wide 16mm view of the launch control floor as controllers run terminal count checks.',
+      'Daylight two-shot on an Amsterdam canal bridge with Celia holding out her bionic arm toward Thom.',
     dialogue:
-      'Launch Control: "T-minus 15 seconds, guidance is internal. Twelve, eleven, ten, nine, ignition sequence start."',
+      'Celia: "Why don\'t you just admit that you\'re freaked out by my robot hand?"',
   },
   {
     id: 'frame-0230',
-    time: '02:30',
-    label: 'Pad 39A umbilical arm',
-    imageSrc: '/landing/apollo-pad39a.jpg',
+    time: '03:12',
+    label: 'Future Amsterdam skyline',
+    imageSrc: '/landing/tos-amsterdam.jpg',
     imageAlt:
-      'Red launch gantry umbilical swing arm attached to the Saturn V hull at Launch Pad 39A',
+      'Foggy future Amsterdam rooftops with a massive dome beside the Oude Kerk spire and a hovering ship',
     caption:
-      'Visual caption: Exterior camera on the red umbilical swing arm against the Saturn V hull with the Florida coast behind it.',
+      'Visual caption: Wide establishing shot of future Amsterdam under blue mist, with an industrial dome beside the Oude Kerk tower and a hovering craft overhead.',
     dialogue:
-      'Silent exterior pad footage — no spoken radio traffic between 02:30 and 02:48.',
+      'Silent establishing sequence — atmospheric synth score with no spoken dialogue between 03:12 and 03:28.',
   },
   {
     id: 'frame-0350',
-    time: '03:50',
-    label: 'Houston telemetry log',
-    imageSrc: '/landing/apollo-console.jpg',
+    time: '07:24',
+    label: 'Oude Kerk defense',
+    imageSrc: '/landing/tos-lab.jpg',
     imageAlt:
-      'Flight controller writing telemetry notes beside live CRT displays in Houston Mission Control',
+      'Barley swinging down on a rope inside the ruined Oude Kerk hall during the battle',
     caption:
-      'Close-up of a Houston flight controller logging downrange readings beside glowing CRT telemetry tables.',
+      'Action close-up of Barley swinging down on a rope through sparks inside the ruined church hall.',
     dialogue:
-      'Houston: "Roger, roll. Houston now controlling — downrange telemetry is nominal across the room."',
+      'Barley: "Hold the perimeter inside the church — keep the memory simulation running!"',
   },
 ];
 
@@ -430,13 +431,13 @@ export const RAG_SCENARIOS: RagScenario[] = [
     traceSteps: [
       {
         stage: 'retrieve',
-        text: 'Relevant radio dialogue retrieved around 01:15 and 03:50',
+        text: 'Surrounding dialogue retrieved around 01:02 and 07:24',
         detail: 'Transcript & scene boundaries',
       },
       {
         stage: 'investigate',
-        text: 'Audio gap noticed — exterior pad frame captions inspected',
-        detail: 'read_visuals · 02:30–02:48',
+        text: 'Audio gap noticed — establishing skyline frame captions inspected',
+        detail: 'read_visuals · 03:12–03:28',
         isAgentic: true,
       },
       {
@@ -446,16 +447,16 @@ export const RAG_SCENARIOS: RagScenario[] = [
       },
     ],
     answer:
-      'During the quiet stretch between 02:30 and 02:48, the reel cuts outside to Launch Pad 39A, showing the red umbilical swing arm and fuel lines connected to the Saturn V hull against the Florida coastline before returning to Houston controllers logging telemetry.',
+      'During the quiet stretch between 03:12 and 03:28, the film cuts from the canal bridge flashback to a wide shot of future Amsterdam shrouded in blue mist, revealing a massive industrial dome built beside the Oude Kerk spire and a hovering ship above the rooftops.',
     citations: [
-      { frameId: 'frame-0115', time: '01:15' },
-      { frameId: 'frame-0230', time: '02:30' },
-      { frameId: 'frame-0350', time: '03:50' },
+      { frameId: 'frame-0115', time: '01:02' },
+      { frameId: 'frame-0230', time: '03:12' },
+      { frameId: 'frame-0350', time: '07:24' },
     ],
   },
   {
     id: 'specific-moment',
-    question: 'What happens at 02:30?',
+    question: 'What happens at 03:12?',
     strategyLabel: 'Timestamp & visual retrieval',
     waveformMode: 'timestamp-focus',
     highlightedFrameIds: ['frame-0230'],
@@ -464,7 +465,7 @@ export const RAG_SCENARIOS: RagScenario[] = [
       {
         stage: 'retrieve',
         text: 'Timestamp window and visual match retrieved',
-        detail: '02:30–02:48',
+        detail: '03:12–03:28',
       },
       {
         stage: 'investigate',
@@ -473,13 +474,13 @@ export const RAG_SCENARIOS: RagScenario[] = [
       },
       {
         stage: 'connect',
-        text: 'Frame caption and surrounding radio cue aligned',
+        text: 'Frame caption and surrounding audio cue aligned',
         detail: '1 cited moment',
       },
     ],
     answer:
-      'At 02:30, an elevated 16mm camera frames the red umbilical gantry arm meeting the white Saturn V fuselage at Pad 39A, overlooking the coastal lagoons of Cape Kennedy.',
-    citations: [{ frameId: 'frame-0230', time: '02:30' }],
+      'At 03:12, an elevated wide shot looks across historic Amsterdam canal houses toward a towering metal dome flanking the Oude Kerk bell tower, with a hovering craft suspended in the fog above.',
+    citations: [{ frameId: 'frame-0230', time: '03:12' }],
   },
   {
     id: 'video-overview',
@@ -491,7 +492,7 @@ export const RAG_SCENARIOS: RagScenario[] = [
     traceSteps: [
       {
         stage: 'retrieve',
-        text: 'Episode, act, and scene summaries retrieved',
+        text: 'Film, act, and scene summaries retrieved',
         detail: 'Hierarchical index',
       },
       {
@@ -501,16 +502,16 @@ export const RAG_SCENARIOS: RagScenario[] = [
       },
       {
         stage: 'connect',
-        text: 'Key archival chapters linked back to the timeline',
+        text: 'Key narrative chapters linked back to the timeline',
         detail: '3 cited moments',
       },
     ],
     answer:
-      'This 1969 NASA archival reel follows Launch Control through the Apollo 11 terminal countdown, cuts to exterior pad footage of the Saturn V at Pad 39A, and hands over to Houston controllers logging live telemetry after tower clear.',
+      'Tears of Steel opens with Thom and Celia breaking up on an Amsterdam canal bridge over her bionic hand, jumps forty years ahead to a dome-covered future Amsterdam, and follows Barley and the team defending the Oude Kerk while they try to rewrite Celia’s memory.',
     citations: [
-      { frameId: 'frame-0115', time: '01:15' },
-      { frameId: 'frame-0230', time: '02:30' },
-      { frameId: 'frame-0350', time: '03:50' },
+      { frameId: 'frame-0115', time: '01:02' },
+      { frameId: 'frame-0230', time: '03:12' },
+      { frameId: 'frame-0350', time: '07:24' },
     ],
   },
 ];

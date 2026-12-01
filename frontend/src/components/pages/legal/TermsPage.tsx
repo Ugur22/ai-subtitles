@@ -60,8 +60,8 @@ export const TermsPage: React.FC = () => {
           4. Third-party AI providers and self-hosting
         </h2>
         <p>
-          If you supply your own API key (Anthropic, OpenAI, Groq, DeepSeek) or
-          connect Ollama, your usage of those providers is governed by their
+          When you supply your own API key (Grok, Anthropic, OpenAI, Groq,
+          DeepSeek) or connect Ollama, your usage of those providers is governed by their
           respective terms. AI Subs is also{' '}
           <a
             href={SITE_CONFIG.githubRepoUrl}

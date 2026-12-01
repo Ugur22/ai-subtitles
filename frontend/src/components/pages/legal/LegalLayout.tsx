@@ -1,6 +1,5 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { SITE_CONFIG } from '../landing/demoData';
 
 interface LegalLayoutProps {
   title: string;
@@ -37,7 +36,7 @@ export const LegalLayout: React.FC<LegalLayoutProps> = ({
               to="/demo"
               className="text-sm font-medium text-text-secondary hover:text-text-primary transition-colors"
             >
-              Apollo 11 demo
+              Interactive demo
             </Link>
             <Link
               to="/register"
@@ -90,12 +89,6 @@ export const LegalLayout: React.FC<LegalLayoutProps> = ({
             >
               Terms
             </Link>
-            <a
-              href={`mailto:${SITE_CONFIG.contactEmail}`}
-              className="text-text-secondary hover:text-text-primary transition-colors"
-            >
-              Contact
-            </a>
           </div>
         </div>
       </footer>

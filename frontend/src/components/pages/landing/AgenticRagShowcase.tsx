@@ -12,13 +12,16 @@ import {
 } from './demoData';
 
 const LEFT_WAVE_BARS = [
-  18, 42, 28, 62, 36, 22, 48, 72, 44, 30, 56, 82, 66, 38, 52, 74, 46, 26,
+  14, 22, 38, 28, 18, 46, 62, 34, 24, 52, 74, 48, 30, 18, 42, 68, 82, 54,
+  36, 26, 48, 72, 58, 32, 20, 44, 64, 46, 28, 16, 34, 50, 38, 22, 16, 12,
 ];
 const CENTER_WAVE_BARS = [
-  24, 38, 68, 86, 54, 72, 48, 62, 78, 42, 58, 34,
+  16, 24, 38, 52, 68, 44, 30, 62, 86, 58, 40, 72, 54, 34, 48, 64, 78, 52,
+  36, 46, 60, 42, 28, 56, 70, 48, 32, 22, 44, 58, 38, 26, 18, 28, 20, 14,
 ];
 const RIGHT_WAVE_BARS = [
-  32, 54, 76, 48, 64, 84, 58, 36, 70, 50, 28, 60, 74, 42, 30, 52, 38, 20,
+  14, 26, 44, 32, 54, 76, 48, 34, 64, 84, 58, 38, 26, 52, 70, 50, 30, 22,
+  46, 62, 74, 44, 28, 36, 56, 68, 42, 26, 18, 40, 52, 36, 24, 18, 14, 10,
 ];
 
 export const AgenticRagShowcase: React.FC = () => {
@@ -60,7 +63,7 @@ export const AgenticRagShowcase: React.FC = () => {
       scenario.investigatedFrameId === 'frame-0230');
   const isRightFocused = focusedFrameId === 'frame-0350';
 
-  const noteTime = activeFrame ? activeFrame.time : '01:15–03:50';
+  const noteTime = activeFrame ? activeFrame.time : '01:02–07:24';
   const noteText = activeFrame
     ? scenario.waveformMode === 'silent-gap' && activeFrame.id === 'frame-0230'
       ? activeFrame.caption
@@ -80,7 +83,7 @@ export const AgenticRagShowcase: React.FC = () => {
               Ask your video
             </span>
             <span className="text-sm text-text-tertiary tabular-nums">
-              Illustrative walkthrough · NASA Apollo 11 Archive (Public Domain)
+              Illustrative walkthrough · Tears of Steel (Blender Foundation, CC-BY)
             </span>
           </div>
 
@@ -186,22 +189,23 @@ export const AgenticRagShowcase: React.FC = () => {
           aria-hidden="true"
         >
           <div
-            className={`relative h-[76px] rounded-md border px-3 py-2 flex flex-col justify-end overflow-hidden transition-colors ${
+            className={`relative h-[76px] rounded-md border px-3.5 py-2.5 flex flex-col justify-center overflow-hidden transition-colors ${
               isLeftFocused
                 ? 'bg-accent-dim border-accent-border'
                 : 'bg-base border-border-subtle'
             }`}
           >
-            <div className="flex items-end justify-between gap-1 h-10">
+            <div className="relative flex items-center justify-between h-10 w-full">
+              <span className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-px bg-border-subtle/70" />
               {LEFT_WAVE_BARS.map((height, i) => (
                 <span
                   key={`l-${i}`}
-                  className={`flex-1 rounded-full transition-colors ${
+                  className={`relative w-[2px] rounded-[1px] transition-colors ${
                     isLeftFocused
                       ? 'bg-accent'
                       : scenario.waveformMode === 'full-arc' ||
                           scenario.waveformMode === 'silent-gap'
-                        ? 'bg-text-tertiary/60'
+                        ? 'bg-text-tertiary/65'
                         : 'bg-border-default'
                   }`}
                   style={{ height: `${height}%` }}
@@ -210,14 +214,14 @@ export const AgenticRagShowcase: React.FC = () => {
             </div>
             {isLeftFocused && (
               <span className="text-xs text-accent font-medium tabular-nums mt-1">
-                Dialogue · 01:15–01:28
+                Dialogue · 01:02–01:12
               </span>
             )}
           </div>
 
           {scenario.waveformMode === 'silent-gap' ? (
             <div
-              className={`relative h-[76px] rounded-md border border-dashed px-3 py-2 flex flex-col items-center justify-center gap-1.5 transition-colors ${
+              className={`relative h-[76px] rounded-md border border-dashed px-3.5 py-2.5 flex flex-col items-center justify-center gap-1.5 transition-colors ${
                 isCenterFocused
                   ? 'bg-accent-dim border-accent'
                   : 'bg-base border-border-default'
@@ -229,25 +233,26 @@ export const AgenticRagShowcase: React.FC = () => {
                   isCenterFocused ? 'text-accent' : 'text-text-tertiary'
                 }`}
               >
-                Silent range · 02:30–02:48
+                Silent range · 03:12–03:28
               </span>
             </div>
           ) : (
             <div
-              className={`relative h-[76px] rounded-md border px-3 py-2 flex flex-col justify-end overflow-hidden transition-colors ${
+              className={`relative h-[76px] rounded-md border px-3.5 py-2.5 flex flex-col justify-center overflow-hidden transition-colors ${
                 isCenterFocused
                   ? 'bg-accent-dim border-accent-border'
                   : 'bg-base border-border-subtle'
               }`}
             >
-              <div className="flex items-end justify-between gap-1 h-10">
+              <div className="relative flex items-center justify-between h-10 w-full">
+                <span className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-px bg-border-subtle/70" />
                 {CENTER_WAVE_BARS.map((height, i) => (
                   <span
                     key={`c-${i}`}
-                    className={`flex-1 rounded-full transition-colors ${
+                    className={`relative w-[2px] rounded-[1px] transition-colors ${
                       isCenterFocused || scenario.waveformMode === 'full-arc'
                         ? 'bg-accent'
-                        : 'bg-text-tertiary/60'
+                        : 'bg-text-tertiary/65'
                     }`}
                     style={{ height: `${height}%` }}
                   />
@@ -255,29 +260,30 @@ export const AgenticRagShowcase: React.FC = () => {
               </div>
               {isCenterFocused && (
                 <span className="text-xs text-accent font-medium tabular-nums mt-1">
-                  Window · 02:30–02:48
+                  Window · 03:12–03:28
                 </span>
               )}
             </div>
           )}
 
           <div
-            className={`relative h-[76px] rounded-md border px-3 py-2 flex flex-col justify-end overflow-hidden transition-colors ${
+            className={`relative h-[76px] rounded-md border px-3.5 py-2.5 flex flex-col justify-center overflow-hidden transition-colors ${
               isRightFocused
                 ? 'bg-accent-dim border-accent-border'
                 : 'bg-base border-border-subtle'
             }`}
           >
-            <div className="flex items-end justify-between gap-1 h-10">
+            <div className="relative flex items-center justify-between h-10 w-full">
+              <span className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-px bg-border-subtle/70" />
               {RIGHT_WAVE_BARS.map((height, i) => (
                 <span
                   key={`r-${i}`}
-                  className={`flex-1 rounded-full transition-colors ${
+                  className={`relative w-[2px] rounded-[1px] transition-colors ${
                     isRightFocused
                       ? 'bg-accent'
                       : scenario.waveformMode === 'full-arc' ||
                           scenario.waveformMode === 'silent-gap'
-                        ? 'bg-text-tertiary/60'
+                        ? 'bg-text-tertiary/65'
                         : 'bg-border-default'
                   }`}
                   style={{ height: `${height}%` }}
@@ -286,7 +292,7 @@ export const AgenticRagShowcase: React.FC = () => {
             </div>
             {isRightFocused && (
               <span className="text-xs text-accent font-medium tabular-nums mt-1">
-                Dialogue · 03:50–04:04
+                Dialogue · 07:24–07:36
               </span>
             )}
           </div>

@@ -58,9 +58,9 @@ export const PrivacyPage: React.FC = () => {
             <strong style={{ color: 'var(--text-primary)' }}>
               Bring-your-own API keys:
             </strong>{' '}
-            If you configure your own key for Anthropic, OpenAI, Groq, or
-            DeepSeek, it is stored encrypted at rest per user and only used to
-            answer your chat requests.
+            Your API key for Grok, Anthropic, OpenAI, Groq, or DeepSeek is
+            stored encrypted at rest per user and only used to answer your chat
+            requests.
           </li>
         </ul>
       </section>
@@ -96,8 +96,8 @@ export const PrivacyPage: React.FC = () => {
           <code className="text-sm">us-central1</code>). Transcripts, metadata,
           and embeddings are stored in Supabase Postgres. The web interface is
           served via Netlify. When you ask a question in chat, the relevant
-          transcript snippets or frames are sent to your chosen AI provider
-          (Grok by default, or your configured provider).
+          transcript snippets or frames are sent to the AI provider you
+          configured (Grok, Anthropic, OpenAI, Groq, DeepSeek, or local Ollama).
         </p>
       </section>
 
