@@ -1,0 +1,100 @@
+{
+  "id": "tears-of-steel-demo",
+  "filename": "tears_of_steel_4k.mp4",
+  "title": "Tears of Steel (Blender Open Movie)",
+  "durationLabel": "12:14",
+  "sourceNote": "Blender Foundation (CC-BY 3.0) · Illustrative demo data",
+  "language": "English",
+  "speakers": [
+    { "name": "Thom", "colorVar": "var(--sp-1)", "role": "Lead" },
+    { "name": "Celia", "colorVar": "var(--sp-2)", "role": "Robotics engineer" },
+    { "name": "Barley", "colorVar": "var(--sp-3)", "role": "Oude Kerk defender" }
+  ],
+  "segments": [
+    {
+      "id": "seg-1",
+      "startLabel": "00:46",
+      "endLabel": "00:58",
+      "progressPct": 18,
+      "srtRange": "00:00:46,120 --> 00:00:58,480",
+      "vttRange": "00:00:46.120 --> 00:00:58.480",
+      "speaker": "Thom",
+      "speakerColorVar": "var(--sp-1)",
+      "text": "Look Celia, we have to follow our passions. You have your robotics, and I just want to be awesome in space.",
+      "imageSrc": "/landing/tos-bridge.jpg",
+      "imageAlt": "Thom and Celia arguing on an Amsterdam canal bridge as Celia extends her bionic robotic hand",
+      "frameCaption": "Daylight two-shot on an Amsterdam canal bridge as Thom and Celia argue beside the dark iron railing."
+    },
+    {
+      "id": "seg-2",
+      "startLabel": "01:02",
+      "endLabel": "01:12",
+      "progressPct": 38,
+      "srtRange": "00:01:02,040 --> 00:01:12,900",
+      "vttRange": "00:01:02.040 --> 00:01:12.900",
+      "speaker": "Celia",
+      "speakerColorVar": "var(--sp-2)",
+      "text": "Why don't you just admit that you're freaked out by my robot hand?",
+      "imageSrc": "/landing/tos-bridge.jpg",
+      "imageAlt": "Celia gesturing with her bionic arm toward Thom across the Amsterdam bridge railing",
+      "frameCaption": "Celia holds up her mechanical hand in front of Thom on the bridge.",
+      "audioCue": "Traffic & wind"
+    },
+    {
+      "id": "seg-3",
+      "startLabel": "03:12",
+      "endLabel": "03:28",
+      "progressPct": 62,
+      "srtRange": "00:03:12,300 --> 00:03:28,760",
+      "vttRange": "00:03:12.300 --> 00:03:28.760",
+      "speaker": "Thom",
+      "speakerColorVar": "var(--sp-1)",
+      "text": "Forty years later, the dome over the Oude Kerk is all that's left of old Amsterdam.",
+      "imageSrc": "/landing/tos-amsterdam.jpg",
+      "imageAlt": "Futuristic Amsterdam skyline with a massive industrial dome beside the Oude Kerk spire and a hovering ship in the clouds",
+      "frameCaption": "Wide establishing shot of future Amsterdam under blue mist, with a metal dome beside the Oude Kerk tower and a hovering craft overhead.",
+      "audioCue": "Synth score"
+    },
+    {
+      "id": "seg-4",
+      "startLabel": "07:24",
+      "endLabel": "07:36",
+      "progressPct": 86,
+      "srtRange": "00:07:24,150 --> 00:07:36,800",
+      "vttRange": "00:07:24.150 --> 00:07:36.800",
+      "speaker": "Barley",
+      "speakerColorVar": "var(--sp-3)",
+      "text": "Hold the perimeter inside the church — keep the memory simulation running!",
+      "imageSrc": "/landing/tos-lab.jpg",
+      "imageAlt": "Barley swinging down on a rope inside the ruined Oude Kerk hall during the robot attack",
+      "frameCaption": "Barley swings down on a rope through sparks inside the ruined Oude Kerk hall.",
+      "audioCue": "Explosion"
+    }
+  ],
+  "questions": [
+    {
+      "id": "q-hand",
+      "prompt": "Why do Thom and Celia argue on the bridge?",
+      "answer": "At 00:46 and 01:02, Thom says they need to follow separate passions — robotics versus space — and Celia confronts him about being freaked out by her robot hand.",
+      "citedSegmentId": "seg-2",
+      "citedTime": "01:02",
+      "citedLabel": "01:02"
+    },
+    {
+      "id": "q-skyline",
+      "prompt": "Where does the hovering ship appear over Amsterdam?",
+      "answer": "At 03:12, the wide shot cuts to the foggy future Amsterdam skyline, showing the massive dome beside the Oude Kerk spire with a hovering craft above the rooftops.",
+      "citedSegmentId": "seg-3",
+      "citedTime": "03:12",
+      "citedLabel": "03:12"
+    },
+    {
+      "id": "q-barley",
+      "prompt": "When does Barley drop in to defend the simulation?",
+      "answer": "At 07:24, Barley swings down on a rope inside the church hall and shouts to hold the perimeter so the memory simulation stays online.",
+      "citedSegmentId": "seg-4",
+      "citedTime": "07:24",
+      "citedLabel": "07:24"
+    }
+  ]
+}

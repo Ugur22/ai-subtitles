@@ -50,16 +50,16 @@ const CTA_BASE =
   'group inline-flex items-center justify-center gap-2 rounded-md border border-transparent bg-text-primary text-base dark:bg-accent dark:text-accent-text text-sm font-semibold tracking-[-0.01em] whitespace-nowrap transition duration-150 hover:opacity-90 active:scale-[0.97]';
 
 const FALLBACK_PAYLOAD: DemoWorkspacePayload = {
-  id: 'apollo-11-demo',
-  filename: 'apollo_11_launch_1969.mp4',
-  title: 'Apollo 11 Launch & Mission Control (1969)',
-  durationLabel: '05:00',
-  sourceNote: 'NASA Archive (Public Domain) · Illustrative demo data',
+  id: 'tears-of-steel-demo',
+  filename: 'tears_of_steel_4k.mp4',
+  title: 'Tears of Steel (Blender Open Movie)',
+  durationLabel: '12:14',
+  sourceNote: 'Blender Foundation (CC-BY 3.0) · Illustrative demo data',
   language: 'English',
   speakers: [
-    { name: 'Launch Control', colorVar: 'var(--sp-1)', role: 'Kennedy Space Center' },
-    { name: 'Public Affairs', colorVar: 'var(--sp-2)', role: 'Launch commentary' },
-    { name: 'Houston', colorVar: 'var(--sp-3)', role: 'Mission Control' },
+    { name: 'Thom', colorVar: 'var(--sp-1)', role: 'Lead' },
+    { name: 'Celia', colorVar: 'var(--sp-2)', role: 'Robotics engineer' },
+    { name: 'Barley', colorVar: 'var(--sp-3)', role: 'Oude Kerk defender' },
   ],
   segments: DEMO_SEGMENTS.map((seg) => ({
     ...seg,
@@ -115,7 +115,7 @@ export const DemoWorkspacePage: React.FC = () => {
   useEffect(() => {
     if (typeof fetch !== 'function' || import.meta.env.MODE === 'test') return;
     let cancelled = false;
-    fetch('/demo/apollo11.json')
+    fetch('/demo/tears-of-steel.json')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: DemoWorkspacePayload | null) => {
         if (!cancelled && data && Array.isArray(data.segments) && data.segments.length > 0) {
@@ -185,7 +185,7 @@ export const DemoWorkspacePage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `apollo_11_demo.${exportFormat}`;
+    a.download = `tears_of_steel_demo.${exportFormat}`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -589,7 +589,7 @@ export const DemoWorkspacePage: React.FC = () => {
                           type="text"
                           value={customQuestion}
                           onChange={(e) => setCustomQuestion(e.target.value)}
-                          placeholder="e.g. Who speaks after tower clear?"
+                          placeholder="e.g. Why are Thom and Celia arguing?"
                           className="flex-1 px-3 py-1.5 text-sm rounded-md border border-border-default bg-transparent text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
                         />
                         <button

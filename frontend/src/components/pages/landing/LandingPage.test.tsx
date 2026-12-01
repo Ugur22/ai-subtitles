@@ -46,7 +46,7 @@ describe('LandingPage', () => {
 
     // Secondary demo links
     expect(
-      screen.getAllByRole('link', { name: /explore the apollo 11 demo/i }).length
+      screen.getAllByRole('link', { name: /explore the tears of steel demo/i }).length
     ).toBe(2);
 
     // Reassurance line + audience strip
@@ -56,14 +56,14 @@ describe('LandingPage', () => {
     expect(screen.getByText('Journalists')).toBeTruthy();
     expect(screen.getByText('Archivists')).toBeTruthy();
 
-    // English-only Apollo 11 transcript (no French original)
+    // English-only Tears of Steel transcript
     expect(screen.queryByText(/À toutes les stations/i)).toBeNull();
-    expect(screen.getByText(/T-minus 15 seconds, guidance is internal/i)).toBeTruthy();
+    expect(screen.getByText(/freaked out by my robot hand/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Ask video' }));
     expect(screen.getAllByText(/Illustrative walkthrough/i).length).toBeGreaterThanOrEqual(2);
     expect(
-      screen.getByText(/Houston confirms the roll maneuver/i)
+      screen.getByText(/follow separate passions/i)
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Export' }));
@@ -125,19 +125,19 @@ describe('LandingPage', () => {
     expect(heading).toBeTruthy();
 
     expect(screen.getByText(/Agentic visual investigation/i)).toBeTruthy();
-    expect(screen.getByText(/read_visuals · 02:30–02:48/i)).toBeTruthy();
+    expect(screen.getByText(/read_visuals · 03:12–03:28/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('tab', { name: 'What is this video about?' }));
     expect(screen.getByText(/Hierarchical summaries/i)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'What happens at 02:30?' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'What happens at 03:12?' }));
     expect(screen.getByText(/Timestamp & visual retrieval/i)).toBeTruthy();
 
     const connectStage = screen.getByRole('button', { name: /03\s*Connect\./i });
     fireEvent.click(connectStage);
     expect(connectStage.getAttribute('aria-pressed')).toBe('true');
 
-    const citeButton = screen.getByRole('button', { name: '02:30' });
+    const citeButton = screen.getByRole('button', { name: '03:12' });
     fireEvent.click(citeButton);
     expect(citeButton.getAttribute('aria-pressed')).toBe('true');
   });

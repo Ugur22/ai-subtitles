@@ -370,7 +370,7 @@ export const LandingPage: React.FC = () => {
                     to="/demo"
                     className="text-sm font-medium text-text-secondary hover:text-accent py-2 px-1 transition-colors"
                   >
-                    Explore the Apollo 11 demo →
+                    Explore the Tears of Steel demo →
                   </Link>
                 </div>
                 <p className="text-sm text-text-tertiary mt-3.5 m-0 lp-hero-enter lp-hero-enter--delay-2">
@@ -596,9 +596,9 @@ export const LandingPage: React.FC = () => {
                 Choose the AI that answers your questions.
               </h2>
               <p className="text-base text-text-secondary max-w-[58ch] mt-4 m-0">
-                Works right away with Grok, no setup needed. Prefer another
-                model? Add your own key for Anthropic, OpenAI, Groq, or
-                DeepSeek, or run it locally with Ollama.
+                Connect your own key for Grok, Anthropic, OpenAI, Groq, or
+                DeepSeek — stored encrypted per user — or run locally with
+                Ollama. Switch models any time without re-transcribing.
               </p>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border border-border-subtle rounded-lg bg-surface overflow-hidden mt-10 divide-x divide-y lg:divide-y-0 divide-border-subtle">
@@ -690,7 +690,7 @@ export const LandingPage: React.FC = () => {
               </h2>
               <p className="text-base text-text-secondary max-w-[48ch] mx-auto mt-4 mb-8">
                 Transcribe a recording, separate speakers, and export SRT or
-                WebVTT subtitles — or explore the Apollo 11 demo first.
+                WebVTT subtitles — or explore the interactive demo first.
               </p>
               <div className="inline-flex flex-wrap items-center justify-center gap-x-6 gap-y-3">
                 <Link to={primaryCtaTo} className={`${CTA_BASE} h-11 px-5`}>
@@ -704,7 +704,7 @@ export const LandingPage: React.FC = () => {
                   to="/demo"
                   className="text-sm font-medium text-text-secondary hover:text-accent py-2 px-1 transition-colors"
                 >
-                  Explore the Apollo 11 demo →
+                  Explore the Tears of Steel demo →
                 </Link>
               </div>
             </div>
@@ -753,7 +753,7 @@ export const LandingPage: React.FC = () => {
                     to="/demo"
                     className="text-sm text-text-secondary hover:text-text-primary transition-colors"
                   >
-                    Apollo 11 demo
+                    Tears of Steel demo
                   </Link>
                 </li>
               </ul>
@@ -822,14 +822,6 @@ export const LandingPage: React.FC = () => {
                     LinkedIn
                   </a>
                 </li>
-                <li>
-                  <a
-                    href={`mailto:${SITE_CONFIG.contactEmail}`}
-                    className="text-sm text-text-secondary hover:text-text-primary transition-colors"
-                  >
-                    Contact
-                  </a>
-                </li>
               </ul>
             </div>
 
@@ -883,7 +875,7 @@ export const LandingPage: React.FC = () => {
               >
                 Open source on GitHub
               </a>{' '}
-              · Apollo 11 footage courtesy of NASA (public domain).
+              · Film stills from Tears of Steel (Blender Foundation, CC-BY).
             </p>
           </div>
         </div>

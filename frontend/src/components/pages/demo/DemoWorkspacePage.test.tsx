@@ -25,16 +25,16 @@ describe('DemoWorkspacePage', () => {
     );
 
     expect(
-      screen.getByRole('heading', { level: 1, name: /apollo 11 launch/i })
+      screen.getByRole('heading', { level: 1, name: /tears of steel/i })
     ).toBeTruthy();
     expect(screen.getByText(/Interactive demo · No account required/i)).toBeTruthy();
 
     // Search transcript
     const searchInput = screen.getByLabelText(/search demo transcript/i);
-    fireEvent.change(searchInput, { target: { value: 'Houston' } });
+    fireEvent.change(searchInput, { target: { value: 'perimeter' } });
     const transcriptPanel = screen.getByRole('tabpanel');
-    expect(within(transcriptPanel).getByText(/Houston now controlling/i)).toBeTruthy();
-    expect(within(transcriptPanel).queryByText(/T-minus 15 seconds/i)).toBeNull();
+    expect(within(transcriptPanel).getByText(/Hold the perimeter/i)).toBeTruthy();
+    expect(within(transcriptPanel).queryByText(/robot hand/i)).toBeNull();
 
     // Clear search and test Enroll voice signup modal
     fireEvent.change(searchInput, { target: { value: '' } });
@@ -66,7 +66,7 @@ describe('DemoWorkspacePage', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Ask video' }));
     expect(screen.getByText(/Cached answers for instant preview/i)).toBeTruthy();
-    expect(screen.getByText(/Houston confirms the roll maneuver/i)).toBeTruthy();
+    expect(screen.getByText(/follow separate passions/i)).toBeTruthy();
 
     const input = screen.getByLabelText(/ask your own question/i);
     fireEvent.change(input, { target: { value: 'Who speaks first?' } });

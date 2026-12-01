@@ -156,10 +156,10 @@ export const StudioWorkbench: React.FC = () => {
       <div className="flex items-center justify-between gap-4 px-4 py-3 border-b border-border-subtle bg-base">
         <div className="flex items-center gap-3 min-w-0">
           <span className="text-sm font-semibold text-text-primary truncate">
-            apollo_11_launch_1969.mp4
+            tears_of_steel_4k.mp4
           </span>
           <span className="text-sm text-text-tertiary tabular-nums whitespace-nowrap">
-            05:00 · NASA Archive
+            12:14 · Blender Foundation (CC-BY)
           </span>
         </div>
 
@@ -231,7 +231,7 @@ export const StudioWorkbench: React.FC = () => {
               </div>
 
               <span className="text-sm text-white/70 tabular-nums">
-                {activeSegment.startLabel} / 05:00
+                {activeSegment.startLabel} / 12:14
               </span>
             </div>
 
