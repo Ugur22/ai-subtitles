@@ -255,3 +255,43 @@ describe("useChatConversation lookups", () => {
     expect(message?.status).toEqual({ kind: "done" });
   });
 });
+
+describe("useChatConversation user image attachments", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("sends attached user_images in the stream payload and preserves them on retry", async () => {
+    const postSpy = vi.spyOn(axios, "post").mockImplementation(
+      (() => Promise.resolve(sseStream({ type: "token", content: "Looks like a chart" }, { type: "done" }))) as typeof axios.post,
+    );
+    const { result } = renderConversation();
+    const attachment = {
+      id: "att-1",
+      dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      mediaType: "image/png" as const,
+      name: "chart.png",
+    };
+
+    act(() => {
+      result.current.sendMessage("Compare this chart with the video", { attachments: [attachment] });
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    const firstBody = postSpy.mock.calls[0][1] as Record<string, unknown>;
+    expect(firstBody.user_images).toEqual([
+      { data: attachment.dataUrl, media_type: "image/png", name: "chart.png" },
+    ]);
+    expect(result.current.messages[0].attachments).toEqual([attachment]);
+    expect(result.current.messages[1].original_attachments).toEqual([attachment]);
+
+    act(() => {
+      result.current.retryMessage("Compare this chart with the video", [attachment]);
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(postSpy).toHaveBeenCalledTimes(2);
+    const retryBody = postSpy.mock.calls[1][1] as Record<string, unknown>;
+    expect(retryBody.user_images).toEqual([
+      { data: attachment.dataUrl, media_type: "image/png", name: "chart.png" },
+    ]);
+  });
+});

@@ -5,13 +5,18 @@ import { PROVIDER_LABELS, VISION_SUPPORTED_PROVIDERS } from "./chatSettings";
 import { ChatSettingsPanel } from "./ChatSettingsPanel";
 import type { ChatProvidersState } from "./hooks/useChatProviders";
 import { useSpeakerMentions } from "./hooks/useSpeakerMentions";
+import { CHAT_IMAGE_ACCEPT_ATTR, MAX_CHAT_IMAGES } from "./imageAttachments";
 import { getMentionContext } from "./mentions";
+import type { ChatImageAttachment } from "./types";
 
 type ActivePopover = "settings" | "instructions" | null;
 
 interface ChatComposerProps {
   input: string;
   setInput: (value: string) => void;
+  attachments: ChatImageAttachment[];
+  onAddAttachments: (files: FileList | File[]) => void;
+  onRemoveAttachment: (id: string) => void;
   loading: boolean;
   customInstructions: string;
   setCustomInstructions: (value: string) => void;
@@ -32,6 +37,9 @@ interface ChatComposerProps {
 export const ChatComposer: React.FC<ChatComposerProps> = ({
   input,
   setInput,
+  attachments,
+  onAddAttachments,
+  onRemoveAttachment,
   loading,
   customInstructions,
   setCustomInstructions,
@@ -49,8 +57,10 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   transcriptSpeakers,
 }) => {
   const [activePopover, setActivePopover] = useState<ActivePopover>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
   const composerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const {
     showMentions,
     setShowMentions,
@@ -183,12 +193,51 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     }
   };
 
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
+    }
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      onAddAttachments(imageFiles);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (Array.from(e.dataTransfer.types).includes("Files")) {
+      e.preventDefault();
+      setIsDragOver(true);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
+    if (files.length > 0) {
+      onAddAttachments(files);
+    }
+  };
+
   const modelLabel =
     chatProviders.selectedModel
     || PROVIDER_LABELS[chatProviders.selectedProvider]
     || "Model";
   const hasInstructions = customInstructions.trim().length > 0;
   const supportsVision = VISION_SUPPORTED_PROVIDERS.includes(chatProviders.selectedProvider);
+  const atImageLimit = attachments.length >= MAX_CHAT_IMAGES;
 
   return (
     <div ref={composerRef} className="composer">
@@ -282,19 +331,85 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           </div>
         )}
 
-        <div className="composer-box">
+        <div
+          className={`composer-box ${isDragOver ? "is-drag-over" : ""}`}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={CHAT_IMAGE_ACCEPT_ATTR}
+            multiple
+            className="hidden"
+            aria-label="Upload reference images"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                onAddAttachments(e.target.files);
+              }
+              e.target.value = "";
+            }}
+          />
+          {attachments.length > 0 && (
+            <div className="composer-attachments" aria-label="Attached images">
+              {attachments.map((att) => (
+                <div key={att.id} className="composer-attachment-thumb" title={att.name}>
+                  <img src={att.dataUrl} alt={att.name} />
+                  <button
+                    type="button"
+                    onClick={() => onRemoveAttachment(att.id)}
+                    className="composer-attachment-remove"
+                    aria-label={`Remove ${att.name}`}
+                    title={`Remove ${att.name}`}
+                  >
+                    <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5} aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <textarea
             ref={inputRef}
             rows={1}
             value={input}
             onChange={handleInputChange}
             onKeyDown={handleKeyPress}
+            onPaste={handlePaste}
             onKeyUp={(e) => e.stopPropagation()}
             onKeyPress={(e) => e.stopPropagation()}
-            placeholder={loading ? "Draft your next question…" : "Ask about this video… (@ speaker)"}
+            placeholder={
+              loading
+                ? "Draft your next question…"
+                : attachments.length > 0
+                  ? "Ask about these images and the video…"
+                  : "Ask about this video… (@ speaker)"
+            }
           />
           <div className="composer-row">
             <div className="composer-tools">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={loading || atImageLimit}
+                className={`composer-tool ${attachments.length > 0 ? "is-active" : ""}`}
+                aria-label={atImageLimit ? `Maximum ${MAX_CHAT_IMAGES} images attached` : "Attach image"}
+                title={
+                  atImageLimit
+                    ? `Up to ${MAX_CHAT_IMAGES} images per message`
+                    : `Attach image as extra context (${attachments.length}/${MAX_CHAT_IMAGES})`
+                }
+              >
+                <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.8} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
+                <span className="composer-tool-label">
+                  {attachments.length > 0 ? `Images (${attachments.length})` : "Image"}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => togglePopover("settings")}

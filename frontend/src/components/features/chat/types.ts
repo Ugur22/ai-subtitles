@@ -81,15 +81,26 @@ export function isChatSource(value: unknown): value is Source {
     })));
 }
 
+export type ChatImageMediaType = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+
+export interface ChatImageAttachment {
+  id: string;
+  dataUrl: string;
+  mediaType: ChatImageMediaType;
+  name: string;
+}
+
 export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
+  attachments?: ChatImageAttachment[];
   sources?: Source[];
   visual_query_used?: string;
   visual_query_variants?: string[];
   tool_calls?: ToolCallChip[];
   original_question?: string;
+  original_attachments?: ChatImageAttachment[];
   status: MessageStatus;
   swap?: SwapState;
 }

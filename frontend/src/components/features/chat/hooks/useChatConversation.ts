@@ -6,7 +6,7 @@ import { advancePhases, parseStreamSources, parseToolCalls, takeSseDataLines } f
 import { buildConversationHistory, newMessageId, settleStreamingMessages, updateMessageById, updateStreamingProgress } from "../messages";
 import { PHASE_LABELS, isPhaseId } from "../phases";
 import { useStableCallback } from "../../../../hooks/useStableCallback";
-import type { Message, PersonComparisonData, PlannerMode, ReasoningEffort, SwapState, TimelineFrame } from "../types";
+import type { ChatImageAttachment, Message, PersonComparisonData, PlannerMode, ReasoningEffort, SwapState, TimelineFrame } from "../types";
 
 interface ChatConversationOptions {
   videoHash: string | null;
@@ -39,9 +39,17 @@ export function useChatConversation({
     history: Array<{ role: string; content: string }>,
     assistantId: string,
     signal: AbortSignal,
+    attachments?: ChatImageAttachment[],
   ) => {
     const updateAssistant = (update: (message: Message) => Message) => updateMessage(assistantId, update);
     try {
+      const userImagesPayload = attachments && attachments.length > 0
+        ? attachments.map(({ dataUrl, mediaType, name }) => ({
+            data: dataUrl,
+            media_type: mediaType,
+            name,
+          }))
+        : undefined;
       const response = await axios.post<ReadableStream<Uint8Array>>(
         `${API_BASE_URL}/api/chat/stream`,
         {
@@ -56,6 +64,7 @@ export function useChatConversation({
           n_images: includeVisuals ? 6 : undefined,
           custom_instructions: customInstructions || undefined,
           conversation_history: history.length > 0 ? history : undefined,
+          user_images: userImagesPayload,
         },
         {
           signal,
@@ -223,15 +232,19 @@ export function useChatConversation({
 
   const sendMessage = (
     textToSend: string,
-    options?: { retry?: boolean }
+    options?: { retry?: boolean; attachments?: ChatImageAttachment[] }
   ): boolean => {
     if (!textToSend.trim() || !videoHash || loading) return false;
     const isRetry = Boolean(options?.retry);
+    const attachments = options?.attachments && options.attachments.length > 0
+      ? options.attachments
+      : undefined;
 
     const userMessage: Message = {
       id: newMessageId(),
       role: "user",
       content: textToSend,
+      attachments,
       status: { kind: "done" },
     };
 
@@ -240,11 +253,12 @@ export function useChatConversation({
       role: "assistant",
       content: "",
       original_question: textToSend,
+      original_attachments: attachments,
       status: {
         kind: "streaming",
         phases: [{
           id: "generating",
-          label: includeVisuals ? "Analyzing video" : PHASE_LABELS.generating,
+          label: includeVisuals || attachments ? "Analyzing video" : PHASE_LABELS.generating,
           status: "active",
           startedAt: Date.now(),
         }],
@@ -265,7 +279,7 @@ export function useChatConversation({
 
     void (async () => {
       try {
-        await sendViaStream(textToSend, history, placeholderAssistant.id, controller.signal);
+        await sendViaStream(textToSend, history, placeholderAssistant.id, controller.signal, attachments);
       } finally {
         const isLatestSend = streamController.current === controller;
         if (isLatestSend) {
@@ -305,7 +319,8 @@ export function useChatConversation({
     messages,
     loading,
     sendMessage: useStableCallback(sendMessage),
-    retryMessage: useStableCallback((question: string) => sendMessage(question, { retry: true })),
+    retryMessage: useStableCallback((question: string, attachments?: ChatImageAttachment[]) =>
+      sendMessage(question, { retry: true, attachments })),
     stopGeneration: useStableCallback(stopGeneration),
     swapComparisonFrame: useStableCallback(swapComparisonFrame),
     dismissSwapError: useStableCallback(dismissSwapError),

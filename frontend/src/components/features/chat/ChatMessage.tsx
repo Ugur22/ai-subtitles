@@ -7,12 +7,12 @@ import { ErrorMessageDisplay } from "./ErrorMessageDisplay";
 import { MessageSources } from "./MessageSources";
 import { PhaseIndicator } from "./PhaseIndicator";
 import { ChipPanel, SEARCH_ICON, SHIELD_CHECK_ICON } from "./ChipPanel";
-import type { Message, PersonComparisonData, ScreenshotModalState, TimelineFrame } from "./types";
+import type { ChatImageAttachment, Message, PersonComparisonData, ScreenshotModalState, Source, TimelineFrame } from "./types";
 
 interface ChatMessageProps {
   message: Message;
   loading?: boolean;
-  onRetry: (question: string) => void;
+  onRetry: (question: string, attachments?: ChatImageAttachment[]) => void;
   onSwapFrame: (
     messageId: string,
     originalQuestion: string | undefined,
@@ -56,10 +56,12 @@ export const ChatMessage = memo(function ChatMessage({
       toast.error("Couldn't copy to clipboard.");
     }
   };
+  const isStreaming = message.status.kind === "streaming";
   const content = message.content && (
     <AssistantMessageContent
       content={message.content}
       role={message.role}
+      isStreaming={isStreaming}
       onTimestampClick={onTimestampClick}
       onOpenScreenshots={(sources, currentIndex) => {
         setScreenshotModal({ currentIndex, sources });
@@ -100,6 +102,33 @@ export const ChatMessage = memo(function ChatMessage({
           : "msg-bubble"
       }
     >
+      {message.role === "user" && message.attachments && message.attachments.length > 0 && (
+        <div className="msg-attachments">
+          {message.attachments.map((att, index) => (
+            <button
+              key={att.id}
+              type="button"
+              className="msg-attachment-thumb"
+              title={att.name}
+              aria-label={`View attached image ${att.name}`}
+              onClick={() => {
+                const modalSources: Source[] = (message.attachments ?? []).map((item) => ({
+                  start_time: item.name,
+                  end_time: item.name,
+                  start: 0,
+                  end: 0,
+                  speaker: "Uploaded image",
+                  screenshot_url: item.dataUrl,
+                  type: "visual",
+                }));
+                setScreenshotModal({ currentIndex: index, sources: modalSources });
+              }}
+            >
+              <img src={att.dataUrl} alt={att.name} />
+            </button>
+          ))}
+        </div>
+      )}
       {match(message.status)
         .with({ kind: "error" }, ({ retryQuestion }) => (
           <ErrorMessageDisplay content={message.content} retryQuestion={retryQuestion} onRetry={onRetry} />
@@ -108,19 +137,6 @@ export const ChatMessage = memo(function ChatMessage({
           <>
             <PhaseIndicator phases={phases} screenshotCount={screenshotCount} />
             {content}
-            {message.content && (
-              <span
-                aria-hidden="true"
-                className="inline-block align-middle ml-0.5 animate-pulse"
-                style={{
-                  width: "0.55rem",
-                  height: "1em",
-                  background: "var(--accent)",
-                  borderRadius: "1px",
-                  marginBottom: "-0.1em",
-                }}
-              />
-            )}
           </>
         ))
         .with({ kind: "done" }, () => content)
@@ -158,7 +174,7 @@ export const ChatMessage = memo(function ChatMessage({
           {message.original_question && (
             <button
               type="button"
-              onClick={() => onRetry(message.original_question!)}
+              onClick={() => onRetry(message.original_question!, message.original_attachments)}
               disabled={loading}
               className="msg-action"
               aria-label="Regenerate answer"

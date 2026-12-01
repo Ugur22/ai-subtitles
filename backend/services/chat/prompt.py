@@ -18,6 +18,31 @@ def _overview_parts(overview_context: str) -> list:
     return ["", OVERVIEW_HEADING, overview_context]
 
 
+def _user_images_parts(user_image_names: Optional[list], screenshot_count: int) -> list:
+    if not user_image_names:
+        return []
+    count = len(user_image_names)
+    labels = ", ".join(f"{i + 1}. {name}" for i, name in enumerate(user_image_names))
+    if screenshot_count > 0:
+        ordering = (
+            f"The first {screenshot_count} attached image(s) are screenshots extracted from the video. "
+            f"The last {count} attached image(s) were uploaded directly by the user as extra reference content "
+            f"(not extracted from the video): {labels}."
+        )
+    else:
+        ordering = (
+            f"The user uploaded {count} image(s) directly as extra reference content "
+            f"(not extracted from the video): {labels}."
+        )
+    return [
+        "",
+        "USER-UPLOADED IMAGES (Extra content provided by the user):",
+        ordering,
+        "Analyze these user-uploaded image(s) alongside the video transcript and any video screenshots, "
+        "and clearly distinguish what you see in the user's uploaded image(s) vs. what appears in the video.",
+    ]
+
+
 def _build_chat_messages(
     question: str,
     context: str,
@@ -27,6 +52,8 @@ def _build_chat_messages(
     custom_instructions: Optional[str],
     conversation_history: Optional[list],
     overview_context: str = "",
+    user_image_names: Optional[list] = None,
+    screenshot_count: int = 0,
 ) -> list:
     """
     Build the messages list ready for the LLM from retrieved context.
@@ -82,14 +109,18 @@ Guidelines:
             system_message += f"\n\nUser's custom instructions (follow these preferences):\n{custom_instructions}"
 
         user_message_parts = [
-            "Based on the following transcript segments and screenshots from the video, please answer the question comprehensively.",
+            "Based on the following transcript segments and visual content, please answer the question comprehensively.",
             "",
             "VIDEO TRANSCRIPT CONTEXT:",
             context,
-            "",
-            "VISUAL CONTEXT (Screenshots provided):",
-            visual_context
         ]
+        if visual_context:
+            user_message_parts.extend([
+                "",
+                "VISUAL CONTEXT (Video screenshots provided):",
+                visual_context,
+            ])
+        user_message_parts.extend(_user_images_parts(user_image_names, screenshot_count))
 
         if audio_context:
             user_message_parts.extend([
@@ -186,6 +217,7 @@ Guidelines:
                 visual_context
             ])
 
+        user_message_parts.extend(_user_images_parts(user_image_names, screenshot_count))
         user_message_parts.extend(_overview_parts(overview_context))
         user_message_parts.extend([
             "",

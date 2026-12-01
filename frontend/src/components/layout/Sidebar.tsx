@@ -159,19 +159,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const renderContent = (compact: boolean, isMobileDrawer: boolean) => (
-    <div className="flex h-full flex-col bg-[#EBE7E0]/80 backdrop-blur-xl text-[#141418] dark:bg-[#0D0D11]/82 dark:text-[#F4EFE9]">
-      <div
-        className={[
-          'flex h-16 shrink-0 items-center border-b border-black/[0.06] dark:border-white/[0.06]',
-          compact ? 'justify-center px-2' : 'justify-between px-4',
-        ].join(' ')}
-      >
+    <div className="flex h-full flex-col overflow-hidden bg-[#EBE7E0]/80 backdrop-blur-xl text-[#141418] dark:bg-[#0D0D11]/82 dark:text-[#F4EFE9]">
+      <div className="flex h-16 shrink-0 items-center pl-5 pr-3 border-b border-black/[0.06] dark:border-white/[0.06]">
         <Link
           to="/"
           onClick={onCloseMobile}
           aria-label="AI Subs — All videos"
           title={compact ? 'AI Subs' : undefined}
-          className="group flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E29F6E]/50"
+          className="group flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E29F6E]/50"
         >
           <svg
             className="h-6 w-6 shrink-0 text-[#B86B35] dark:text-[#E29F6E]"
@@ -190,7 +185,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <path d="M20.5 10v4" />
           </svg>
           {!compact && (
-            <span className="text-sm font-medium tracking-[0.14em] text-[#141418] dark:text-[#F2E2D2]">
+            <span className="whitespace-nowrap text-sm font-medium tracking-[0.14em] text-[#141418] dark:text-[#F2E2D2]">
               AI SUBS
             </span>
           )}
@@ -203,7 +198,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             aria-expanded="true"
             aria-label="Collapse sidebar"
             title="Collapse sidebar"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#8A867D] transition-colors duration-150 hover:bg-black/[0.05] hover:text-[#141412] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:text-[#6B6860] dark:hover:bg-white/[0.06] dark:hover:text-[#F2F0EC] dark:focus-visible:ring-[#F2F0EC]/40"
+            className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#8A867D] transition-colors duration-150 hover:bg-black/[0.05] hover:text-[#141412] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:text-[#6B6860] dark:hover:bg-white/[0.06] dark:hover:text-[#F2F0EC] dark:focus-visible:ring-[#F2F0EC]/40"
           >
             <ChevronDoubleLeftIcon className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -214,7 +209,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onCloseMobile}
             aria-label="Close navigation menu"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-black/[0.08] text-[#6E6B64] transition-colors hover:text-[#141412] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:border-white/[0.1] dark:text-[#8E8B82] dark:hover:text-[#F2F0EC]"
+            className="ml-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-black/[0.08] text-[#6E6B64] transition-colors hover:text-[#141412] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141412]/40 dark:border-white/[0.1] dark:text-[#8E8B82] dark:hover:text-[#F2F0EC]"
           >
             <XMarkIcon className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -296,7 +291,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         aria-label="Primary navigation"
         data-collapsed={isCollapsed ? 'true' : 'false'}
         className={[
-          'hidden lg:block sticky top-0 h-screen shrink-0 border-r border-black/[0.07] bg-transparent transition-[width] duration-150 ease-out dark:border-white/[0.08] z-30',
+          'hidden lg:block sticky top-0 h-screen shrink-0 overflow-hidden border-r border-black/[0.07] bg-transparent transition-[width] duration-150 ease-out dark:border-white/[0.08] z-30',
           isCollapsed ? 'w-16' : 'w-52',
         ].join(' ')}
       >
