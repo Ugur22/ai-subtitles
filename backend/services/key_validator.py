@@ -1,12 +1,75 @@
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Tuple, Optional
+from typing import Optional
 import httpx
 from services.supabase_service import SupabaseService
 from services.provider_http import is_credit_exhausted, provider_error_detail
 
 
 PENDING_KEY_STALE_SECONDS = 600
+
+
+class KeyCheck(tuple):
+    """(is_valid, error) that also says whether the answer is safe to store.
+
+    A rate limit, outage or timeout is not evidence about the key, so a stored
+    is_valid must only change on a definitive result.
+    """
+
+    definitive: bool
+
+    def __new__(cls, valid: bool, error: Optional[str] = None, definitive: bool = True):
+        check = super().__new__(cls, (valid, error))
+        check.definitive = definitive
+        return check
+
+    @property
+    def valid(self) -> bool:
+        return self[0]
+
+    @property
+    def error(self) -> Optional[str]:
+        return self[1]
+
+
+def _transient(error: str) -> KeyCheck:
+    return KeyCheck(False, error, definitive=False)
+
+
+def _out_of_credits(response: httpx.Response) -> bool:
+    if response.status_code == 402:
+        return True
+    if response.status_code not in (400, 403, 429):
+        return False
+    detail = provider_error_detail(response)
+    # OpenAI's message ("exceeded your current quota") has no credit marker; its code does.
+    return (
+        is_credit_exhausted(detail)
+        or is_credit_exhausted(response.text[:300])
+        or "current quota" in detail.lower()
+    )
+
+
+def _from_status(response: httpx.Response, name: str) -> KeyCheck:
+    """Shared reading of a non-200 provider answer."""
+    status = response.status_code
+    if _out_of_credits(response):
+        return KeyCheck(False, f"{name} account is out of credits or over its billing quota")
+    if status == 401:
+        return KeyCheck(False, "Invalid API key")
+    if status == 403:
+        return KeyCheck(False, "API key does not have required permissions")
+    if status == 429:
+        return _transient(f"{name} rate limit reached, try again shortly")
+    return _transient(f"{name} returned status {status}")
+
+
+def _from_exception(error: Exception, name: str) -> KeyCheck:
+    if isinstance(error, httpx.TimeoutException):
+        return _transient("Request timed out")
+    if isinstance(error, httpx.ConnectError):
+        return _transient(f"Could not connect to {name} API")
+    return _transient(f"Test error: {error}")
 
 
 def sweep_stuck_pending_keys() -> int:
@@ -37,7 +100,7 @@ def sweep_stuck_pending_keys() -> int:
         return 0
 
 
-async def test_provider_key(provider: str, api_key: str) -> Tuple[bool, Optional[str]]:
+async def test_provider_key(provider: str, api_key: str) -> KeyCheck:
     """
     Test if API key is valid by making a minimal API call.
 
@@ -46,8 +109,8 @@ async def test_provider_key(provider: str, api_key: str) -> Tuple[bool, Optional
         api_key: Plain text API key to test
 
     Returns:
-        Tuple of (is_valid, error_message)
-        error_message is None if valid, otherwise contains error details
+        KeyCheck: unpacks as (is_valid, error_message); .definitive is False for
+        rate limits, outages and timeouts
     """
     try:
         # Set a reasonable timeout for validation requests
@@ -64,13 +127,13 @@ async def test_provider_key(provider: str, api_key: str) -> Tuple[bool, Optional
         elif provider == "deepseek":
             return await _test_deepseek(api_key, timeout)
         else:
-            return False, f"Unknown provider: {provider}"
+            return KeyCheck(False, f"Unknown provider: {provider}")
 
     except Exception as e:
-        return False, f"Test failed: {str(e)}"
+        return _transient(f"Test failed: {str(e)}")
 
 
-async def _test_groq(api_key: str, timeout: httpx.Timeout) -> Tuple[bool, Optional[str]]:
+async def _test_groq(api_key: str, timeout: httpx.Timeout) -> KeyCheck:
     """Test Groq API key by listing models."""
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -78,25 +141,12 @@ async def _test_groq(api_key: str, timeout: httpx.Timeout) -> Tuple[bool, Option
                 "https://api.groq.com/openai/v1/models",
                 headers={"Authorization": f"Bearer {api_key}"}
             )
-
-            if response.status_code == 200:
-                return True, None
-            elif response.status_code == 401:
-                return False, "Invalid API key"
-            elif response.status_code == 403:
-                return False, "API key does not have required permissions"
-            else:
-                return False, f"API returned status {response.status_code}"
-
-    except httpx.TimeoutException:
-        return False, "Request timed out"
-    except httpx.ConnectError:
-        return False, "Could not connect to Groq API"
+        return KeyCheck(True) if response.status_code == 200 else _from_status(response, "Groq")
     except Exception as e:
-        return False, f"Test error: {str(e)}"
+        return _from_exception(e, "Groq")
 
 
-async def _test_xai(api_key: str, timeout: httpx.Timeout) -> Tuple[bool, Optional[str]]:
+async def _test_xai(api_key: str, timeout: httpx.Timeout) -> KeyCheck:
     """Test xAI (Grok) API key by making a minimal generation request.
 
     xAI also refuses model listing when the team is out of credits, so a one-token
@@ -119,62 +169,54 @@ async def _test_xai(api_key: str, timeout: httpx.Timeout) -> Tuple[bool, Optiona
                 },
             )
 
-            if response.status_code == 200:
-                return True, None
-
-            # xAI answers 403 for exhausted credits too, so read the body before blaming permissions.
-            detail = provider_error_detail(response)
-            if response.status_code == 402 or is_credit_exhausted(detail):
-                return False, f"xAI account is out of credits or billing quota: {detail}"
-            if response.status_code == 401:
-                return False, "Invalid API key"
-            if response.status_code == 403:
-                return False, f"xAI refused the key: {detail}"
-            if response.status_code == 429:
-                return False, "xAI rate limit or quota exceeded"
-            return False, f"API returned status {response.status_code}: {detail}"
-
-    except httpx.TimeoutException:
-        return False, "Request timed out"
-    except httpx.ConnectError:
-        return False, "Could not connect to xAI API"
+        if response.status_code == 200:
+            return KeyCheck(True)
+        # xAI answers 403 for exhausted credits too, so only a non-credit 403 is a refusal.
+        if response.status_code == 403 and not _out_of_credits(response):
+            return KeyCheck(False, f"xAI refused the key: {provider_error_detail(response)}")
+        return _from_status(response, "xAI")
     except Exception as e:
-        return False, f"Test error: {str(e)}"
+        return _from_exception(e, "xAI")
 
 
-async def _test_openai(api_key: str, timeout: httpx.Timeout) -> Tuple[bool, Optional[str]]:
-    """Test OpenAI API key by listing models."""
+async def _test_openai(api_key: str, timeout: httpx.Timeout) -> KeyCheck:
+    """Test OpenAI API key with a tiny generation.
+
+    Listing models answers 200 for an account with no balance; only a generation
+    surfaces insufficient_quota.
+    """
     try:
+        model = os.getenv("OPENAI_MODEL", "gpt-5.6-terra")
         async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.get(
-                "https://api.openai.com/v1/models",
-                headers={"Authorization": f"Bearer {api_key}"}
+            response = await client.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": "Reply with OK."}],
+                    "max_completion_tokens": 16,
+                },
             )
 
-            if response.status_code == 200:
-                return True, None
-            elif response.status_code == 401:
-                return False, "Invalid API key"
-            elif response.status_code == 403:
-                return False, "API key does not have required permissions"
-            else:
-                return False, f"API returned status {response.status_code}"
-
-    except httpx.TimeoutException:
-        return False, "Request timed out"
-    except httpx.ConnectError:
-        return False, "Could not connect to OpenAI API"
+        if response.status_code == 200:
+            return KeyCheck(True)
+        # Anything short of 401 or a quota error means the key authenticated: a refused
+        # parameter (400), no access to this test model (403/404) or a rate limit (429)
+        # must not block saving a funded key that chat or captions can still use.
+        if response.status_code in (400, 403, 404, 429) and not _out_of_credits(response):
+            return KeyCheck(True)
+        return _from_status(response, "OpenAI")
     except Exception as e:
-        return False, f"Test error: {str(e)}"
+        return _from_exception(e, "OpenAI")
 
 
-async def _test_anthropic(api_key: str, timeout: httpx.Timeout) -> Tuple[bool, Optional[str]]:
-    """
-    Test Anthropic API key by making a minimal messages API call.
+async def _test_anthropic(api_key: str, timeout: httpx.Timeout) -> KeyCheck:
+    """Test Anthropic API key with a one-token message.
 
-    Note: Anthropic doesn't have a models listing endpoint, so we make a minimal
-    message request. Status 200 or 400 indicates valid key (400 means request format
-    issue, but key is valid).
+    A 400 or 429 still proves the key authenticated, unless it is the credit-balance error.
     """
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -192,26 +234,16 @@ async def _test_anthropic(api_key: str, timeout: httpx.Timeout) -> Tuple[bool, O
                 }
             )
 
-            # Both 200 (success) and 400 (bad request format) indicate valid key
-            # 401/403 indicate invalid/unauthorized key
-            if response.status_code in [200, 400]:
-                return True, None
-            elif response.status_code == 401:
-                return False, "Invalid API key"
-            elif response.status_code == 403:
-                return False, "API key does not have required permissions"
-            else:
-                return False, f"API returned status {response.status_code}"
-
-    except httpx.TimeoutException:
-        return False, "Request timed out"
-    except httpx.ConnectError:
-        return False, "Could not connect to Anthropic API"
+        if response.status_code == 200:
+            return KeyCheck(True)
+        if response.status_code in (400, 429) and not _out_of_credits(response):
+            return KeyCheck(True)
+        return _from_status(response, "Anthropic")
     except Exception as e:
-        return False, f"Test error: {str(e)}"
+        return _from_exception(e, "Anthropic")
 
 
-async def _test_deepseek(api_key: str, timeout: httpx.Timeout) -> Tuple[bool, Optional[str]]:
+async def _test_deepseek(api_key: str, timeout: httpx.Timeout) -> KeyCheck:
     """Test DeepSeek API key by listing models through its OpenAI-compatible API."""
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -219,19 +251,6 @@ async def _test_deepseek(api_key: str, timeout: httpx.Timeout) -> Tuple[bool, Op
                 "https://api.deepseek.com/models",
                 headers={"Authorization": f"Bearer {api_key}"}
             )
-
-            if response.status_code == 200:
-                return True, None
-            elif response.status_code == 401:
-                return False, "Invalid API key"
-            elif response.status_code == 403:
-                return False, "API key does not have required permissions"
-            else:
-                return False, f"API returned status {response.status_code}: {response.text[:200]}"
-
-    except httpx.TimeoutException:
-        return False, "Request timed out"
-    except httpx.ConnectError:
-        return False, "Could not connect to DeepSeek API"
+        return KeyCheck(True) if response.status_code == 200 else _from_status(response, "DeepSeek")
     except Exception as e:
-        return False, f"Test error: {str(e)}"
+        return _from_exception(e, "DeepSeek")

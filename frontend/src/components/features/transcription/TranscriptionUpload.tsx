@@ -41,6 +41,7 @@ import { useSettings } from "../../../hooks/useSettings";
 import { getMediaDurationSeconds } from "../../../utils/file";
 import {
   CAPTION_PROVIDER_ORDER,
+  findUnusableCaptionKeys,
   isVideoFileForCaptioning,
   type CaptionProvider,
   type CaptionProviderSelection,
@@ -135,6 +136,10 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
         : CAPTION_PROVIDER_ORDER.filter((provider) =>
             apiKeys.some((k) => k.provider === provider && k.is_valid === true),
           ),
+    [apiKeys, isLoadingApiKeys],
+  );
+  const unusableCaptionKeys = useMemo(
+    () => (isLoadingApiKeys ? [] : findUnusableCaptionKeys(apiKeys)),
     [apiKeys, isLoadingApiKeys],
   );
   const selectedCaptionOption: CaptionProviderSelection =
@@ -400,6 +405,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
               captionSelection={selectedCaptionOption}
               onCaptionSelectionChange={setCaptionOverride}
               availableCaptionProviders={availableCaptionProviders}
+              unusableCaptionKeys={unusableCaptionKeys}
               isLoadingCaptionKeys={isLoadingApiKeys}
               onOpenApiKeySettings={() => openSettings("api-keys")}
               onResetFile={handleResetSelectedFile}

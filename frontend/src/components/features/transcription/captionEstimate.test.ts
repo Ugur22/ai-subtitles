@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateCaptionUsage, isVideoFileForCaptioning } from "./captionEstimate";
+import { estimateCaptionUsage, findUnusableCaptionKeys, isVideoFileForCaptioning } from "./captionEstimate";
 
 describe("isVideoFileForCaptioning", () => {
   it("matches the worker's supported video extensions case-insensitively", () => {
@@ -61,5 +61,22 @@ describe("estimateCaptionUsage", () => {
       exceedsUploadPass: true,
       costRangeLabel: "~$0.14–$0.25",
     });
+  });
+});
+
+describe("findUnusableCaptionKeys", () => {
+  it("lists refused caption keys in provider order with their reason, ignoring valid, pending and chat-only keys", () => {
+    const keys = [
+      { provider: "anthropic", is_valid: false, validation_error: null },
+      { provider: "xai", is_valid: false, validation_error: "Out of credits or over the billing quota." },
+      { provider: "openai", is_valid: true, validation_error: null },
+      { provider: "groq", is_valid: false, validation_error: "Invalid API key" },
+    ];
+
+    expect(findUnusableCaptionKeys(keys)).toEqual([
+      { provider: "xai", shortLabel: "xAI", reason: "Out of credits or over the billing quota." },
+      { provider: "anthropic", shortLabel: "Anthropic", reason: "The provider refused this key." },
+    ]);
+    expect(findUnusableCaptionKeys([{ provider: "xai", is_valid: null, validation_error: null }])).toEqual([]);
   });
 });

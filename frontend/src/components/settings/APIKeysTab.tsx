@@ -41,7 +41,7 @@ const PROVIDERS = [
 ];
 
 export const APIKeysTab: React.FC = () => {
-  const { keys, addKey, deleteKey, isLoading } = useAPIKeys();
+  const { keys, addKey, deleteKey, testKey, isLoading } = useAPIKeys();
 
   return (
     <div className="space-y-4 p-4">
@@ -81,6 +81,9 @@ export const APIKeysTab: React.FC = () => {
               savedKey={savedKey}
               onSave={(key) => addKey(provider.id, key)}
               onDelete={() => deleteKey(provider.id)}
+              onRetest={async () => {
+                await testKey(provider.id);
+              }}
               isLoading={isLoading}
             />
           );

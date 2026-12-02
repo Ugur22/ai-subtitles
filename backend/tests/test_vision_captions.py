@@ -882,3 +882,124 @@ def test_worker_and_backfill_use_each_owners_selected_caption_provider(monkeypat
         ("alice", "openai", "alice-openai-key"),
         ("bob", "anthropic", "bob-anthropic-key"),
     ]
+
+
+def _key_problem_provider(status, body):
+    """A provider whose caption call goes through the real _post_caption_json."""
+    import httpx
+    import llm_providers
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, **kwargs):
+            return httpx.Response(status, json=body, request=httpx.Request("POST", url))
+
+    class Provider:
+        def __init__(self):
+            self.caption_abort_reason = None
+
+        def is_available(self):
+            return True
+
+        async def caption_image(self, _path):
+            await llm_providers._post_caption_json(
+                self, url="https://x/v1", headers={}, payload={}, timeout_seconds=5
+            )
+            return None
+
+    return Provider, FakeClient
+
+
+def _flag_calls(monkeypatch):
+    from services import key_status
+
+    calls = []
+    monkeypatch.setattr(
+        key_status, "mark_saved_key_unusable", lambda *args: calls.append(args) or True
+    )
+    return calls
+
+
+@pytest.mark.parametrize("status,body", [
+    (402, {"error": "Payment required"}),
+    (403, {"error": "Your team has used all available credits."}),
+    (401, {"error": "Incorrect API key"}),
+])
+def test_user_key_run_flags_owner_key_on_credit_or_auth_failure(caption_setup, monkeypatch, status, body):
+    service, _client, _, _ = caption_setup
+    import llm_providers
+
+    provider, fake_client = _key_problem_provider(status, body)
+    monkeypatch.setattr(llm_providers, "GrokProvider", provider)
+    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", fake_client)
+    calls = _flag_calls(monkeypatch)
+
+    asyncio.run(service.caption_video_images(
+        "same-hash", "alice", api_key="alice-xai-key", require_user_key=True, caption_provider="xai",
+    ))
+
+    assert len(calls) == 1
+    user_id, provider_name, api_key, message, observed_at = calls[0]
+    assert (user_id, provider_name, api_key) == ("alice", "xai", "alice-xai-key")
+    assert message in (llm_providers.CAPTION_KEY_OUT_OF_CREDITS, llm_providers.CAPTION_KEY_REJECTED)
+    assert observed_at.tzinfo is not None
+    assert "Payment" not in message and "Incorrect" not in message
+
+
+def test_plain_403_and_server_key_runs_never_flag_a_user_key(caption_setup, monkeypatch):
+    service, _client, _, _ = caption_setup
+    import llm_providers
+
+    calls = _flag_calls(monkeypatch)
+    provider, fake_client = _key_problem_provider(403, {"error": "Model not available to this team"})
+    monkeypatch.setattr(llm_providers, "GrokProvider", provider)
+    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", fake_client)
+    asyncio.run(service.caption_video_images(
+        "same-hash", "alice", api_key="alice-xai-key", require_user_key=True,
+    ))
+
+    provider, fake_client = _key_problem_provider(402, {"error": "Payment required"})
+    monkeypatch.setattr(llm_providers, "GrokProvider", provider)
+    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", fake_client)
+    asyncio.run(service.caption_video_images("same-hash", "alice", api_key="server-key"))
+
+    assert calls == []
+
+
+def test_key_problem_is_written_even_when_the_run_times_out(caption_setup, monkeypatch):
+    service, client, _, _ = caption_setup
+    import llm_providers
+
+    client.rows = [image("alice", f"a{i}") for i in range(3)]
+    monkeypatch.setattr(image_module.settings, "XAI_CAPTION_CONCURRENCY", 1)
+    calls = _flag_calls(monkeypatch)
+
+    class FlagThenHang:
+        def __init__(self):
+            self.caption_abort_reason = None
+
+        def is_available(self):
+            return True
+
+        async def caption_image(self, _path):
+            if getattr(self, "caption_key_problem", None):
+                await asyncio.sleep(10)
+            self.caption_key_problem = llm_providers.CAPTION_KEY_OUT_OF_CREDITS
+            from datetime import datetime, timezone
+            self.caption_key_problem_at = datetime.now(timezone.utc)
+            return None
+
+    monkeypatch.setattr(llm_providers, "GrokProvider", FlagThenHang)
+    asyncio.run(service.caption_video_images(
+        "same-hash", "alice", api_key="alice-xai-key", require_user_key=True, timeout_seconds=0.3,
+    ))
+
+    assert len(calls) == 1

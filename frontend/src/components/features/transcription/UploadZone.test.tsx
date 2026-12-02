@@ -151,6 +151,50 @@ describe("UploadZone", () => {
     expect(screen.getByText(/Faster mode typically finishes in a few minutes/i)).toBeTruthy();
   });
 
+  it("warns before upload when a saved caption key was refused, with a link to fix it in Settings", () => {
+    const onOpenApiKeySettings = vi.fn();
+    const videoFile = new File(["video"], "clip.mp4", { type: "video/mp4" });
+    const xaiOutOfCredits = [
+      { provider: "xai" as const, shortLabel: "xAI", reason: "Out of credits or over the billing quota." },
+    ];
+
+    const { rerender } = render(
+      <UploadZone
+        {...baseProps()}
+        file={videoFile}
+        selectedFileDuration={60}
+        availableCaptionProviders={[]}
+        unusableCaptionKeys={xaiOutOfCredits}
+        onOpenApiKeySettings={onOpenApiKeySettings}
+      >
+        <div />
+      </UploadZone>,
+    );
+
+    expect(screen.getByText(/Your xAI key can't be used:/)).toBeTruthy();
+    expect(screen.getByText(/Out of credits or over the billing quota\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add API key in Settings" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fix in Settings" }));
+    expect(onOpenApiKeySettings).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <UploadZone
+        {...baseProps()}
+        file={videoFile}
+        selectedFileDuration={60}
+        captionSelection="openai"
+        availableCaptionProviders={["openai"]}
+        unusableCaptionKeys={xaiOutOfCredits}
+        onOpenApiKeySettings={onOpenApiKeySettings}
+      >
+        <div />
+      </UploadZone>,
+    );
+
+    expect((screen.getByLabelText("AI scene captions") as HTMLSelectElement).value).toBe("openai");
+    expect(screen.getByText(/Your xAI key can't be used:/)).toBeTruthy();
+  });
+
   it("lets users pick among saved vision providers, defaults to Off with Settings link when keyless, and hides for audio", () => {
     const props = baseProps();
     const onCaptionSelectionChange = vi.fn();

@@ -50,6 +50,8 @@ export const useAPIKeys = () => {
   const testKeyMutation = useMutation({
     mutationFn: (provider: LLMProvider) => keysService.testAPIKey(provider),
     onSuccess: (data) => {
+      // A re-test of a saved key stores its result, so the upload card must refetch.
+      invalidateKeyDependents();
       if (data.valid) {
         toast.success('API key is valid!');
       } else {

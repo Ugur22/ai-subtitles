@@ -16,6 +16,7 @@ interface ProviderCardProps {
   savedKey?: APIKey;
   onSave: (key: string) => Promise<void>;
   onDelete: () => Promise<void>;
+  onRetest?: () => Promise<void>;
   isLoading?: boolean;
 }
 
@@ -24,11 +25,13 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
   savedKey,
   onSave,
   onDelete,
+  onRetest,
   isLoading,
 }) => {
   const [inputValue, setInputValue] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isRetesting, setIsRetesting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const handleSave = async () => {
@@ -43,6 +46,18 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
       setSaveError(error instanceof Error ? error.message : 'Failed to save API key');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleRetest = async () => {
+    if (!onRetest) return;
+    setIsRetesting(true);
+    try {
+      await onRetest();
+    } catch {
+      // Error handled by parent
+    } finally {
+      setIsRetesting(false);
     }
   };
 
@@ -100,6 +115,18 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
 
           {savedKey.validation_error && (
             <p className="text-xs mt-2" style={{ color: 'var(--c-error)' }}>{savedKey.validation_error}</p>
+          )}
+
+          {savedKey.is_valid === false && onRetest && (
+            <button
+              type="button"
+              onClick={handleRetest}
+              disabled={isRetesting || isDeleting || isLoading}
+              className="text-xs font-medium mt-2 transition-colors duration-150 hover:underline disabled:opacity-40"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {isRetesting ? 'Re-testing...' : 'Re-test key'}
+            </button>
           )}
 
           {savedKey.validated_at && (

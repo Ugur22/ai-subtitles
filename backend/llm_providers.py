@@ -12,6 +12,7 @@ import copy
 import json
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from abc import ABC, abstractmethod
 from typing import AsyncIterator, Dict, List, Optional, Any
 from dotenv import load_dotenv
@@ -1352,6 +1353,29 @@ def _caption_abort_from_status(status: int, response: httpx.Response) -> Optiona
     return None
 
 
+CAPTION_KEY_OUT_OF_CREDITS = "Out of credits or over the billing quota. Top up, then re-test the key."
+CAPTION_KEY_REJECTED = "The provider rejected this key. Replace it or re-test it."
+
+
+def _caption_key_problem(status: int, response: httpx.Response) -> Optional[str]:
+    """What to tell the owner about their saved key, or None when the failure says
+    nothing about it. Fixed text: provider bodies can echo part of the key. A plain
+    403 may be model access only, which still leaves chat working, so it stays quiet."""
+    if status == 401:
+        return CAPTION_KEY_REJECTED
+    detail = provider_error_detail(response)
+    if status == 402 or (
+        status in (400, 403, 429)
+        and (
+            is_credit_exhausted(detail)
+            or is_credit_exhausted(response.text[:300])
+            or "current quota" in detail.lower()
+        )
+    ):
+        return CAPTION_KEY_OUT_OF_CREDITS
+    return None
+
+
 async def _post_caption_json(
     provider: Any,
     *,
@@ -1381,6 +1405,10 @@ async def _post_caption_json(
             abort_reason = _caption_abort_from_status(status, e.response)
             if abort_reason:
                 provider.caption_abort_reason = abort_reason
+                key_problem = _caption_key_problem(status, e.response)
+                if key_problem and not getattr(provider, "caption_key_problem", None):
+                    provider.caption_key_problem = key_problem
+                    provider.caption_key_problem_at = datetime.now(timezone.utc)
                 print(f"Caption request failed ({abort_reason}): {e.response.text[:200]}")
                 return None
             if status in retry_statuses and attempt == 0:

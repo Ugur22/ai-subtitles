@@ -38,6 +38,32 @@ export const CAPTION_PROVIDER_INFO: Record<CaptionProvider, CaptionProviderInfo>
 };
 
 export const CAPTION_MODEL_NAME = CAPTION_PROVIDER_INFO.xai.model;
+
+export interface UnusableCaptionKey {
+  provider: CaptionProvider;
+  shortLabel: string;
+  reason: string;
+}
+
+interface SavedKeyStatus {
+  provider: string;
+  is_valid: boolean | null;
+  validation_error: string | null;
+}
+
+/** Saved caption-capable keys the provider refused (no credits, revoked), so the
+ * upload card can say why captions are off instead of hiding the key. */
+export function findUnusableCaptionKeys(keys: readonly SavedKeyStatus[]): UnusableCaptionKey[] {
+  return CAPTION_PROVIDER_ORDER.flatMap((provider) => {
+    const key = keys.find((k) => k.provider === provider);
+    if (!key || key.is_valid !== false) return [];
+    return [{
+      provider,
+      shortLabel: CAPTION_PROVIDER_INFO[provider].shortLabel,
+      reason: key.validation_error || "The provider refused this key.",
+    }];
+  });
+}
 export const MAX_WORKER_CAPTION_FRAMES = 120;
 
 const CAPTION_VIDEO_EXTENSIONS = new Set([".mp4", ".mpeg", ".webm", ".mov", ".mkv"]);
