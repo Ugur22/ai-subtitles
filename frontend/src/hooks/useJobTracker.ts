@@ -44,6 +44,33 @@ const readCachedFirstPage = (): Job[] => {
   }
 };
 
+// Drop a job from the cached first page, so a reload during its DELETE request
+// doesn't show it. Returns a function that puts it back if the delete fails.
+const dropFromCache = (jobId: string): (() => void) => {
+  const noop = () => {};
+  try {
+    const cached: unknown = JSON.parse(localStorage.getItem(JOBS_CACHE_KEY) ?? '[]');
+    if (!Array.isArray(cached)) return noop;
+    const index = (cached as Job[]).findIndex(j => j.job_id === jobId);
+    if (index === -1) return noop;
+    const [entry] = cached.splice(index, 1);
+    localStorage.setItem(JOBS_CACHE_KEY, JSON.stringify(cached));
+    return () => {
+      try {
+        const now: unknown = JSON.parse(localStorage.getItem(JOBS_CACHE_KEY) ?? '[]');
+        if (!Array.isArray(now) || (now as Job[]).some(j => j.job_id === jobId)) return;
+        now.splice(Math.min(index, now.length), 0, entry);
+        localStorage.setItem(JOBS_CACHE_KEY, JSON.stringify(now));
+      } catch {
+        // The next successful fetch rewrites the cache.
+      }
+    };
+  } catch {
+    // Unreadable or unavailable storage: the next successful fetch rewrites the cache.
+    return noop;
+  }
+};
+
 export const useJobTracker = () => {
   const [jobs, setJobs] = useState<Job[]>(readCachedFirstPage);
   const [isLoading, setIsLoading] = useState(jobs.length === 0);
@@ -246,14 +273,17 @@ export const useJobTracker = () => {
    */
   const deleteJob = useCallback(async (job: Job) => {
     setHiddenIds(prev => new Set(prev).add(job.job_id));
+    const restoreCache = dropFromCache(job.job_id);
     try {
       await deleteJobPermanent(job.job_id, job.access_token);
     } catch (error) {
+      restoreCache();
       setHiddenIds(prev => {
         const next = new Set(prev);
         next.delete(job.job_id);
         return next;
       });
+      fetchJobs();
       throw error;
     }
     // The id stays hidden on success: the refetch is async, and un-hiding
