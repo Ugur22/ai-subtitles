@@ -6,9 +6,11 @@ import { formatFileSize } from "../../../utils/file";
 import { secondsToTimeString } from "../../../utils/time";
 import type { WhisperModelChoice } from "../../../types/job";
 import {
+  CAPTION_PROVIDER_INFO,
   estimateCaptionUsage,
   isVideoFileForCaptioning,
-  MAX_WORKER_CAPTION_FRAMES,
+  type CaptionProvider,
+  type CaptionProviderSelection,
 } from "./captionEstimate";
 
 interface SelectOption<T extends string = string> {
@@ -95,9 +97,11 @@ interface UploadZoneProps {
   maxFreeMinutes?: number;
   selectedFileDuration?: number | null;
   durationLimitError?: string | null;
-  captionFrames?: boolean;
-  onCaptionFramesChange?: (enabled: boolean) => void;
-  xaiKeyStatus?: "loading" | "valid" | "missing";
+  captionSelection?: CaptionProviderSelection;
+  onCaptionSelectionChange?: (selection: CaptionProviderSelection) => void;
+  availableCaptionProviders?: CaptionProvider[];
+  isLoadingCaptionKeys?: boolean;
+  onOpenApiKeySettings?: () => void;
   onResetFile?: () => void;
   children: React.ReactNode;
 }
@@ -195,9 +199,11 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
     maxFreeMinutes = 30,
     selectedFileDuration = null,
     durationLimitError = null,
-    captionFrames = true,
-    onCaptionFramesChange,
-    xaiKeyStatus = "loading",
+    captionSelection = "off",
+    onCaptionSelectionChange,
+    availableCaptionProviders = [],
+    isLoadingCaptionKeys = false,
+    onOpenApiKeySettings,
     onResetFile,
     children,
   }) => {
@@ -232,19 +238,38 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
         : "Runs in the background — you can close this tab. Best accuracy takes ~5–30 min depending on file length.";
 
     const showCaptionOption = isVideoFileForCaptioning(file);
-    const captionEstimate = estimateCaptionUsage(selectedFileDuration);
+    const resolvedCaptionSelection: CaptionProviderSelection =
+      availableCaptionProviders.length === 0 || captionSelection === "off"
+        ? "off"
+        : availableCaptionProviders.includes(captionSelection)
+          ? captionSelection
+          : availableCaptionProviders[0];
+    const activeCaptionInfo =
+      resolvedCaptionSelection === "off" ? null : CAPTION_PROVIDER_INFO[resolvedCaptionSelection];
+    const captionEstimate =
+      resolvedCaptionSelection === "off"
+        ? null
+        : estimateCaptionUsage(selectedFileDuration, resolvedCaptionSelection);
     const captionCallPhrase =
-      captionEstimate.isUpperBound || captionEstimate.exceedsUploadPass
+      captionEstimate && (captionEstimate.isUpperBound || captionEstimate.exceedsUploadPass)
         ? `up to ${captionEstimate.uploadCalls} vision calls`
-        : `~${captionEstimate.uploadCalls} vision calls`;
-    const captionBackfillSuffix = captionEstimate.exceedsUploadPass
+        : captionEstimate
+          ? `~${captionEstimate.uploadCalls} vision calls`
+          : "";
+    const captionBackfillSuffix = captionEstimate?.exceedsUploadPass
       ? " during upload, plus any background backfill if enabled"
       : " during upload";
-    const captionHint = !captionFrames
-      ? "Skipped — 0 xAI calls. Visual search still runs locally using CLIP."
-      : xaiKeyStatus === "missing"
-        ? `Requires a valid xAI key in Settings. Uses ${captionEstimate.model} (up to ${MAX_WORKER_CAPTION_FRAMES} calls, ${captionEstimate.costRangeLabel} on upload, plus any background backfill). Without one, visual search uses local CLIP.`
-        : `${xaiKeyStatus === "valid" ? "Uses your xAI key" : "Uses your saved xAI key"} (${captionEstimate.model}): ${captionCallPhrase} (est. ${captionEstimate.costRangeLabel}${captionBackfillSuffix}).`;
+    const captionOptions: SelectOption<CaptionProviderSelection>[] = [
+      ...availableCaptionProviders.map((provider) => ({
+        value: provider as CaptionProviderSelection,
+        label: `${CAPTION_PROVIDER_INFO[provider].shortLabel} (${CAPTION_PROVIDER_INFO[provider].model})`,
+      })),
+      { value: "off", label: "Off — built-in visual search only (free)" },
+    ];
+    const captionHint =
+      resolvedCaptionSelection === "off" || !activeCaptionInfo || !captionEstimate
+        ? "Skipped — 0 AI calls. Built-in visual search still runs locally for free."
+        : `Uses your ${activeCaptionInfo.shortLabel} key (${captionEstimate.model}): ${captionCallPhrase} (est. ${captionEstimate.costRangeLabel}${captionBackfillSuffix}).`;
 
     return (
       <section
@@ -452,30 +477,55 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
                   disabled={isTranscribing}
                 />
                 {showCaptionOption && (
-                  <label
-                    htmlFor="caption-frames-toggle"
-                    className={[
-                      "flex items-start gap-2.5 rounded-md border border-black/[0.09] bg-[#F7F5F0]/70 px-3.5 py-2.5 transition-colors dark:border-white/[0.1] dark:bg-[#1B1B22]/75",
-                      isTranscribing ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:border-[#B86B35]/40 dark:hover:border-[#E29F6E]/40",
-                    ].join(" ")}
-                  >
-                    <input
-                      id="caption-frames-toggle"
-                      type="checkbox"
-                      checked={captionFrames}
-                      onChange={(e) => onCaptionFramesChange?.(e.target.checked)}
-                      disabled={isTranscribing}
-                      className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[#B86B35] dark:accent-[#E29F6E]"
-                    />
-                    <span className="flex min-w-0 flex-col gap-0.5">
+                  isLoadingCaptionKeys ? (
+                    <div className="flex flex-col gap-0.5 rounded-md border border-black/[0.09] bg-[#F7F5F0]/70 px-3.5 py-2.5 dark:border-white/[0.1] dark:bg-[#1B1B22]/75">
                       <span className="text-xs font-medium text-[#141418] dark:text-[#F4EFE9]">
-                        AI scene captions (xAI)
+                        AI scene captions
                       </span>
                       <span className="text-[11px] leading-4 text-[#6B6760] dark:text-[#98959E]">
-                        {captionHint}
+                        Checking your saved API keys...
                       </span>
-                    </span>
-                  </label>
+                    </div>
+                  ) : availableCaptionProviders.length === 0 ? (
+                    <div className="flex flex-col gap-1.5 rounded-md border border-black/[0.09] bg-[#F7F5F0]/70 px-3.5 py-2.5 dark:border-white/[0.1] dark:bg-[#1B1B22]/75">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[#141418] dark:text-[#F4EFE9]">
+                          AI scene captions
+                        </span>
+                        <span className="rounded bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-[#5A564F] dark:bg-white/[0.08] dark:text-[#A9A6B0]">
+                          Off
+                        </span>
+                      </div>
+                      <p className="m-0 text-[11px] leading-4 text-[#6B6760] dark:text-[#98959E]">
+                        Using built-in visual search (free, 0 AI calls). Add an xAI, OpenAI, or Anthropic key in Settings for AI scene captions.
+                      </p>
+                      {onOpenApiKeySettings && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={onOpenApiKeySettings}
+                            className="cursor-pointer bg-transparent p-0 text-[11px] font-medium text-[#B86B35] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E29F6E]/50 dark:text-[#E29F6E]"
+                          >
+                            Add API key in Settings
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      <SelectField
+                        id="caption-provider-select"
+                        label="AI scene captions"
+                        value={resolvedCaptionSelection}
+                        onChange={(value) => onCaptionSelectionChange?.(value)}
+                        options={captionOptions}
+                        disabled={isTranscribing}
+                      />
+                      <p className="m-0 text-[11px] leading-4 text-[#6B6760] dark:text-[#98959E]">
+                        {captionHint}
+                      </p>
+                    </div>
+                  )
                 )}
               </div>
 

@@ -189,6 +189,7 @@ import type {
   JobSubmitParams,
   JobListResponse,
   WhisperModelChoice,
+  CaptionProvider,
   JobShareResponse,
 } from '../types/job';
 import { uploadMedia } from './gcsUpload';
@@ -327,6 +328,7 @@ export interface BackgroundJobOptions {
   forceLanguage?: boolean;
   model?: WhisperModelChoice;
   captionFrames?: boolean;
+  captionProvider?: CaptionProvider;
   numSpeakers?: number;
   minSpeakers?: number;
   maxSpeakers?: number;
@@ -347,7 +349,7 @@ export interface BackgroundJobOptions {
 export const submitBackgroundJob = async (
   options: BackgroundJobOptions
 ): Promise<JobSubmitResponse> => {
-  const { file, durationSeconds, language, forceLanguage = false, model, captionFrames = true, numSpeakers, minSpeakers, maxSpeakers, onProgress } = options;
+  const { file, durationSeconds, language, forceLanguage = false, model, captionFrames = true, captionProvider, numSpeakers, minSpeakers, maxSpeakers, onProgress } = options;
 
   const report = (stage: SubmissionStage, progress: number, message: string) => {
     if (onProgress) {
@@ -392,6 +394,7 @@ export const submitBackgroundJob = async (
     force_language: forceLanguage,
     model,
     caption_frames: captionFrames,
+    caption_provider: captionFrames ? captionProvider : undefined,
     num_speakers: numSpeakers,
     min_speakers: minSpeakers,
     max_speakers: maxSpeakers,

@@ -29,6 +29,22 @@ _REFUSAL_PATTERN = re.compile(
 )
 
 
+CAPTION_PROVIDERS = ("xai", "openai", "anthropic")
+
+
+def resolve_caption_provider(params: Optional[Dict]) -> Optional[str]:
+    """Return the validated caption provider stored on a job, defaulting legacy jobs to xai."""
+    raw = (params or {}).get("caption_provider")
+    if raw is None:
+        return "xai"
+    if not isinstance(raw, str):
+        return None
+    normalized = raw.strip().lower()
+    if normalized == "grok":
+        normalized = "xai"
+    return normalized if normalized in CAPTION_PROVIDERS else None
+
+
 @dataclass
 class CaptionRun:
     """Counts survive a timeout: the worker and the backfill read them after wait_for."""
@@ -784,17 +800,18 @@ class ImageEmbeddingService:
         max_frames: Optional[int] = None,
         timeout_seconds: Optional[float] = None,
         require_user_key: bool = False,
+        caption_provider: str = "xai",
     ) -> CaptionRun:
         """Claims up to max_frames frames spread across the video, captions and stores each.
 
         require_user_key: return before claiming anything when api_key is empty, instead of
-        falling back to the server's own xAI key (background runs bill the owner only).
+        falling back to a server key (background runs bill the owner only).
         """
         run = CaptionRun()
         operation = self._caption_video_images(
             run, video_hash, user_id, segments=segments, api_key=api_key, force=force,
             progress_cb=progress_cb, max_frames=max_frames, timeout_seconds=timeout_seconds,
-            require_user_key=require_user_key,
+            require_user_key=require_user_key, caption_provider=caption_provider,
         )
         if timeout_seconds is None:
             await operation
@@ -817,6 +834,7 @@ class ImageEmbeddingService:
         max_frames: Optional[int] = None,
         timeout_seconds: Optional[float] = None,
         require_user_key: bool = False,
+        caption_provider: str = "xai",
     ) -> None:
         deadline = time.monotonic() + timeout_seconds if timeout_seconds else None
         if not user_id:
@@ -825,10 +843,22 @@ class ImageEmbeddingService:
             return
         if require_user_key and not api_key:
             return
-        from llm_providers import GrokProvider
+        import llm_providers
+
+        normalized_provider = (caption_provider or "").strip().lower()
+        if normalized_provider == "grok":
+            normalized_provider = "xai"
+        provider_factories = {
+            "xai": lambda: llm_providers.GrokProvider(),
+            "openai": lambda: llm_providers.OpenAIProvider(),
+            "anthropic": lambda: llm_providers.AnthropicProvider(),
+        }
+        factory = provider_factories.get(normalized_provider)
+        if not factory:
+            return
 
         # Checked before claiming: a claim spends one of the frame's attempts.
-        provider = GrokProvider()
+        provider = factory()
         if api_key:
             provider.api_key = api_key
         if not provider.is_available():
@@ -894,6 +924,10 @@ class ImageEmbeddingService:
                         storage.materialize_screenshot, object_key, user_id, video_hash, False
                     )
                     temporary = True
+                if abort_reason or getattr(provider, "caption_abort_reason", None) or (
+                    deadline and time.monotonic() >= deadline
+                ):
+                    return None
                 remaining = max(0.01, deadline - time.monotonic()) if deadline else 100.0
                 tried.add(row["id"])
                 run.attempted += 1

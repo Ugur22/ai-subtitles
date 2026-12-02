@@ -99,6 +99,7 @@ export interface JobListResponse {
 
 export type WhisperModelChoice = "large-v3" | "turbo";
 export const DEFAULT_WHISPER_MODEL: WhisperModelChoice = "large-v3";
+export type CaptionProvider = "xai" | "openai" | "anthropic";
 
 /**
  * Job submission parameters
@@ -113,6 +114,7 @@ export interface JobSubmitParams {
   force_language?: boolean;
   model?: WhisperModelChoice;
   caption_frames?: boolean;
+  caption_provider?: CaptionProvider;
   num_speakers?: number;
   min_speakers?: number;
   max_speakers?: number;

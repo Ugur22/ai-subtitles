@@ -3,11 +3,15 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JobTracker } from "../../../hooks/useJobTracker";
+import type { APIKey } from "../../../services/keys";
 import type { WhisperModelChoice } from "../../../types/job";
+import type { CaptionProvider, CaptionProviderSelection } from "./captionEstimate";
 import { TranscriptionUpload } from "./TranscriptionUpload";
 
 const h = vi.hoisted(() => ({
   submit: vi.fn(async () => null),
+  openSettings: vi.fn(),
+  apiKeys: [{ provider: "xai", is_valid: true }] as Array<Partial<APIKey>>,
   nothing: () => null,
   panelTrackers: [] as unknown[],
   sectionJobs: [] as unknown[],
@@ -33,7 +37,8 @@ vi.mock("../../../hooks/useJobs", () => ({
   useJobs: () => ({ setActiveJobCount: () => {}, showJobPanel: false, setShowJobPanel: () => {} }),
 }));
 vi.mock("../../../hooks/useAuth", () => ({ useAuth: () => ({ user: { is_admin: false } }) }));
-vi.mock("../../../hooks/useAPIKeys", () => ({ useAPIKeys: () => ({ keys: [], isLoading: false }) }));
+vi.mock("../../../hooks/useAPIKeys", () => ({ useAPIKeys: () => ({ keys: h.apiKeys, isLoading: false }) }));
+vi.mock("../../../hooks/useSettings", () => ({ useSettings: () => ({ openSettings: h.openSettings }) }));
 vi.mock("../../../hooks/useFileUpload", () => ({
   useFileUpload: () => ({
     file: new File(["data"], "talk.mp4"),
@@ -70,14 +75,27 @@ vi.mock("./hooks/useTranscriptPlayback", () => ({
 type UploadZoneStubProps = {
   children: ReactNode;
   onModelChange: (model: WhisperModelChoice) => void;
-  onCaptionFramesChange?: (enabled: boolean) => void;
+  captionSelection?: CaptionProviderSelection;
+  availableCaptionProviders?: CaptionProvider[];
+  onCaptionSelectionChange?: (selection: CaptionProviderSelection) => void;
+  onOpenApiKeySettings?: () => void;
   handleStartTranscriptionClick: () => void;
 };
 vi.mock("./UploadZone", () => ({
-  UploadZone: ({ children, onModelChange, onCaptionFramesChange, handleStartTranscriptionClick }: UploadZoneStubProps) => (
-    <div>
+  UploadZone: ({
+    children,
+    onModelChange,
+    captionSelection,
+    availableCaptionProviders = [],
+    onCaptionSelectionChange,
+    onOpenApiKeySettings,
+    handleStartTranscriptionClick,
+  }: UploadZoneStubProps) => (
+    <div data-caption-selection={captionSelection} data-caption-providers={availableCaptionProviders.join(",")}>
       <button onClick={() => onModelChange("turbo")}>pick turbo</button>
-      <button onClick={() => onCaptionFramesChange?.(false)}>disable captions</button>
+      <button onClick={() => onCaptionSelectionChange?.("openai")}>pick openai captions</button>
+      <button onClick={() => onCaptionSelectionChange?.("off")}>disable captions</button>
+      <button onClick={() => onOpenApiKeySettings?.()}>open key settings</button>
       <button onClick={handleStartTranscriptionClick}>start</button>
       {children}
     </div>
@@ -108,12 +126,13 @@ vi.mock("../../common/DraggableImageModal", () => ({ DraggableImageModal: h.noth
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  h.apiKeys = [{ provider: "xai", is_valid: true }];
   h.panelTrackers.length = 0;
   h.sectionJobs.length = 0;
 });
 
 describe("TranscriptionUpload", () => {
-  it("submits the file with the Whisper model the user picked", async () => {
+  it("submits the file with the Whisper model and default valid vision provider", async () => {
     render(<TranscriptionUpload />);
 
     fireEvent.click(screen.getByRole("button", { name: "pick turbo" }));
@@ -124,21 +143,43 @@ describe("TranscriptionUpload", () => {
     expect(h.submit).toHaveBeenCalledTimes(1);
     expect(h.submit).toHaveBeenCalledWith(
       expect.objectContaining({ name: "talk.mp4" }),
-      expect.objectContaining({ model: "turbo", durationSeconds: 60, captionFrames: true }),
+      expect.objectContaining({ model: "turbo", durationSeconds: 60, captionFrames: true, captionProvider: "xai" }),
     );
   });
 
-  it("passes captionFrames=false to submit when the user disables xAI scene captions", async () => {
-    render(<TranscriptionUpload />);
+  it("defaults to off when no valid vision keys exist and forwards chosen OpenAI or off selection", async () => {
+    h.apiKeys = [];
+    const { rerender } = render(<TranscriptionUpload />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "start" }));
+    });
+    expect(h.submit).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "talk.mp4" }),
+      expect.objectContaining({ captionFrames: false, captionProvider: undefined }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "open key settings" }));
+    expect(h.openSettings).toHaveBeenCalledWith("api-keys");
+
+    h.apiKeys = [{ provider: "openai", is_valid: true }, { provider: "anthropic", is_valid: true }];
+    rerender(<TranscriptionUpload />);
+    fireEvent.click(screen.getByRole("button", { name: "pick openai captions" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "start" }));
+    });
+    expect(h.submit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: "talk.mp4" }),
+      expect.objectContaining({ captionFrames: true, captionProvider: "openai" }),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "disable captions" }));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "start" }));
     });
-
-    expect(h.submit).toHaveBeenCalledWith(
+    expect(h.submit).toHaveBeenLastCalledWith(
       expect.objectContaining({ name: "talk.mp4" }),
-      expect.objectContaining({ captionFrames: false }),
+      expect.objectContaining({ captionFrames: false, captionProvider: undefined }),
     );
   });
 

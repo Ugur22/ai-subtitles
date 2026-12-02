@@ -516,11 +516,63 @@ def test_grok_caption_image_sets_abort_reason_on_403(monkeypatch, tmp_path):
 
 
 def test_job_submit_request_caption_frames_defaults_true_and_accepts_false():
+    from pydantic import ValidationError
     from routers.jobs import JobSubmitRequest
 
     base = dict(filename="a.mp4", gcs_path="uploads/u/a.mp4", file_size_bytes=1, video_hash="0" * 64)
     assert JobSubmitRequest(**base).caption_frames is True
+    assert JobSubmitRequest(**base).caption_provider is None
     assert JobSubmitRequest(**base, caption_frames=False).caption_frames is False
+    assert JobSubmitRequest(**base, caption_provider="openai").caption_provider == "openai"
+    assert JobSubmitRequest(**base, caption_provider="anthropic").caption_provider == "anthropic"
+    with pytest.raises(ValidationError):
+        JobSubmitRequest(**base, caption_provider="groq")
+
+
+def test_submit_job_forwards_and_normalizes_caption_provider(monkeypatch):
+    from fastapi import BackgroundTasks
+    from routers import jobs
+
+    created_calls = []
+
+    class FakeJobQueueService:
+        @staticmethod
+        def create_job(**kwargs):
+            created_calls.append(kwargs)
+            return {"id": f"job-{len(created_calls)}", "access_token": "tok", "cached": True}
+
+    fake_storage = SimpleNamespace(
+        is_user_upload_path=lambda path, uid: path.startswith(f"uploads/{uid}/"),
+        file_exists=lambda _path: True,
+        get_file_size=lambda _path: 10,
+    )
+    monkeypatch.setattr(jobs, "get_media_storage", lambda: fake_storage)
+    import services.job_queue_service as jqs
+    import middleware.quota as quota
+    monkeypatch.setattr(jqs, "JobQueueService", FakeJobQueueService)
+    monkeypatch.setattr(quota, "check_can_transcribe", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        quota, "_get_plan_limits", lambda _profile: {"monthly_transcription_seconds": 1800, "max_concurrent_jobs": 2}
+    )
+
+    request = SimpleNamespace(state=SimpleNamespace(user={"id": "alice"}, profile=None))
+    base = dict(filename="a.mp4", gcs_path="uploads/alice/a.mp4", file_size_bytes=10, video_hash="0" * 64)
+
+    asyncio.run(jobs.submit_job.__wrapped__(
+        request,
+        jobs.JobSubmitRequest(**base, caption_frames=True, caption_provider="openai"),
+        BackgroundTasks(),
+    ))
+    asyncio.run(jobs.submit_job.__wrapped__(
+        request,
+        jobs.JobSubmitRequest(**base, caption_frames=False, caption_provider="anthropic"),
+        BackgroundTasks(),
+    ))
+
+    assert created_calls[0]["caption_frames"] is True
+    assert created_calls[0]["caption_provider"] == "openai"
+    assert created_calls[1]["caption_frames"] is False
+    assert created_calls[1]["caption_provider"] is None
 
 
 def test_worker_caption_job_frames_skips_when_disabled_or_missing_user_key(monkeypatch):
@@ -616,3 +668,217 @@ def test_cron_backfill_skips_opted_out_job_but_captions_other_owners_same_video(
     targeted = backfill.call(video_hash="same-hash", user_id="alice", dense=False)
     assert [(v, o) for v, o, _kw in backfill.captured] == [("same-hash", "alice")]
     assert targeted.processed_videos == 1
+
+
+def test_openai_and_anthropic_caption_image_and_quota_abort(monkeypatch, tmp_path):
+    import httpx
+    from PIL import Image
+    import llm_providers
+
+    img = tmp_path / "frame.jpg"
+    Image.new("RGB", (2, 2)).save(img, format="JPEG")
+    captured_posts = []
+
+    def make_client(status_code, json_body):
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, **kwargs):
+                captured_posts.append((url, kwargs))
+                request = httpx.Request("POST", url)
+                return httpx.Response(status_code, json=json_body, request=request)
+
+        return FakeClient
+
+    async def no_sleep(_sec):
+        raise AssertionError("Should abort quota errors immediately without sleeping/retrying")
+
+    monkeypatch.setattr(llm_providers.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", make_client(200, {
+        "choices": [{"message": {"content": "A person opens a folder."}}]
+    }))
+    monkeypatch.setattr("config.settings.OPENAI_CAPTION_MODEL", "gpt-5-mini")
+    openai_p = llm_providers.OpenAIProvider()
+    openai_p.api_key = "sk-test"
+    assert asyncio.run(openai_p.caption_image(str(img))) == "A person opens a folder."
+    assert "temperature" not in captured_posts[-1][1]["json"]
+    assert captured_posts[-1][1]["json"]["max_completion_tokens"] == 250
+
+    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", make_client(429, {
+        "error": {"message": "You exceeded your current quota", "code": "insufficient_quota"}
+    }))
+    posts_before = len(captured_posts)
+    assert asyncio.run(openai_p.caption_image(str(img))) is None
+    assert len(captured_posts) == posts_before + 1
+    assert openai_p.caption_abort_reason == "HTTP 429 (quota)"
+
+    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", make_client(200, {
+        "content": [{"type": "text", "text": "Two speakers sit at a desk."}]
+    }))
+    anthropic_p = llm_providers.AnthropicProvider()
+    anthropic_p.api_key = "sk-ant-test"
+    assert asyncio.run(anthropic_p.caption_image(str(img))) == "Two speakers sit at a desk."
+    assert captured_posts[-1][0].endswith("/messages")
+
+    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", make_client(400, {
+        "error": {"message": "Your credit balance is too low to access the Anthropic API."}
+    }))
+    posts_before = len(captured_posts)
+    assert asyncio.run(anthropic_p.caption_image(str(img))) is None
+    assert len(captured_posts) == posts_before + 1
+    assert anthropic_p.caption_abort_reason == "HTTP 400 (quota)"
+
+
+def test_caption_video_images_routes_provider_and_rechecks_abort_after_materialize(caption_setup, monkeypatch):
+    service, client, _, _ = caption_setup
+    import llm_providers
+
+    seen_providers = []
+
+    class FakeOpenAI:
+        def __init__(self):
+            self.api_key = None
+            self.caption_abort_reason = None
+
+        def is_available(self):
+            return bool(self.api_key)
+
+        async def caption_image(self, _path):
+            seen_providers.append(("openai", self.api_key))
+            return "A car pulls up to a curb."
+
+    class FakeAnthropic:
+        def __init__(self):
+            self.api_key = None
+            self.caption_abort_reason = None
+
+        def is_available(self):
+            return bool(self.api_key)
+
+        async def caption_image(self, _path):
+            seen_providers.append(("anthropic", self.api_key))
+            return "A presenter points at a chart."
+
+    monkeypatch.setattr(llm_providers, "OpenAIProvider", FakeOpenAI)
+    monkeypatch.setattr(llm_providers, "AnthropicProvider", FakeAnthropic)
+
+    run_oa = asyncio.run(service.caption_video_images(
+        "same-hash", "alice", api_key="alice-oa", require_user_key=True, caption_provider="openai"
+    ))
+    run_an = asyncio.run(service.caption_video_images(
+        "same-hash", "bob", api_key="bob-an", require_user_key=True, caption_provider="anthropic"
+    ))
+    run_bad = asyncio.run(service.caption_video_images(
+        "same-hash", "alice", api_key="k", require_user_key=True, caption_provider="unknown"
+    ))
+
+    assert run_oa.stored == 2 and run_an.stored == 1 and run_bad.claimed == 0
+    assert seen_providers == [("openai", "alice-oa"), ("openai", "alice-oa"), ("anthropic", "bob-an")]
+
+    client.rows = [image("alice", "a1"), image("alice", "a2")]
+    client.calls.clear()
+    monkeypatch.setattr(image_module.settings, "XAI_CAPTION_CONCURRENCY", 2)
+    started_calls = []
+
+    class AbortDuringMaterialize:
+        def __init__(self):
+            self.api_key = None
+            self.caption_abort_reason = None
+
+        def is_available(self):
+            return True
+
+        async def caption_image(self, path):
+            started_calls.append(path)
+            self.caption_abort_reason = "HTTP 403"
+            return None
+
+    orig_materialize = image_module.get_media_storage().materialize_screenshot
+    materialize_count = 0
+
+    def racy_materialize(key, owner, video, legacy):
+        nonlocal materialize_count
+        materialize_count += 1
+        if materialize_count == 2:
+            # Delay the second download briefly so the first request finishes and sets caption_abort_reason.
+            import time as _t
+            _t.sleep(0.05)
+        return orig_materialize(key, owner, video, legacy)
+
+    image_module.get_media_storage().materialize_screenshot = racy_materialize
+    monkeypatch.setattr(llm_providers, "GrokProvider", AbortDuringMaterialize)
+
+    run_abort = asyncio.run(service.caption_video_images(
+        "same-hash", "alice", api_key="k", require_user_key=True, caption_provider="xai"
+    ))
+    assert (run_abort.claimed, run_abort.attempted, run_abort.stored) == (2, 1, 0)
+    assert len(started_calls) == 1
+    released = [params["image_ids"] for name, params in client.calls if name == "release_caption_frames"]
+    assert released == [["a2"]]
+
+
+def test_worker_and_backfill_use_each_owners_selected_caption_provider(monkeypatch):
+    from routers import jobs
+    from services import background_worker as worker, supabase_service, transcription_repository
+    from services.chat import providers
+
+    worker_calls = []
+    backfill_calls = []
+
+    async def fake_key(owner, provider_name):
+        return f"{owner}-{provider_name}-key"
+
+    async def fake_worker_caption(video_hash, user_id, **kwargs):
+        worker_calls.append((video_hash, user_id, kwargs))
+        return image_module.CaptionRun(claimed=1, attempted=1, stored=1)
+
+    async def fake_backfill_caption(video_hash, user_id, **kwargs):
+        backfill_calls.append((video_hash, user_id, kwargs))
+        return image_module.CaptionRun(claimed=1, attempted=1, stored=1)
+
+    monkeypatch.setattr(worker.settings, "ENABLE_VISION_CAPTIONS", True)
+    monkeypatch.setattr(providers, "_get_saved_provider_key", fake_key)
+    monkeypatch.setattr(image_module.image_embedding_service, "caption_video_images", fake_worker_caption)
+    monkeypatch.setattr(worker, "_check_cancelled", lambda _job_id: None)
+    monkeypatch.setattr(worker.JobQueueService, "update_progress", lambda *a, **kw: None)
+
+    run = asyncio.run(worker._caption_job_frames("job-1", "vh-1", "alice", [], True, caption_provider="openai"))
+    assert run.stored == 1
+    assert worker_calls[0][2]["caption_provider"] == "openai"
+    assert worker_calls[0][2]["api_key"] == "alice-openai-key"
+
+    def rpc(_name, _params):
+        rows = [{"user_id": "alice", "video_hash": "shared-vh"}, {"user_id": "bob", "video_hash": "shared-vh"}]
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=rows))
+
+    monkeypatch.setattr(jobs, "get_media_storage", lambda: SimpleNamespace())
+    monkeypatch.setattr(jobs.settings, "ENABLE_VISION_CAPTIONS", True)
+    monkeypatch.setattr(jobs.settings, "CAPTION_BACKFILL_ENABLED", True)
+    monkeypatch.setattr(jobs.settings, "CAPTION_BACKFILL_MAX_FRAMES", 4)
+    monkeypatch.setattr(supabase_service, "supabase", lambda: SimpleNamespace(rpc=rpc))
+    monkeypatch.setattr(
+        transcription_repository.transcription_repository,
+        "get_job",
+        lambda _v, owner: {
+            "id": f"{owner}-job",
+            "gcs_path": f"uploads/{owner}/m.mp4",
+            "params": {"caption_provider": "openai" if owner == "alice" else "anthropic"},
+        },
+    )
+    monkeypatch.setattr(image_module.image_embedding_service, "caption_video_images", fake_backfill_caption)
+
+    response = asyncio.run(jobs.backfill_captions.__wrapped__(
+        SimpleNamespace(), batch_size=3, video_hash=None, user_id=None, force=False, dense=False, max_frames=8
+    ))
+    assert response.processed_videos == 2
+    assert [(owner, kw["caption_provider"], kw["api_key"]) for _v, owner, kw in backfill_calls] == [
+        ("alice", "openai", "alice-openai-key"),
+        ("bob", "anthropic", "bob-anthropic-key"),
+    ]

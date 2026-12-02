@@ -12,7 +12,7 @@
 import { useState, useCallback } from 'react';
 import { useJobStorage } from './useJobStorage';
 import { submitBackgroundJob, type SubmissionProgress } from '../services/api';
-import type { JobSubmitResponse, WhisperModelChoice } from '../types/job';
+import type { CaptionProvider, JobSubmitResponse, WhisperModelChoice } from '../types/job';
 
 export interface SubmissionState {
   isSubmitting: boolean;
@@ -27,6 +27,7 @@ export interface SubmitOptions {
   forceLanguage?: boolean;
   model?: WhisperModelChoice;
   captionFrames?: boolean;
+  captionProvider?: CaptionProvider;
   numSpeakers?: number;
   minSpeakers?: number;
   maxSpeakers?: number;
@@ -64,6 +65,7 @@ export const useBackgroundJobSubmit = (onJobSubmitted?: () => void) => {
         forceLanguage: options.forceLanguage,
         model: options.model,
         captionFrames: options.captionFrames,
+        captionProvider: options.captionProvider,
         numSpeakers: options.numSpeakers,
         minSpeakers: options.minSpeakers,
         maxSpeakers: options.maxSpeakers,

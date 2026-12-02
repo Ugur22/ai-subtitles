@@ -17,11 +17,12 @@ afterEach(() => {
 });
 
 describe("APIKeysTab", () => {
-  it("discloses that xAI keys are used for optional upload frame captioning", () => {
+  it("discloses optional upload frame captioning across xAI, OpenAI, and Anthropic keys", () => {
     render(<APIKeysTab />);
 
-    expect(screen.getByText(/optional video frame captioning with xAI/i)).toBeTruthy();
-    expect(screen.getByText(/grok-4\.3/i)).toBeTruthy();
+    expect(screen.getByText(/optional AI scene captions on video uploads \(xAI, OpenAI, or Anthropic\)/i)).toBeTruthy();
     expect(screen.getByText(/up to 120 grok-4\.3 calls/i)).toBeTruthy();
+    expect(screen.getByText(/up to 120 gpt-4\.1-mini calls/i)).toBeTruthy();
+    expect(screen.getByText(/up to 120 claude-haiku-4-5 calls/i)).toBeTruthy();
   });
 });

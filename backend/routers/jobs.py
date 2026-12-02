@@ -60,6 +60,7 @@ class JobSubmitRequest(BaseModel):
     force_language: bool = False
     model: Literal[tuple(WHISPER_MODEL_CHOICES)] = DEFAULT_WHISPER_MODEL_CHOICE
     caption_frames: bool = True
+    caption_provider: Optional[Literal["xai", "openai", "anthropic"]] = None
 
 
 class JobSubmitResponse(BaseModel):
@@ -368,6 +369,7 @@ async def submit_job(
             force_language=job_request.force_language,
             model=job_request.model,
             caption_frames=job_request.caption_frames,
+            caption_provider=job_request.caption_provider if job_request.caption_frames else None,
         )
 
         # If not cached, trigger the Cloud Run Job worker (runs to completion outside the Service).
@@ -1208,7 +1210,7 @@ async def backfill_captions(
     dense: Optional[bool] = Query(None),
     max_frames: int = Query(8, ge=1, le=32),
 ):
-    from services.image_embedding_service import image_embedding_service
+    from services.image_embedding_service import image_embedding_service, resolve_caption_provider
     from services.supabase_service import supabase
     from services.transcription_repository import transcription_repository
     from services.background_worker import _extract_dense_segments
@@ -1267,6 +1269,10 @@ async def backfill_captions(
                 if not video_hash and (job.get("params") or {}).get("caption_frames") is False:
                     stats["skipped"] += 1
                     continue
+                caption_provider = resolve_caption_provider(job.get("params"))
+                if not caption_provider:
+                    stats["skipped"] += 1
+                    continue
                 storage = get_media_storage()
                 dense_segments = []
                 if dense and budget > 1 and settings.DENSE_FRAME_INTERVAL_SECONDS > 0:
@@ -1316,7 +1322,7 @@ async def backfill_captions(
                     break
                 # Owner's own key only: a missing key (or a failed lookup) skips the
                 # video before any frame is claimed, never falls back to the server key.
-                key = await _get_saved_provider_key(owner_id, "xai")
+                key = await _get_saved_provider_key(owner_id, caption_provider)
                 if not key:
                     stats["skipped"] += 1
                     continue
@@ -1324,6 +1330,7 @@ async def backfill_captions(
                     vh, owner_id, api_key=key, force=force, max_frames=budget,
                     timeout_seconds=max(0.01, deadline - time.monotonic()),
                     require_user_key=True,
+                    caption_provider=caption_provider,
                 )
                 stats["captioned_images"] += run.stored
                 stats["processed_videos"] += 1
