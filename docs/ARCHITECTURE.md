@@ -208,7 +208,7 @@ sequenceDiagram
     FE-->>U: Display response
 ```
 
-Retrieval lives in `backend/routers/chat.py` (`_retrieve_text_context`, `_retrieve_visual_context`, `_retrieve_audio_context`). Every search is scoped to the owner of the video.
+Retrieval lives in `backend/services/chat/`: `text_retrieval.py` (`_retrieve_text_context`), `visual_retrieval.py` (`_retrieve_visual_context`) and `audio_retrieval.py` (`_retrieve_audio_context`). `backend/routers/chat.py` holds the endpoints. Every search is scoped to the owner of the video.
 
 ## Speaker Recognition Flow
 
