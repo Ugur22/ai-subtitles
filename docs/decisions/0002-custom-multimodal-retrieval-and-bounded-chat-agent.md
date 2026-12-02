@@ -1,6 +1,6 @@
 # 0002. Custom multimodal retrieval and a bounded chat agent, without an LLM framework
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-02 (records the design as of 2026-11-29)
 - Applies to: `backend/services/chat/`, `backend/llm_providers.py`, `backend/routers/chat.py`
 
@@ -33,7 +33,6 @@ Cost: every provider quirk (tool refusals, image formats, retries) is handled in
 - Adding a provider means a new `BaseLLMProvider` subclass. An OpenAI-compatible API reuses `OpenAIToolsMixin`.
 - The agent loop only works with models that accept tools. Refusals are remembered per provider instance, and chat falls back to classic context.
 - Revisit if chat needs multi-video or cross-user retrieval, longer agent plans than the caps allow, or a provider whose API isn't OpenAI-compatible or Anthropic-native.
-- `docs/ARCHITECTURE.md` still places the retrieval functions in `backend/routers/chat.py`. They moved to `backend/services/chat/`.
 
 ## Boundaries
 Governs chat retrieval, the chat agent loop and how the backend calls LLM providers. It leaves open the embedding models, the index layout and the summary pipeline that feeds the overview.

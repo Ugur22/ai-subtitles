@@ -1,6 +1,6 @@
 # 0001. Agent isolation, owner-held boundaries and independent review
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-02 (records a decision implemented 2026-11-24)
 - Applies to: `bin/agent`, `tools/agent-container/`, `tools/policy/`, `tools/harness/`, `.github/`, `.claude/`, `.agents/`, `CLAUDE.md`, `GEMINI.md`
 

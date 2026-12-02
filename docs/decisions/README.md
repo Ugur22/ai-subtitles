@@ -50,5 +50,5 @@ What this decision governs, and what it leaves open.
 ## Index
 | ADR | Decision | Status | Applies to |
 |---|---|---|---|
-| [0001](0001-agent-isolation-and-independent-review.md) | Autonomous agents run in an isolated container; the owner keeps merge, guard paths and production; risk tiers decide review | proposed | `bin/agent`, `tools/agent-container/`, `tools/policy/`, `tools/harness/`, `.github/`, `.claude/`, `.agents/`, `CLAUDE.md`, `GEMINI.md` |
-| [0002](0002-custom-multimodal-retrieval-and-bounded-chat-agent.md) | Chat uses in-house per-modality retrieval on pgvector, a bounded tool-lookup loop and httpx providers, with no LLM framework | proposed | `backend/services/chat/`, `backend/llm_providers.py`, `backend/routers/chat.py` |
+| [0001](0001-agent-isolation-and-independent-review.md) | Autonomous agents run in an isolated container; the owner keeps merge, guard paths and production; risk tiers decide review | accepted | `bin/agent`, `tools/agent-container/`, `tools/policy/`, `tools/harness/`, `.github/`, `.claude/`, `.agents/`, `CLAUDE.md`, `GEMINI.md` |
+| [0002](0002-custom-multimodal-retrieval-and-bounded-chat-agent.md) | Chat uses in-house per-modality retrieval on pgvector, a bounded tool-lookup loop and httpx providers, with no LLM framework | accepted | `backend/services/chat/`, `backend/llm_providers.py`, `backend/routers/chat.py` |
