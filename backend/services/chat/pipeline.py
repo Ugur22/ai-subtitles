@@ -89,6 +89,8 @@ class Retrieved:
     # (start, end) ranges whose frames this answer inspected: the active scene carried
     # over from the previous turn plus any the planner read. Returned to the client.
     visual_ranges: list = field(default_factory=list)
+    # True when frames from visual_ranges are already in image_paths.
+    scene_frames_attached: bool = False
 
     @property
     def all_sources(self) -> list:
@@ -249,6 +251,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
     visual_query_used = None
     visual_query_variants: list = []
     image_results: list = []
+    served_ranges: list = []
 
     if ctx.include_visuals:
         # yield is unavailable inside the callback, so phases are queued and drained after.
@@ -277,6 +280,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
             visual_query_used = vis["visual_query_used"]
             visual_query_variants = vis.get("visual_query_variants", [])
             image_results = vis["image_results"]
+            served_ranges = vis.get("visual_ranges", [])
 
     if ctx.report_progress and transcript_embedding_service.audio_events_exist(video_hash, ctx.user_id):
         yield phase("analyzing_audio", "Scanning audio events")
@@ -295,7 +299,8 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
         visual_query_variants=visual_query_variants,
         audio_context=audio_context,
         audio_sources=audio_sources,
-        visual_ranges=active_ranges,
+        visual_ranges=served_ranges or active_ranges,
+        scene_frames_attached=bool(served_ranges),
     )
     if not retrieved.all_sources and not has_user_images:
         yield EarlyAnswer(

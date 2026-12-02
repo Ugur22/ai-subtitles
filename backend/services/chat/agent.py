@@ -8,9 +8,10 @@ from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple, Union
 
-from models.chat import MAX_PRIOR_VISUAL_RANGES
+from models.chat import MAX_VISUAL_RANGE_SECONDS
 from services import feature_flags
 from services.chat.segments import _format_segment_time, _segment_bounds, _segment_text
+from services.chat.query import merge_visual_ranges
 from services.chat.text_retrieval import _retrieve_text_context
 from services.video_summaries import repository
 from services.video_summaries.generator import TREE_VERSION, Tree
@@ -27,7 +28,7 @@ OVERVIEW_MAX_CHARS = 12000
 LOOKUPS_MAX_CHARS = 12000
 CLASSIC_PREVIEW_CHARS = 2500
 TOOL_OUTPUT_MAX_CHARS = 4000
-READ_MAX_SECONDS = 600.0
+READ_MAX_SECONDS = MAX_VISUAL_RANGE_SECONDS
 LIST_SCENES_MAX = 20
 SOURCES_PER_READ = 10
 LABEL_QUERY_CHARS = 60
@@ -322,49 +323,15 @@ async def _read_visuals(ctx, args: Dict[str, Any]) -> Tuple[str, str, Optional[T
     return label, "\n".join(lines), (start, end)
 
 
-def _merge_ranges(*groups: List[Tuple[float, float]]) -> List[Tuple[float, float]]:
-    """Distinct ranges in order, newest kept when over the cap the client may send back."""
-    merged: List[Tuple[float, float]] = []
-    for start, end in (pair for group in groups for pair in group):
-        pair = (float(start), float(end))
-        if pair not in merged:
-            merged.append(pair)
-    return merged[-MAX_PRIOR_VISUAL_RANGES:]
-
-
 async def _attach_visual_range_frames(ctx, retrieved, visual_ranges: List[Tuple[float, float]]):
     if not visual_ranges or not getattr(ctx, "include_visuals", False):
         return retrieved
-    n_images = getattr(ctx.chat_request, "n_images", None) or 6
-    video_hash = ctx.chat_request.video_hash
-    per_range = max(1, math.ceil(n_images / len(visual_ranges)))
-    collected: List[dict] = []
-    seen_ids = set()
-    for start, end in visual_ranges:
-        frames = await asyncio.to_thread(
-            _get_images_in_range,
-            video_hash,
-            ctx.user_id,
-            start,
-            end,
-            per_range,
-            True,
-        )
-        for frame in frames:
-            frame_id = (frame.get("metadata") or {}).get("image_embedding_id") or frame.get("screenshot_url")
-            if frame_id in seen_ids:
-                continue
-            seen_ids.add(frame_id)
-            collected.append(frame)
-    if not collected:
-        return retrieved
-    collected.sort(key=lambda item: float((item.get("metadata") or {}).get("start") or 0.0))
-    from services.chat.visual_retrieval import _format_visual_results
-    from services.image_embedding_service import ImageEmbeddingService
+    from services.chat.visual_retrieval import _format_visual_results, _images_in_ranges
 
-    owned_results, image_paths, visual_context, visual_sources = _format_visual_results(
-        ImageEmbeddingService._evenly_sample(collected, n_images), video_hash
-    )
+    video_hash = ctx.chat_request.video_hash
+    n_images = getattr(ctx.chat_request, "n_images", None) or 6
+    frames = await _images_in_ranges(video_hash, ctx.user_id, visual_ranges, n_images)
+    owned_results, image_paths, visual_context, visual_sources = _format_visual_results(frames, video_hash)
     if not owned_results:
         return retrieved
     return replace(
@@ -372,6 +339,7 @@ async def _attach_visual_range_frames(ctx, retrieved, visual_ranges: List[Tuple[
         image_paths=image_paths,
         visual_context=visual_context,
         visual_sources=visual_sources,
+        scene_frames_attached=True,
     )
 
 
@@ -392,7 +360,7 @@ def _active_scene_note(ranges: List[Tuple[float, float]], frames_attached: bool)
     if not ranges:
         return []
     labels = ", ".join(_range_label(start, end) for start, end in ranges)
-    note = f"ACTIVE SCENE (inspected with read_visuals in the previous turn): {labels}. The question refers to it."
+    note = f"ACTIVE SCENE (already inspected; the question refers to it): {labels}."
     if frames_attached:
         note += " Its frames are already attached for the answer; do not call read_visuals for it again."
     return ["", note]
@@ -446,7 +414,7 @@ async def _run_loop(ctx, provider, tree: Tree, overview: str, retrieved, state: 
         retrieved.context,
         ctx.chat_request.conversation_history,
         active_ranges=retrieved.visual_ranges,
-        frames_attached=bool(retrieved.image_paths) and getattr(ctx, "include_visuals", False),
+        frames_attached=retrieved.scene_frames_attached,
     )
     seen: set = set()
     seen_sources = {(round(s["start"], 2), round(s["end"], 2)) for s in retrieved.sources if "start" in s}
@@ -550,7 +518,7 @@ async def augment(ctx, provider, retrieved) -> AsyncIterator[Union[Dict[str, str
     overview_context = overview
     if state.lookups:
         overview_context += "\n\nEXTRA LOOKUPS:\n" + "\n\n".join(state.lookups)
-    visual_ranges = _merge_ranges(retrieved.visual_ranges, state.visual_ranges)
+    visual_ranges = merge_visual_ranges(retrieved.visual_ranges, state.visual_ranges)
     if state.visual_ranges:
         try:
             retrieved = await _attach_visual_range_frames(ctx, retrieved, visual_ranges)

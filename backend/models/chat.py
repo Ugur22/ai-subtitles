@@ -12,7 +12,7 @@ MAX_USER_IMAGES = 4
 MAX_USER_IMAGE_BYTES = 5 * 1024 * 1024
 ALLOWED_IMAGE_MEDIA_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
 MAX_PRIOR_VISUAL_RANGES = 4
-# Matches the agent's read_visuals cap (READ_MAX_SECONDS); the server never returns a longer range.
+# The read_visuals cap (agent.READ_MAX_SECONDS); the server never returns a longer range.
 MAX_VISUAL_RANGE_SECONDS = 600.0
 
 
@@ -151,7 +151,7 @@ class ChatRequest(BaseModel):
             if not (math.isfinite(start) and math.isfinite(end)) or start < 0 or end < start:
                 raise ValueError("Each visual range needs 0 <= start <= end")
             if end - start > MAX_VISUAL_RANGE_SECONDS:
-                raise ValueError("A visual range can span at most 600 seconds")
+                raise ValueError(f"A visual range can span at most {MAX_VISUAL_RANGE_SECONDS:g} seconds")
         return value
 
     @model_validator(mode="after")

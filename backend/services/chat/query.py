@@ -251,12 +251,13 @@ def _active_visual_ranges(
         return []
     if not _SCENE_REFERENCE.search(q) or _SCENE_ESCAPE.search(q):
         return []
-    ranges: list[tuple[float, float]] = []
-    for start, end in prior_visual_ranges[:MAX_PRIOR_VISUAL_RANGES]:
-        pair = (float(start), float(end))
-        if pair not in ranges:
-            ranges.append(pair)
-    return ranges
+    return merge_visual_ranges(prior_visual_ranges)
+
+
+def merge_visual_ranges(*groups: list) -> list[tuple[float, float]]:
+    """Distinct ranges in order, keeping the newest within the cap a request may send back."""
+    merged = dict.fromkeys(tuple(pair) for group in groups for pair in group)
+    return list(merged)[-MAX_PRIOR_VISUAL_RANGES:]
 
 
 def _visual_query_variants(

@@ -16,7 +16,7 @@ from models import ChatRequest
 from services.chat import agent, visual_retrieval
 from services.chat.context import _chat_user_id, _hash_resources_allowed
 from services.chat.pipeline import Retrieved
-from services.chat.query import _active_visual_ranges
+from services.chat.query import _active_visual_ranges, merge_visual_ranges
 from services.video_summaries import generator
 from services.video_summaries.windows import fingerprint
 
@@ -43,31 +43,32 @@ def test_scene_followups_reuse_prior_ranges(question):
     assert _active_visual_ranges(question, HISTORY, PRIOR) == PRIOR
 
 
-@pytest.mark.parametrize("question, history, prior", [
+@pytest.mark.parametrize("question", [
     # Not a reference back to the scene.
-    ("What is the movie about?", HISTORY, PRIOR),
-    ("Where does she go next?", HISTORY, PRIOR),
+    "What is the movie about?",
+    "Where does she go next?",
     # Existential "there" is not a reference to the scene.
-    ("Is there a car chase?", HISTORY, PRIOR),
-    ("Are there any dogs?", HISTORY, PRIOR),
-    ("There was a fight, right?", HISTORY, PRIOR),
-    ("There's a song playing, who sings it?", HISTORY, PRIOR),
+    "Is there a car chase?",
+    "Are there any dogs?",
+    "There was a fight, right?",
+    "There's a song playing, who sings it?",
     # Asks to leave the scene.
-    ("Is that table anywhere else in the video?", HISTORY, PRIOR),
-    ("Does the cup appear there or elsewhere?", HISTORY, PRIOR),
-    ("Where else is the table in that scene shown?", HISTORY, PRIOR),
+    "Is that table anywhere else in the video?",
+    "Does the cup appear there or elsewhere?",
+    "Where else is the table in that scene shown?",
     # "then" as a conjunction, not "what happened then".
-    ("If so, then how many people appear overall?", HISTORY, PRIOR),
-    ("And then who is the host?", HISTORY, PRIOR),
+    "If so, then how many people appear overall?",
+    "And then who is the host?",
     # Names its own time range, which wins.
-    ("What is in the background there at 10:00?", HISTORY, PRIOR),
-    # Nothing to carry forward.
-    ("What's in the background there?", None, PRIOR),
-    ("What's in the background there?", HISTORY, None),
-    ("What's in the background there?", HISTORY, []),
+    "What is in the background there at 10:00?",
 ])
-def test_other_questions_drop_prior_ranges(question, history, prior):
-    assert _active_visual_ranges(question, history, prior) == []
+def test_other_questions_drop_prior_ranges(question):
+    assert _active_visual_ranges(question, HISTORY, PRIOR) == []
+
+
+@pytest.mark.parametrize("history, prior", [(None, PRIOR), (HISTORY, None), (HISTORY, [])])
+def test_nothing_to_carry_forward(history, prior):
+    assert _active_visual_ranges("What's in the background there?", history, prior) == []
 
 
 def test_active_ranges_are_deduplicated():
@@ -145,6 +146,7 @@ def test_visual_retrieval_uses_active_scene_instead_of_whole_video_clip(monkeypa
     )
     assert range_calls == [(HASH, USER_A, 150.0, 168.0, 6, True)]
     assert clip_calls == [] and caption_calls == []
+    assert vis["visual_ranges"] == PRIOR
     assert vis["visual_sources"][0]["evidence_label"] == "Time range"
     assert "Frame at 150" in vis["visual_context"]
 
@@ -153,15 +155,24 @@ def test_visual_retrieval_spreads_frames_across_several_active_ranges(monkeypatc
     vis, range_calls, clip_calls, _ = _run_visual(
         monkeypatch, "What is on the table there?", [(100.0, 120.0), (500.0, 520.0)], n_images=4
     )
-    assert [(c[2], c[4]) for c in range_calls] == [(100.0, 2), (500.0, 2)]
+    # The per-range lookups run concurrently, so their call order isn't fixed.
+    assert sorted((c[2], c[4]) for c in range_calls) == [(100.0, 2), (500.0, 2)]
     assert clip_calls == []
     assert len(vis["image_paths"]) == 4
     assert "100.00.jpg" in vis["image_paths"][0] and "506.00.jpg" in vis["image_paths"][-1]
 
 
 def test_explicit_time_range_wins_over_active_scene(monkeypatch):
-    _vis, range_calls, _clip, _ = _run_visual(monkeypatch, "What is on the table there at 10:00?", PRIOR)
+    vis, range_calls, _clip, _ = _run_visual(monkeypatch, "What is on the table there at 10:00?", PRIOR)
     assert range_calls == [(HASH, USER_A, 570.0, 630.0, 6, True)]
+    # The explicit range is the scene the next turn carries.
+    assert vis["visual_ranges"] == [(570.0, 630.0)]
+
+
+def test_explicit_range_longer_than_the_request_cap_is_not_carried(monkeypatch):
+    vis, range_calls, _clip, _ = _run_visual(monkeypatch, "What happens between 10:00 and 25:00?", [])
+    assert range_calls == [(HASH, USER_A, 600.0, 1500.0, 6, True)]
+    assert vis["visual_ranges"] == []
 
 
 def test_without_active_scene_visual_retrieval_still_searches_the_whole_video(monkeypatch):
@@ -184,10 +195,11 @@ class _Planner:
 
 
 def _retrieved(question, visual_ranges, image_paths=()):
+    # Frames already in image_paths came from visual_ranges, as retrieval reports them.
     return Retrieved(
         question=question, context="", sources=[], image_paths=list(image_paths), visual_context="",
         visual_sources=[], visual_query_used=None, visual_query_variants=[], audio_context="",
-        audio_sources=[], visual_ranges=list(visual_ranges),
+        audio_sources=[], visual_ranges=list(visual_ranges), scene_frames_attached=bool(image_paths),
     )
 
 
@@ -230,7 +242,7 @@ def test_planner_is_told_the_active_scene_is_already_inspected(monkeypatch):
     result = _augment(ctx, planner, _retrieved(question, PRIOR, ["https://signed/150.jpg"]))
 
     prompt = planner.seen_messages[0][1]["content"]
-    assert "ACTIVE SCENE (inspected with read_visuals in the previous turn): 00:02:30-00:02:48" in prompt
+    assert "ACTIVE SCENE (already inspected; the question refers to it): 00:02:30-00:02:48" in prompt
     assert "do not call read_visuals for it again" in prompt
     assert result.tool_calls == []
     assert result.visual_ranges == PRIOR
@@ -259,7 +271,7 @@ def test_new_read_visuals_range_is_added_to_the_carried_ranges(monkeypatch):
             return [{"start_time": start, "end_time": start + 5.0, "caption": "Door closes"}]
         return [_frame(user_id, video_hash, start)]
 
-    monkeypatch.setattr(agent, "_get_images_in_range", fake_get_images)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "get_images_in_range", fake_get_images)
     planner = _Planner([ToolTurn("", [ToolCall("1", "read_visuals", {"start": "03:00", "end": "03:20"})])])
 
     result = _augment(ctx, planner, _retrieved(question, PRIOR, ["https://signed/150.jpg"]))
@@ -281,4 +293,5 @@ def test_without_a_summary_the_carried_ranges_pass_through(monkeypatch):
 
 def test_merged_ranges_keep_the_newest_within_the_request_cap():
     ranges = [(float(i), float(i) + 1) for i in range(6)]
-    assert agent._merge_ranges(ranges[:3], ranges[2:]) == ranges[2:]
+    assert merge_visual_ranges(ranges[:3], ranges[2:]) == ranges[2:]
+    assert merge_visual_ranges([[1.0, 2.0]], [(1.0, 2.0)]) == [(1.0, 2.0)]

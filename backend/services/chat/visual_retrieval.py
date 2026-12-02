@@ -1,5 +1,8 @@
 """Screenshot retrieval: CLIP search, face-tag frames and scene scoring."""
+import asyncio
+import math
 from typing import Awaitable, Callable, Optional
+from models.chat import MAX_VISUAL_RANGE_SECONDS
 from services.image_embedding_service import image_embedding_service
 from services.chat.context import _chat_user_id, _hash_resources_allowed, _run_in_executor, get_transcription_from_any_source
 from services.chat.query import (
@@ -258,25 +261,20 @@ async def _images_in_ranges(
     video_hash: str, user_id: str, ranges: list[tuple[float, float]], n_images: int
 ) -> list:
     """Signed, owner-scoped frames from each range, at most n_images, evenly spread and in time order."""
-    if len(ranges) == 1:
-        start, end = ranges[0]
-        return await _run_in_executor(
-            image_embedding_service.get_images_in_range,
-            video_hash, user_id, start, end, limit=n_images, sign_urls=True,
-        )
-    import math
     per_range = max(1, math.ceil(n_images / len(ranges)))
-    collected, seen = [], set()
-    for start, end in ranges:
-        frames = await _run_in_executor(
+    batches = await asyncio.gather(*(
+        _run_in_executor(
             image_embedding_service.get_images_in_range,
             video_hash, user_id, start, end, limit=per_range, sign_urls=True,
         )
-        for frame in frames:
-            key = (frame.get("metadata") or {}).get("image_embedding_id") or frame.get("screenshot_url")
-            if key not in seen:
-                seen.add(key)
-                collected.append(frame)
+        for start, end in ranges
+    ))
+    collected, seen = [], set()
+    for frame in (frame for batch in batches for frame in batch):
+        key = (frame.get("metadata") or {}).get("image_embedding_id") or frame.get("screenshot_url")
+        if key not in seen:
+            seen.add(key)
+            collected.append(frame)
     collected.sort(key=lambda item: float((item.get("metadata") or {}).get("start") or 0.0))
     return image_embedding_service._evenly_sample(collected, n_images)
 
@@ -294,7 +292,8 @@ async def _retrieve_visual_context(
     Search image embeddings, apply temporal + face re-ranking, and return visual context.
 
     scene_ranges: the active scene's (start, end) ranges from the previous turn. Used like
-                  an explicit time range when the question names none.
+                  an explicit time range when the question names none. The ranges that
+                  served frames are returned as visual_ranges.
     phase_cb: optional async callback(phase_name, label) called before each sub-stage.
               The streaming endpoint passes a coroutine that emits SSE phase events;
               the sync endpoint passes None.
@@ -359,8 +358,7 @@ async def _retrieve_visual_context(
                         range_results[:n_images], video_hash
                     )
                     if owned_results:
-                        label = ", ".join(f"{start:.1f}s - {end:.1f}s" for start, end in ranges)
-                        print(f"Found {len(owned_results)} time-range images ({label})")
+                        print(f"Found {len(owned_results)} time-range images ({ranges})")
                         print(f"Visual context: {visual_context}")
                         return {
                             "images_indexed": True,
@@ -372,6 +370,8 @@ async def _retrieve_visual_context(
                             "image_results": owned_results,
                             "face_tags_available": False,
                             "speaker_names": speaker_names,
+                            # The scene these frames came from, for the next turn (within the request cap).
+                            "visual_ranges": [r for r in ranges if r[1] - r[0] <= MAX_VISUAL_RANGE_SECONDS],
                         }
 
             seen_image_paths = set()

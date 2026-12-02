@@ -35,8 +35,7 @@ export function parseVisualRanges(raw: unknown): VisualRange[] {
     .filter((pair): pair is VisualRange => Array.isArray(pair) && pair.length === 2
       && pair.every((value) => typeof value === "number" && Number.isFinite(value))
       && pair[0] >= 0 && pair[1] >= pair[0] && pair[1] - pair[0] <= MAX_VISUAL_RANGE_SECONDS)
-    .slice(-MAX_VISUAL_RANGES)
-    .map(([start, end]) => [start, end]);
+    .slice(-MAX_VISUAL_RANGES);
 }
 
 export function parseStreamSources(rawSources: unknown[]): Source[] {
