@@ -35,7 +35,7 @@ The tier comes from what the change touches, computed from the diff (`tools/harn
 - Scale to the task. An Ordinary change needs no delegation and no review agent; delegate when work spans modules.
 - Every delegation prompt states, so nothing depends on the agent guessing:
   - **Goal**: one sentence.
-  - **Constraints**: the rules from the plan and this file that apply.
+  - **Constraints**: the rules from the plan and this file that apply, and the accepted ADRs that apply, by path.
   - **Scope**: the files or folders to touch.
   - **Done when**: the exact command(s) and the expected result.
   - **Earlier attempts**: what was tried and how it failed, or "none".
@@ -46,9 +46,15 @@ The tier comes from what the change touches, computed from the diff (`tools/harn
 For a feature that spans backend and frontend, adds a table or a family of endpoints, or changes how jobs flow (not for fixes or ordinary features), write a short spec at the top of the PR description before delegating. It is not an approval step: write it, then build it.
 - **Terms**: names for the new concepts, used the same way in code, API and UI.
 - **Acceptance criteria**: observable behavior, each mapped to the test that proves it.
-- **Decisions**: what was chosen and the rejected alternative, one line each. Add a file in `docs/adr/` only when later work must respect the decision.
+- **Decisions**: what was chosen and the rejected alternative, one line each. Add an ADR (`docs/decisions/`) only when later work must respect the decision.
 - **Slices**: independently testable steps in order, each leaving `make check` green. A Sensitive slice (for example a migration) goes first and alone.
 Prototype only when an unknown (library behavior, performance) decides the design, and throw the prototype away.
+
+### Architecture decisions
+`docs/decisions/` records why the architecture is the way it is. Rules, template and index: `docs/decisions/README.md`.
+- **Planning**: read the index and open only the ADRs whose "Applies to" matches the files `ai-risk plan` lists. Name the ones that apply in the plan and in each delegation's Constraints.
+- **Conflict**: when a task would contradict an accepted ADR, don't work around it. Host: stop and ask the user. Container: write a superseding ADR as `proposed`, open the PR as a draft, and put the conflict first in the description.
+- **New decision**: when a task introduces or reverses an architectural decision (criteria in the README), add a `proposed` ADR and its index row in the same PR; the `advisor` call before a significant architectural decision reviews it. Only the user sets `accepted` or `rejected`.
 
 ### Risk lifecycle
 1. **Before implementing**: run `ai-risk plan <files you intend to touch>`. For Sensitive work, give `advisor` the plan first, and write the `## Risk` section as you go.

@@ -1,0 +1,54 @@
+# Architecture decisions
+
+An ADR records one significant decision, so a later session can recover why the system is built this way and doesn't reverse it by accident. Read the index below, then open only the ADRs whose "Applies to" matches the files you plan to touch.
+
+## When to write one
+- Choosing or replacing a framework, data store, queue, LLM or model provider, runtime or deployment target.
+- Changing how jobs flow, how agents are confined or reviewed, or a public API or data-model contract.
+- Reversing or narrowing an accepted ADR: write a superseding one.
+- Any other choice that is costly to reverse and had a real alternative.
+
+Not for routine implementation, naming, refactors inside a module, or anything a small PR can undo. Rules that tests or ratchets enforce belong in `.claude/rules/` and the tests, not here.
+
+## Rules
+- Files are `NNNN-short-title.md`, numbered in order and never renumbered. Add the index row in the same PR.
+- Status is `proposed`, `accepted`, `rejected` or `superseded by NNNN`. Agents write `proposed`; only the maintainer sets `accepted` or `rejected`.
+- A `proposed` ADR is context, not a constraint: read it if it applies, but only an accepted one binds.
+- An accepted ADR changes only its Status line. Reversing it takes a new ADR that names it under Supersedes; when that one is accepted, the old one becomes `superseded by NNNN`.
+- Code does not contradict an accepted ADR. A task that would has to stop and surface the conflict (see `CLAUDE.md`, Architecture decisions), never resolve it silently.
+- Facts cite evidence: a file, commit or doc. Rationale that is recorded nowhere is marked *Inferred*, and what can't be established is marked *Not recorded*. Never invent history or alternatives.
+- About one page. Link code instead of copying it.
+
+## Template
+```markdown
+# NNNN. Title
+
+- Status: proposed
+- Date: YYYY-MM-DD
+- Applies to: paths or modules this governs
+- Supersedes: NNNN (omit when none)
+
+## Context
+The problem and the forces at play: facts with evidence.
+
+## Decision
+One or two sentences.
+
+## Alternatives considered
+Real options only, each with why it lost.
+
+## Rationale and trade-offs
+Why this option, and what it costs.
+
+## Consequences and limitations
+Downsides, follow-up work, and what would make us revisit it.
+
+## Boundaries
+What this decision governs, and what it leaves open.
+```
+
+## Index
+| ADR | Decision | Status | Applies to |
+|---|---|---|---|
+| [0001](0001-agent-isolation-and-independent-review.md) | Autonomous agents run in an isolated container; the owner keeps merge, guard paths and production; risk tiers decide review | proposed | `bin/agent`, `tools/agent-container/`, `tools/policy/`, `tools/harness/`, `.github/`, `.claude/`, `.agents/`, `CLAUDE.md`, `GEMINI.md` |
+| [0002](0002-custom-multimodal-retrieval-and-bounded-chat-agent.md) | Chat uses in-house per-modality retrieval on pgvector, a bounded tool-lookup loop and httpx providers, with no LLM framework | proposed | `backend/services/chat/`, `backend/llm_providers.py`, `backend/routers/chat.py` |

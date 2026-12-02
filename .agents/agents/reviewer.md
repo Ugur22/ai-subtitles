@@ -24,6 +24,7 @@ Start with `git diff origin/main...HEAD` plus `git diff` for uncommitted work, t
 - **Frontend**: base URLs come from `getApiUrl`; no `any` added to get past `tsc`; server data goes through React Query.
 - **Tests**: each behavior change has a test that would fail without it. A test that only asserts a code pattern exists does not prove the behavior. Flag any test deleted, skipped or weakened.
 - **Guard paths**: `.github/`, `tools/`, `bin/agent`, `.claude/`, `.agents/`, `scripts/hooks/`, `scripts/githooks/`, `CLAUDE.md`, `GEMINI.md`, the `Makefile`, lint, test and type-check configs, eval cases and `infra/` are the user's. Any change there is a blocker for an agent PR (the `policy` check rejects it); the change belongs in the PR description as a proposal.
+- **Decisions**: read the index in `docs/decisions/README.md` and open the accepted ADRs whose "Applies to" matches a changed path. Flag a change that contradicts one, an accepted ADR whose text changed beyond its Status line, an ADR set to `accepted` or `rejected` in the diff, a new ADR missing from the index, and a change that introduces or reverses an architectural decision without a `proposed` ADR.
 - **Size**: flag a diff over about 400 changed lines (lockfiles excluded) and say where to split it.
 
 ## Output
@@ -32,8 +33,8 @@ Run `make check` (it uses `backend/venv/bin/python`; no `python` on PATH is need
 `R1 [severity][category:pattern] file:line - summary`
 
 - `severity`: `blocker`, `should-fix` or `nit`.
-- `category`: auth, ownership, migration, jobs, stateless, cost, imports, secrets, frontend, tests, guard, size or other.
-- `pattern`: a short kebab-case name for the specific mistake, the same name every time it recurs. Use one of these when it fits, otherwise coin one: `auth:missing-decorator`, `ownership:unscoped-query`, `ownership:null-owner-allowed`, `migration:no-rollback`, `migration:breaks-main`, `jobs:not-idempotent`, `jobs:slot-not-released`, `stateless:local-state`, `cost:unbounded-polling`, `cost:per-item-signing`, `imports:module-level-heavy`, `secrets:logged`, `frontend:any-cast`, `frontend:hardcoded-url`, `tests:no-behavior-test`, `tests:weakened`, `guard:touched`, `size:too-large`.
+- `category`: auth, ownership, migration, jobs, stateless, cost, imports, secrets, frontend, tests, guard, size, decision or other.
+- `pattern`: a short kebab-case name for the specific mistake, the same name every time it recurs. Use one of these when it fits, otherwise coin one: `auth:missing-decorator`, `ownership:unscoped-query`, `ownership:null-owner-allowed`, `migration:no-rollback`, `migration:breaks-main`, `jobs:not-idempotent`, `jobs:slot-not-released`, `stateless:local-state`, `cost:unbounded-polling`, `cost:per-item-signing`, `imports:module-level-heavy`, `secrets:logged`, `frontend:any-cast`, `frontend:hardcoded-url`, `tests:no-behavior-test`, `tests:weakened`, `guard:touched`, `size:too-large`, `decision:conflicts-accepted`, `decision:accepted-edited`, `decision:missing-adr`.
 - Keep the summary to one short line; add `(suspected)` when you did not trace it. Details, including the concrete input or sequence that breaks, go on indented lines below.
 - Never quote secrets, tokens, signed URLs or user data in a finding.
 
