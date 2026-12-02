@@ -70,6 +70,25 @@ describe("useJobTracker.deleteJob", () => {
     expect(JSON.parse(localStorage.getItem("ai-subs-jobs") ?? "[]")).toEqual([]);
   });
 
+  it("drops the job from the cached list at once, so a reload mid-delete doesn't show it", async () => {
+    vi.mocked(deleteJobPermanent).mockReturnValue(deferred().promise);
+    const { result, unmount } = await renderTracker();
+    const cachedIds = () =>
+      (JSON.parse(localStorage.getItem("ai-subs-jobs-cache") ?? "[]") as Job[]).map((j) => j.job_id);
+    expect(cachedIds()).toEqual(["job-kept", "job-doomed"]);
+
+    act(() => {
+      void result.current.deleteJob(result.current.jobs[1]);
+    });
+    expect(cachedIds()).toEqual(["job-kept"]);
+
+    // A reload while the DELETE is still running draws the cached list first.
+    unmount();
+    vi.mocked(getJobs).mockReturnValue(new Promise(() => {}));
+    const reloaded = renderHook(() => useJobTracker());
+    expect(reloaded.result.current.jobs.map((j) => j.job_id)).toEqual(["job-kept"]);
+  });
+
   it("brings the job back and rejects when the delete fails", async () => {
     const request = deferred();
     vi.mocked(deleteJobPermanent).mockReturnValue(request.promise);

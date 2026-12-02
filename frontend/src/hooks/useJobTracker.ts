@@ -44,6 +44,18 @@ const readCachedFirstPage = (): Job[] => {
   }
 };
 
+// Drop a job from the cached first page, so a reload during its DELETE request
+// doesn't draw it again until the fresh list arrives.
+const dropFromCache = (jobId: string) => {
+  try {
+    const cached = readCachedFirstPage();
+    const kept = cached.filter(j => j.job_id !== jobId);
+    if (kept.length !== cached.length) localStorage.setItem(JOBS_CACHE_KEY, JSON.stringify(kept));
+  } catch {
+    // Storage unavailable: the next successful fetch rewrites the cache.
+  }
+};
+
 export const useJobTracker = () => {
   const [jobs, setJobs] = useState<Job[]>(readCachedFirstPage);
   const [isLoading, setIsLoading] = useState(jobs.length === 0);
@@ -246,6 +258,8 @@ export const useJobTracker = () => {
    */
   const deleteJob = useCallback(async (job: Job) => {
     setHiddenIds(prev => new Set(prev).add(job.job_id));
+    // The request can run for a minute; a reload meanwhile starts from the cache.
+    dropFromCache(job.job_id);
     try {
       await deleteJobPermanent(job.job_id, job.access_token);
     } catch (error) {
