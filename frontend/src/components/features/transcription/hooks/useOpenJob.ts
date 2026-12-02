@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { useSearchParams } from "react-router-dom";
+import { mergeJumpParams } from "../../chat/citations";
 import { getJob, getJobVideoUrl, type TranscriptionResponse } from "../../../../services/api";
 import type { Job } from "../../../../types/job";
 
@@ -15,7 +16,17 @@ type UseOpenJobOptions = {
   setShowJobPanel: (show: boolean) => void;
   /** Resets the viewer; called when the `?job=` param is removed. */
   closeTranscription: () => void;
+  /** The player element; a `?t=` seek waits for its loadedmetadata. */
+  videoElement?: HTMLVideoElement | null;
+  seek?: (seconds: number) => void;
 };
+
+/** `?t=` as seconds: a finite number >= 0, otherwise ignored. */
+export function parseSeekParam(raw: string | null): number | null {
+  if (raw === null || raw.trim() === "") return null;
+  const seconds = Number(raw);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+}
 
 /**
  * Opens a job's transcript and video, keeps it in sync with the `?job=` URL param,
@@ -30,6 +41,8 @@ export function useOpenJob({
   setVideoUrl,
   setShowJobPanel,
   closeTranscription,
+  videoElement = null,
+  seek,
 }: UseOpenJobOptions) {
   const [searchParams, setSearchParams] = useSearchParams();
   const openJobId = searchParams.get("job");
@@ -42,7 +55,12 @@ export function useOpenJob({
   const [currentJobId, setCurrentJobId] = useState<string | null>(null);
   const [currentAccessToken, setCurrentAccessToken] = useState<string | undefined>(undefined);
 
-  const handleViewTranscript = useCallback(async (listedJob: Job) => {
+  // A seek requested by `?t=`, applied once the newly opened video has metadata.
+  const [pendingSeek, setPendingSeek] = useState<number | null>(null);
+  // The job id last opened or attempted from the URL, so a failed deep link is not retried in a loop.
+  const deepLinkOpenedRef = useRef<string | null>(null);
+
+  const openJob = useCallback(async (listedJob: Job, seekSeconds: number | null = null): Promise<boolean> => {
     let job = listedJob;
     if (!job.result_json) {
       try {
@@ -50,32 +68,68 @@ export function useOpenJob({
       } catch (err) {
         console.error("Failed to load job", job.job_id, err);
         toast.error("Could not open this transcript.");
-        return;
+        return false;
       }
-      if (!job.result_json) return;
+      if (!job.result_json) return false;
     }
     setTranscription(job.result_json);
     setShowTranslation(true);
-    setSearchParams({ job: job.job_id }, { replace: searchParams.get("job") === job.job_id });
+    deepLinkOpenedRef.current = job.job_id;
+    // Merge so other params survive; `t` is consumed here (held in pendingSeek) and leaves the URL.
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.set("job", job.job_id);
+      next.delete("t");
+      return next;
+    }, { replace: openJobId === job.job_id });
     setShowJobPanel(false);
     currentJobRef.current = { jobId: job.job_id, accessToken: job.access_token };
     setCurrentJobId(job.job_id);
     setCurrentAccessToken(job.access_token);
     if (job.video_url) {
       videoRetriedRef.current = false;
+      setPendingSeek(seekSeconds);
       setVideoUrl(job.video_url);
-      return;
+      return true;
     }
     try {
       const { download_url } = await getJobVideoUrl(job.job_id, job.access_token);
       videoRetriedRef.current = false;
+      setPendingSeek(seekSeconds);
       setVideoUrl(download_url);
     } catch (err) {
       console.error("Failed to load video URL for job", job.job_id, err);
       toast.error("Could not load video. It may have been removed.");
+      setPendingSeek(null);
       setVideoUrl(null);
     }
-  }, [setTranscription, setShowTranslation, setVideoUrl, setShowJobPanel, searchParams, setSearchParams]);
+    return true;
+  }, [setTranscription, setShowTranslation, setVideoUrl, setShowJobPanel, setSearchParams, openJobId]);
+
+  const handleViewTranscript = useCallback(async (listedJob: Job) => {
+    await openJob(listedJob);
+  }, [openJob]);
+
+  // Seek once the new video's metadata is loaded. readyState is reset synchronously when the
+  // src changes, so a stale (previous) video is never mistaken for the new one.
+  useEffect(() => {
+    if (pendingSeek === null || !videoElement || !seek) return;
+    const apply = () => {
+      seek(pendingSeek);
+      setPendingSeek(null);
+    };
+    if (videoElement.readyState >= 1) {
+      apply();
+      return;
+    }
+    videoElement.addEventListener("loadedmetadata", apply, { once: true });
+    return () => videoElement.removeEventListener("loadedmetadata", apply);
+  }, [pendingSeek, videoElement, seek]);
+
+  /** Opens another job at a time by merging `job` and `t` into the current URL params. */
+  const navigateToJob = useCallback((jobId: string, seconds: number) => {
+    setSearchParams((previous) => mergeJumpParams(previous, jobId, seconds));
+  }, [setSearchParams]);
 
   const handleVideoError = useCallback(async () => {
     if (videoRetriedRef.current || !currentJobRef.current) return;
@@ -99,21 +153,46 @@ export function useOpenJob({
     previousJobIdRef.current = openJobId;
   }, [openJobId, closeTranscription]);
 
-  const deepLinkOpenedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!openJobId) {
       deepLinkOpenedRef.current = null;
       return;
     }
-    if (transcription || deepLinkOpenedRef.current === openJobId) return;
-    const job = jobs.find((j) => j.job_id === openJobId);
-    if (job) {
+    if (deepLinkOpenedRef.current === openJobId) return;
+    if (transcription && currentJobId === openJobId) return;
+    const seekSeconds = parseSeekParam(searchParams.get("t"));
+    const listed = jobs.find((j) => j.job_id === openJobId);
+    if (listed) {
       deepLinkOpenedRef.current = openJobId;
-      handleViewTranscript(job);
-    } else if (isFresh) {
-      setSearchParams({}, { replace: true });
+      void openJob(listed, seekSeconds);
+      return;
     }
-  }, [openJobId, transcription, isFresh, jobs, handleViewTranscript, setSearchParams]);
+    if (!isFresh) return;
 
-  return { handleViewTranscript, handleVideoError, closeJob, currentJobId, currentAccessToken };
+    // Not on the loaded page of jobs: fetch it. The backend lets the owner read it without a token.
+    deepLinkOpenedRef.current = openJobId;
+    const fail = () => {
+      toast.error("Could not open this transcript.");
+      setSearchParams((previous) => {
+        const next = new URLSearchParams(previous);
+        // Keep the video that is already open; otherwise leave the job URL.
+        if (currentJobRef.current) next.set("job", currentJobRef.current.jobId);
+        else next.delete("job");
+        next.delete("t");
+        return next;
+      }, { replace: true });
+    };
+    void getJob(openJobId, undefined as never).then(
+      async (fetched) => {
+        if (!fetched.result_json) return fail();
+        if (!(await openJob(fetched, seekSeconds))) fail();
+      },
+      (err: unknown) => {
+        console.error("Failed to load job", openJobId, err);
+        fail();
+      },
+    );
+  }, [openJobId, searchParams, transcription, currentJobId, isFresh, jobs, openJob, setSearchParams]);
+
+  return { handleViewTranscript, handleVideoError, closeJob, navigateToJob, currentJobId, currentAccessToken };
 }

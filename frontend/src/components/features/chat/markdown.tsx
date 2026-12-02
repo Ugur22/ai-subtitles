@@ -1,5 +1,23 @@
 import { Components } from "react-markdown";
+import { WORKSPACE_CITATION_REGEX, resolveCitationSource, truncateFilename, timestampToSeconds } from "./citations";
 import { TIMESTAMP_REGEX, displayTimestamp } from "./timestamps";
+import type { Source } from "./types";
+
+/** Workspace answers: citations carry a per-answer video label resolved against that answer's sources. */
+export interface WorkspaceCitationContext {
+  sources: Source[] | undefined;
+  onCitation: (source: Source, seconds: number) => void;
+}
+
+function isHttpUrl(href: string | undefined): href is string {
+  if (!href) return false;
+  try {
+    const { protocol } = new URL(href);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 export const SECTION_ICONS: Record<string, string> = {
   "person comparison": "user",
@@ -181,17 +199,54 @@ export function renderWithTimestamps(
   return parts;
 }
 
+/**
+ * Workspace text: only labelled citations ([V2 00:12:30]) that resolve are clickable. A bare
+ * [00:12:30] is ambiguous across videos and an unknown label has no video, so both stay text.
+ */
+export function renderWithWorkspaceCitations(text: string, workspace: WorkspaceCitationContext): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  const regex = new RegExp(WORKSPACE_CITATION_REGEX.source, "g");
+
+  while ((match = regex.exec(text)) !== null) {
+    const [whole, label, startTs, endTs] = match;
+    const source = resolveCitationSource(label, workspace.sources);
+    if (!source) continue;
+    if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index));
+    const time = endTs ? `${displayTimestamp(startTs)} - ${displayTimestamp(endTs)}` : displayTimestamp(startTs);
+    const name = truncateFilename(source.filename ?? label);
+    parts.push(
+      <button
+        key={`cite-${match.index}`}
+        type="button"
+        onClick={() => workspace.onCitation(source, timestampToSeconds(startTs))}
+        className="tc mx-0.5"
+        title={`Open ${source.filename ?? label} at ${displayTimestamp(startTs)}`}
+      >
+        {`${name} ${time}`}
+      </button>,
+    );
+    lastIndex = match.index + whole.length;
+  }
+  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
+  return parts;
+}
+
 export function processChildren(
   children: React.ReactNode,
   onTimestampClick?: (ts: string) => void,
+  workspace?: WorkspaceCitationContext,
 ): React.ReactNode {
+  const render = (text: string) =>
+    workspace ? renderWithWorkspaceCitations(text, workspace) : renderWithTimestamps(text, onTimestampClick);
   if (typeof children === "string") {
-    return renderWithTimestamps(children, onTimestampClick);
+    return render(children);
   }
   if (Array.isArray(children)) {
     return children.map((child, i) =>
       typeof child === "string" ? (
-        <span key={i}>{renderWithTimestamps(child, onTimestampClick)}</span>
+        <span key={i}>{render(child)}</span>
       ) : (
         child
       ),
@@ -202,8 +257,13 @@ export function processChildren(
 
 export function buildMarkdownComponents(
   onTimestampClick?: (ts: string) => void,
+  workspace?: WorkspaceCitationContext,
 ): Components {
   return {
+    // Never load remote images from model output: show the alt text only.
+    img({ alt }) {
+      return <>{alt ?? ""}</>;
+    },
     h2({ children }) {
       const text = typeof children === "string" ? children : String(children);
       const icon = getSectionIcon(text);
@@ -227,7 +287,7 @@ export function buildMarkdownComponents(
     p({ children }) {
       return (
         <p className="text-[13.5px] my-1.5 leading-relaxed first:mt-0 last:mb-0" style={{ color: "var(--text-primary)" }}>
-          {processChildren(children, onTimestampClick)}
+          {processChildren(children, onTimestampClick, workspace)}
         </p>
       );
     },
@@ -248,7 +308,7 @@ export function buildMarkdownComponents(
     li({ children }) {
       return (
         <li className="text-[13.5px] leading-relaxed" style={{ color: "var(--text-primary)" }}>
-          {processChildren(children, onTimestampClick)}
+          {processChildren(children, onTimestampClick, workspace)}
         </li>
       );
     },
@@ -287,6 +347,7 @@ export function buildMarkdownComponents(
       );
     },
     a({ children, href }) {
+      if (workspace || !isHttpUrl(href)) return <>{children}</>;
       return (
         <a
           href={href}

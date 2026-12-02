@@ -5,7 +5,8 @@ import { extractGcsPathFromSignedUrl, formatScreenshotUrlSafe } from "../../../u
 import { EvidenceDisclosure } from "./EvidenceDisclosure";
 import { EVENT_CATEGORY_ICON, getEventDetails } from "./audioEvents";
 import { imagePlaceholderSrc } from "./screenshots";
-import type { Message, ScreenshotModalState } from "./types";
+import { WorkspaceSources } from "./WorkspaceSources";
+import type { Message, ScreenshotModalState, Source } from "./types";
 
 interface MessageSourcesProps {
   message: Message;
@@ -13,6 +14,8 @@ interface MessageSourcesProps {
   onTimestampClick?: (timeString: string) => void;
   jobId?: string | null;
   accessToken?: string;
+  /** Workspace scope: sources are grouped by video and open their own job. */
+  onWorkspaceCitation?: (source: Source, seconds: number) => void;
 }
 
 export const MessageSources: React.FC<MessageSourcesProps> = ({
@@ -21,8 +24,16 @@ export const MessageSources: React.FC<MessageSourcesProps> = ({
   onTimestampClick,
   jobId,
   accessToken,
+  onWorkspaceCitation,
 }) => {
   if (!message.sources || message.sources.length === 0) return null;
+  if (onWorkspaceCitation) {
+    return (
+      <div className="mt-4">
+        <WorkspaceSources sources={message.sources} onCitation={onWorkspaceCitation} />
+      </div>
+    );
+  }
   const visualSources = message.sources.filter((s) => s.screenshot_url);
   const transcriptSources = message.sources.filter((s) => !s.screenshot_url && s.type !== "audio");
   const audioSources = message.sources.filter((s) => s.type === "audio");

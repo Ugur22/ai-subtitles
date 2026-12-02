@@ -1,10 +1,11 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { match } from "ts-pattern";
 import type { Dispatch, SetStateAction } from "react";
 import { AssistantMessageContent } from "./AssistantMessageContent";
 import { ErrorMessageDisplay } from "./ErrorMessageDisplay";
 import { MessageSources } from "./MessageSources";
+import { coverageNote } from "./citations";
 import { PhaseIndicator } from "./PhaseIndicator";
 import { ChipPanel, SEARCH_ICON, SHIELD_CHECK_ICON } from "./ChipPanel";
 import type { ChatImageAttachment, Message, PersonComparisonData, ScreenshotModalState, Source, TimelineFrame } from "./types";
@@ -25,6 +26,8 @@ interface ChatMessageProps {
   onTimestampClick?: (timeString: string) => void;
   jobId?: string | null;
   accessToken?: string;
+  /** Set only for workspace-scope messages; must be a stable callback (the message is memoized). */
+  onWorkspaceCitation?: (source: Source, seconds: number) => void;
 }
 
 export const ChatMessage = memo(function ChatMessage({
@@ -37,6 +40,7 @@ export const ChatMessage = memo(function ChatMessage({
   onTimestampClick,
   jobId,
   accessToken,
+  onWorkspaceCitation,
 }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -57,12 +61,18 @@ export const ChatMessage = memo(function ChatMessage({
     }
   };
   const isStreaming = message.status.kind === "streaming";
+  const workspace = useMemo(
+    () => (onWorkspaceCitation ? { sources: message.sources, onCitation: onWorkspaceCitation } : undefined),
+    [onWorkspaceCitation, message.sources],
+  );
+  const note = message.role === "assistant" ? coverageNote(message.coverage) : null;
   const content = message.content && (
     <AssistantMessageContent
       content={message.content}
       role={message.role}
       isStreaming={isStreaming}
-      onTimestampClick={onTimestampClick}
+      onTimestampClick={workspace ? undefined : onTimestampClick}
+      workspace={workspace}
       onOpenScreenshots={(sources, currentIndex) => {
         setScreenshotModal({ currentIndex, sources });
       }}
@@ -152,7 +162,12 @@ export const ChatMessage = memo(function ChatMessage({
                 onTimestampClick={onTimestampClick}
                 jobId={jobId}
                 accessToken={accessToken}
+                onWorkspaceCitation={onWorkspaceCitation}
               />
+
+      {note && (
+        <p className="mt-2 text-[11px] leading-snug" style={{ color: "var(--text-tertiary)" }}>{note}</p>
+      )}
 
       {message.role === "assistant" && message.status.kind === "done" && Boolean(message.content) && (
         <div className="msg-actions">

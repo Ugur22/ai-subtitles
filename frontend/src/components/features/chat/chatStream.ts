@@ -1,5 +1,5 @@
 import { isChatSource } from "./types";
-import type { PhaseEntry, PhaseId, Source, ToolCallChip } from "./types";
+import type { PhaseEntry, PhaseId, Source, ToolCallChip, WorkspaceCoverage } from "./types";
 
 export function takeSseDataLines(buffer: string): { payloads: string[]; rest: string } {
   const payloads: string[] = [];
@@ -41,4 +41,12 @@ export function advancePhases(previous: PhaseEntry[], id: PhaseId, label: string
   }
   return [...previous.map((phase): PhaseEntry => ({ ...phase, status: "done" })),
     { id, label, status: "active", startedAt: now }];
+}
+
+export function parseCoverage(raw: unknown): WorkspaceCoverage | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { completed_videos, indexed_videos } = Object.fromEntries(Object.entries(raw));
+  if (typeof completed_videos !== "number" || typeof indexed_videos !== "number") return undefined;
+  if (!Number.isFinite(completed_videos) || !Number.isFinite(indexed_videos)) return undefined;
+  return { completed_videos, indexed_videos };
 }

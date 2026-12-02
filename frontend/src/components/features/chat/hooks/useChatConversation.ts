@@ -2,14 +2,18 @@ import { useRef, useState } from "react";
 import axios from "axios";
 import { API_BASE_URL } from "../../../../config";
 import { getFriendlyErrorMessage } from "../chatErrors";
-import { advancePhases, parseStreamSources, parseToolCalls, takeSseDataLines } from "../chatStream";
+import { advancePhases, parseCoverage, parseStreamSources, parseToolCalls, takeSseDataLines } from "../chatStream";
 import { buildConversationHistory, newMessageId, settleStreamingMessages, updateMessageById, updateStreamingProgress } from "../messages";
+import { withWorkspaceHistoryCitations } from "../citations";
 import { PHASE_LABELS, isPhaseId } from "../phases";
 import { useStableCallback } from "../../../../hooks/useStableCallback";
 import type { ChatImageAttachment, Message, PersonComparisonData, PlannerMode, ReasoningEffort, SwapState, TimelineFrame } from "../types";
 
+export type ChatScope = "video" | "workspace";
+
 interface ChatConversationOptions {
   videoHash: string | null;
+  scope?: ChatScope;
   selectedProvider: string;
   selectedModel: string;
   selectedEffort: ReasoningEffort | undefined;
@@ -20,6 +24,7 @@ interface ChatConversationOptions {
 
 export function useChatConversation({
   videoHash,
+  scope = "video",
   selectedProvider,
   selectedModel,
   selectedEffort,
@@ -50,22 +55,36 @@ export function useChatConversation({
             name,
           }))
         : undefined;
+      // Workspace chat is text-only: no video_hash, no images (the backend rejects user_images there).
+      const body = scope === "workspace"
+        ? {
+            question: textToSend,
+            scope: "workspace",
+            provider: selectedProvider,
+            model: selectedModel || undefined,
+            reasoning_effort: selectedEffort,
+            planner_mode: plannerMode,
+            include_visuals: false,
+            custom_instructions: customInstructions || undefined,
+            conversation_history: history.length > 0 ? history : undefined,
+          }
+        : {
+            question: textToSend,
+            video_hash: videoHash,
+            provider: selectedProvider,
+            model: selectedModel || undefined,
+            reasoning_effort: selectedEffort,
+            planner_mode: plannerMode,
+            n_results: 8,
+            include_visuals: includeVisuals,
+            n_images: includeVisuals ? 6 : undefined,
+            custom_instructions: customInstructions || undefined,
+            conversation_history: history.length > 0 ? history : undefined,
+            user_images: userImagesPayload,
+          };
       const response = await axios.post<ReadableStream<Uint8Array>>(
         `${API_BASE_URL}/api/chat/stream`,
-        {
-          question: textToSend,
-          video_hash: videoHash,
-          provider: selectedProvider,
-          model: selectedModel || undefined,
-          reasoning_effort: selectedEffort,
-          planner_mode: plannerMode,
-          n_results: 8,
-          include_visuals: includeVisuals,
-          n_images: includeVisuals ? 6 : undefined,
-          custom_instructions: customInstructions || undefined,
-          conversation_history: history.length > 0 ? history : undefined,
-          user_images: userImagesPayload,
-        },
+        body,
         {
           signal,
           adapter: "fetch",
@@ -115,8 +134,9 @@ export function useChatConversation({
                   ? event.visual_query_variants.filter((value): value is string => typeof value === "string") : [];
                 const screenshotCount = sources.filter((source) => source.screenshot_url).length;
                 const toolCalls = parseToolCalls("tool_calls" in event ? event.tool_calls : undefined);
+                const coverage = scope === "workspace" && "coverage" in event ? parseCoverage(event.coverage) : undefined;
                 updateAssistant((message) => updateStreamingProgress(
-                  { ...message, sources, visual_query_used: visualQuery, visual_query_variants: variants, tool_calls: toolCalls },
+                  { ...message, sources, visual_query_used: visualQuery, visual_query_variants: variants, tool_calls: toolCalls, coverage },
                   () => ({ screenshotCount }),
                 ));
                 break;
@@ -234,9 +254,9 @@ export function useChatConversation({
     textToSend: string,
     options?: { retry?: boolean; attachments?: ChatImageAttachment[] }
   ): boolean => {
-    if (!textToSend.trim() || !videoHash || loading) return false;
+    if (!textToSend.trim() || (scope === "video" && !videoHash) || loading) return false;
     const isRetry = Boolean(options?.retry);
-    const attachments = options?.attachments && options.attachments.length > 0
+    const attachments = scope === "video" && options?.attachments && options.attachments.length > 0
       ? options.attachments
       : undefined;
 
@@ -258,7 +278,9 @@ export function useChatConversation({
         kind: "streaming",
         phases: [{
           id: "generating",
-          label: includeVisuals || attachments ? "Analyzing video" : PHASE_LABELS.generating,
+          label: scope === "workspace"
+            ? "Searching your videos"
+            : includeVisuals || attachments ? "Analyzing video" : PHASE_LABELS.generating,
           status: "active",
           startedAt: Date.now(),
         }],
@@ -273,7 +295,10 @@ export function useChatConversation({
     });
     setLoading(true);
 
-    const history = buildConversationHistory(messages, retryQuestion);
+    const history = buildConversationHistory(
+      scope === "workspace" ? withWorkspaceHistoryCitations(messages) : messages,
+      retryQuestion,
+    );
     const controller = new AbortController();
     streamController.current = controller;
 
@@ -327,3 +352,5 @@ export function useChatConversation({
     newChat: useStableCallback(newChat),
   };
 }
+
+export type ChatConversation = ReturnType<typeof useChatConversation>;
