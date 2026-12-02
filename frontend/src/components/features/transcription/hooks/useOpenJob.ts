@@ -149,7 +149,11 @@ export function useOpenJob({
 
   const previousJobIdRef = useRef(openJobId);
   useEffect(() => {
-    if (previousJobIdRef.current && !openJobId) closeTranscription();
+    if (previousJobIdRef.current && !openJobId) {
+      // A closed video must not come back when a later deep link fails.
+      currentJobRef.current = null;
+      closeTranscription();
+    }
     previousJobIdRef.current = openJobId;
   }, [openJobId, closeTranscription]);
 
@@ -176,7 +180,7 @@ export function useOpenJob({
       setSearchParams((previous) => {
         const next = new URLSearchParams(previous);
         // Keep the video that is already open; otherwise leave the job URL.
-        if (currentJobRef.current) next.set("job", currentJobRef.current.jobId);
+        if (transcription && currentJobRef.current) next.set("job", currentJobRef.current.jobId);
         else next.delete("job");
         next.delete("t");
         return next;

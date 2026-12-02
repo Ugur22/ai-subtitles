@@ -5,6 +5,7 @@ summaries, the agent loop, person comparison) is keyed by one video and is not
 used here. The caller's id comes only from the authenticated request (see
 routers/chat.py); nothing in the request body selects whose videos are searched.
 """
+import asyncio
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -150,18 +151,25 @@ async def retrieve_workspace(user_id: str, question: str, n_results: int = WORKS
     if not user_id:
         return WorkspaceRetrieved(question=question, context="", sources=[])
     query = _clean_query_for_retrieval(question) or question
-    hits = await _run_in_executor(
-        _embedding_service().search_workspace_transcript_chunks,
-        query,
-        user_id,
-        n_results=max(1, min(n_results, 50)),
-        per_video_limit=WORKSPACE_PER_VIDEO_LIMIT,
+    service = _embedding_service()
+
+    async def _coverage() -> Dict[str, int]:
+        try:
+            return await _run_in_executor(service.workspace_index_coverage, user_id)
+        except Exception as e:  # coverage is advisory; never fail the answer on it
+            print(f"[workspace] index coverage failed: {type(e).__name__}: {e}")
+            return {}
+
+    hits, coverage = await asyncio.gather(
+        _run_in_executor(
+            service.search_workspace_transcript_chunks,
+            query,
+            user_id,
+            n_results=max(1, min(n_results, 50)),
+            per_video_limit=WORKSPACE_PER_VIDEO_LIMIT,
+        ),
+        _coverage(),
     )
-    try:
-        coverage = await _run_in_executor(_embedding_service().workspace_index_coverage, user_id)
-    except Exception as e:  # coverage is advisory; never fail the answer on it
-        print(f"[workspace] index coverage failed: {type(e).__name__}: {e}")
-        coverage = {}
     context, sources = format_workspace_context(hits or [])
     return WorkspaceRetrieved(question=question, context=context, sources=sources, coverage=coverage)
 

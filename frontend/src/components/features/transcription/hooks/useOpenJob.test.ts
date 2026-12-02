@@ -150,6 +150,22 @@ describe("useOpenJob", () => {
       expect(getJob).toHaveBeenCalledTimes(1);
     });
 
+    it("does not reopen a closed video when a later deep link fails", async () => {
+      vi.mocked(getJob).mockRejectedValue(new Error("404"));
+      const { options, rerender, result: hook } = renderOpenJob("/?job=job-1", [job], { isFresh: true });
+      await waitFor(() => expect(hook.current.currentJobId).toBe("job-1"));
+      rerender({ ...options, transcription: result });
+
+      act(() => hook.current.closeJob());
+      rerender({ ...options, transcription: null });
+      await waitFor(() => expect(options.closeTranscription).toHaveBeenCalledTimes(1));
+
+      act(() => hook.current.navigateToJob("job-404", 5));
+      await waitFor(() => expect(getJob).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(hook.current.location.search).toBe(""));
+      expect(options.setTranscription).toHaveBeenCalledTimes(1);
+    });
+
     it("seeks to t once the video's metadata is loaded and removes t from the URL", async () => {
       const video = document.createElement("video");
       const seek = vi.fn();
