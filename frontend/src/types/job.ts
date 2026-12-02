@@ -112,6 +112,7 @@ export interface JobSubmitParams {
   language?: string;
   force_language?: boolean;
   model?: WhisperModelChoice;
+  caption_frames?: boolean;
   num_speakers?: number;
   min_speakers?: number;
   max_speakers?: number;

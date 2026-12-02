@@ -421,3 +421,198 @@ def test_a_cancelled_worker_releases_the_frames_it_never_started(caption_setup, 
     stored = [params["image_id"] for name, params in client.calls if name == "store_image_caption"]
     released = [params["image_ids"] for name, params in client.calls if name == "release_caption_frames"]
     assert stored == ["a1"] and released == [["a2"]]
+
+
+def test_spread_order_covers_timeline_on_early_stop():
+    assert image_module._bisect_order([0, 1]) == [0, 1]
+    ordered = image_module._bisect_order(list(range(12)))
+    assert len(ordered) == 12 and set(ordered) == set(range(12))
+    assert ordered[0] == 0 and ordered[1] == 11
+    assert 3 <= ordered[2] <= 8
+
+
+def test_chronological_rows_sorts_out_of_order_urls_before_bisect():
+    rows = [
+        {"id": "t300", "screenshot_url": "https://gcs/alice/300.00.jpg?sig=x"},
+        {"id": "t10", "screenshot_url": "https://gcs/alice/10.00.jpg?sig=x"},
+        {"id": "t150", "screenshot_url": "https://gcs/alice/150.00.jpg?sig=x"},
+        {"id": "t400", "screenshot_url": "https://gcs/alice/400.00.jpg?sig=x"},
+    ]
+    ordered = image_module._bisect_order(image_module._chronological_rows(rows))
+    assert [row["id"] for row in ordered] == ["t10", "t400", "t150", "t300"]
+
+
+def test_caption_run_aborts_early_on_provider_fatal_error_and_releases_remaining(caption_setup, monkeypatch):
+    service, client, _, generated = caption_setup
+    import llm_providers
+
+    client.rows = [image("alice", f"a{i}") for i in range(6)]
+    monkeypatch.setattr(image_module.settings, "XAI_CAPTION_CONCURRENCY", 1)
+
+    class QuotaExceededAfterFirst:
+        calls = 0
+
+        def __init__(self):
+            self.caption_abort_reason = None
+
+        def is_available(self):
+            return True
+
+        async def caption_image(self, _path):
+            QuotaExceededAfterFirst.calls += 1
+            if QuotaExceededAfterFirst.calls == 1:
+                return "First frame captioned."
+            self.caption_abort_reason = "HTTP 403"
+            return None
+
+    monkeypatch.setattr(llm_providers, "GrokProvider", QuotaExceededAfterFirst)
+    run = asyncio.run(service.caption_video_images("same-hash", "alice", max_frames=6))
+
+    assert (run.claimed, run.attempted, run.stored) == (6, 2, 1)
+    assert len(generated) == 0
+    stored = [params["image_id"] for name, params in client.calls if name == "store_image_caption"]
+    released = [params["image_ids"] for name, params in client.calls if name == "release_caption_frames"]
+    assert stored == ["a0"]
+    assert released == [["a1", "a2", "a3", "a4"]]
+
+
+def test_grok_caption_image_sets_abort_reason_on_403(monkeypatch, tmp_path):
+    import httpx
+    from PIL import Image
+    import llm_providers
+
+    img = tmp_path / "frame.jpg"
+    Image.new("RGB", (2, 2)).save(img, format="JPEG")
+
+    def make_client(status_code):
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, **kwargs):
+                request = httpx.Request("POST", url)
+                return httpx.Response(status_code, json={"error": "quota"}, request=request)
+
+        return FakeClient
+
+    provider = llm_providers.GrokProvider()
+    provider.api_key = "test-key"
+
+    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", make_client(403))
+    assert asyncio.run(provider.caption_image(str(img))) is None
+    assert provider.caption_abort_reason == "HTTP 403"
+
+    provider_500 = llm_providers.GrokProvider()
+    provider_500.api_key = "test-key"
+    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", make_client(500))
+    assert asyncio.run(provider_500.caption_image(str(img))) is None
+    assert provider_500.caption_abort_reason is None
+
+
+def test_job_submit_request_caption_frames_defaults_true_and_accepts_false():
+    from routers.jobs import JobSubmitRequest
+
+    base = dict(filename="a.mp4", gcs_path="uploads/u/a.mp4", file_size_bytes=1, video_hash="0" * 64)
+    assert JobSubmitRequest(**base).caption_frames is True
+    assert JobSubmitRequest(**base, caption_frames=False).caption_frames is False
+
+
+def test_worker_caption_job_frames_skips_when_disabled_or_missing_user_key(monkeypatch):
+    from services import background_worker as worker
+    from services.chat import providers
+
+    key_lookups = []
+    caption_calls = []
+
+    async def fake_key(user_id, provider_name):
+        key_lookups.append((user_id, provider_name))
+        return "user-xai-key"
+
+    async def fake_caption(video_hash, user_id, **kwargs):
+        caption_calls.append((video_hash, user_id, kwargs))
+        return image_module.CaptionRun(claimed=2, attempted=2, stored=2)
+
+    monkeypatch.setattr(worker.settings, "ENABLE_VISION_CAPTIONS", True)
+    monkeypatch.setattr(providers, "_get_saved_provider_key", fake_key)
+    monkeypatch.setattr(image_module.image_embedding_service, "caption_video_images", fake_caption)
+    monkeypatch.setattr(worker, "_check_cancelled", lambda _job_id: None)
+    monkeypatch.setattr(worker.JobQueueService, "update_progress", lambda *a, **kw: None)
+
+    assert asyncio.run(worker._caption_job_frames("job-1", "vh-1", "alice", [], False)) is None
+    assert key_lookups == [] and caption_calls == []
+
+    async def no_key(_user_id, _provider):
+        return None
+
+    monkeypatch.setattr(providers, "_get_saved_provider_key", no_key)
+    assert asyncio.run(worker._caption_job_frames("job-1", "vh-1", "alice", [], True)) is None
+    assert caption_calls == []
+
+    monkeypatch.setattr(providers, "_get_saved_provider_key", fake_key)
+    run = asyncio.run(worker._caption_job_frames("job-1", "vh-1", "alice", [], True))
+    assert run.stored == 2
+    assert len(caption_calls) == 1
+    assert caption_calls[0][2]["api_key"] == "user-xai-key"
+    assert caption_calls[0][2]["require_user_key"] is True
+
+
+def test_transcription_repository_get_job_selects_params():
+    from services.transcription_repository import TranscriptionRepository
+
+    selected = []
+
+    class FakeQuery:
+        def select(self, fields):
+            selected.append(fields)
+            return self
+
+        def eq(self, *_args):
+            return self
+
+        def order(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, *_args):
+            return self
+
+        def execute(self):
+            return SimpleNamespace(data=[{"id": "j1", "params": {"caption_frames": False}}])
+
+    repo = TranscriptionRepository(
+        client_factory=lambda: SimpleNamespace(table=lambda _name: FakeQuery())
+    )
+    job = repo.get_job("same-hash", "alice")
+    assert "params" in selected[0].split(",")
+    assert job["params"] == {"caption_frames": False}
+
+
+def test_cron_backfill_skips_opted_out_job_but_captions_other_owners_same_video(backfill, monkeypatch):
+    from services import transcription_repository
+
+    backfill.candidates = [("alice", "same-hash"), ("bob", "same-hash")]
+    backfill.keys = {"alice": "alice-key", "bob": "bob-key"}
+    backfill.claimed = 1
+
+    def get_job_by_owner(_video, owner):
+        return {
+            "id": f"{owner}-job",
+            "gcs_path": f"uploads/{owner}/movie.mp4",
+            "params": {"caption_frames": owner != "alice"},
+        }
+
+    monkeypatch.setattr(transcription_repository.transcription_repository, "get_job", get_job_by_owner)
+
+    response = backfill.call()
+    assert [(v, o) for v, o, _kw in backfill.captured] == [("same-hash", "bob")]
+    assert response.skipped == 1 and response.processed_videos == 1
+
+    backfill.captured.clear()
+    targeted = backfill.call(video_hash="same-hash", user_id="alice", dense=False)
+    assert [(v, o) for v, o, _kw in backfill.captured] == [("same-hash", "alice")]
+    assert targeted.processed_videos == 1

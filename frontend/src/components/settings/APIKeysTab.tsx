@@ -9,7 +9,13 @@ import type { LLMProvider } from '../../services/keys';
 
 const PROVIDERS = [
   { id: 'groq' as LLMProvider, name: 'Groq', placeholder: 'gsk_...' },
-  { id: 'xai' as LLMProvider, name: 'xAI (Grok)', placeholder: 'xai-...' },
+  {
+    id: 'xai' as LLMProvider,
+    name: 'xAI (Grok)',
+    placeholder: 'xai-...',
+    description:
+      'Used for Grok chat and optional video frame captioning on upload (up to 120 grok-4.3 calls, ~$0.14–$0.25 on upload, plus any background backfill; toggleable per upload).',
+  },
   { id: 'openai' as LLMProvider, name: 'OpenAI', placeholder: 'sk-...' },
   { id: 'anthropic' as LLMProvider, name: 'Anthropic', placeholder: 'sk-ant-...' },
   { id: 'deepseek' as LLMProvider, name: 'DeepSeek', placeholder: 'sk-...' },
@@ -40,8 +46,8 @@ export const APIKeysTab: React.FC = () => {
             </svg>
           </div>
           <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Add your API keys to enable chat features. Keys are encrypted and stored securely.
-            Validation happens in the background.
+            Add your API keys to enable chat features (and optional video frame captioning with xAI).
+            Keys are encrypted and stored securely. Validation happens in the background.
           </p>
         </div>
       </div>

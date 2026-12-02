@@ -150,4 +150,73 @@ describe("UploadZone", () => {
     expect(screen.getByText("MP4 · MP3 · WAV · WebM · MOV · MKV · up to 4 GB")).toBeTruthy();
     expect(screen.getByText(/Faster mode typically finishes in a few minutes/i)).toBeTruthy();
   });
+
+  it("discloses xAI caption calls and cost, allows toggling off, and hides for audio files", () => {
+    const props = baseProps();
+    const onCaptionFramesChange = vi.fn();
+    const videoFile = new File(["video"], "clip.mp4", { type: "video/mp4" });
+    const audioFile = new File(["audio"], "podcast.mp3", { type: "audio/mpeg" });
+
+    const { rerender } = render(
+      <UploadZone
+        {...props}
+        file={videoFile}
+        selectedFileDuration={300}
+        captionFrames={true}
+        onCaptionFramesChange={onCaptionFramesChange}
+        xaiKeyStatus="valid"
+      >
+        <div />
+      </UploadZone>,
+    );
+
+    const toggle = screen.getByRole("checkbox", { name: /AI scene captions \(xAI\)/i }) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    expect(screen.getByText(/Uses your xAI key \(grok-4\.3\): ~38 vision calls \(est\. ~\$0\.05–\$0\.08 during upload\)/)).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(onCaptionFramesChange).toHaveBeenCalledWith(false);
+
+    rerender(
+      <UploadZone
+        {...props}
+        file={videoFile}
+        selectedFileDuration={300}
+        captionFrames={false}
+        onCaptionFramesChange={onCaptionFramesChange}
+        xaiKeyStatus="valid"
+      >
+        <div />
+      </UploadZone>,
+    );
+    expect(screen.getByText(/Skipped — 0 xAI calls\. Visual search still runs locally using CLIP\./)).toBeTruthy();
+
+    rerender(
+      <UploadZone
+        {...props}
+        file={videoFile}
+        selectedFileDuration={3600}
+        captionFrames={true}
+        onCaptionFramesChange={onCaptionFramesChange}
+        xaiKeyStatus="missing"
+      >
+        <div />
+      </UploadZone>,
+    );
+    expect(screen.getByText(/Requires a valid xAI key in Settings\. Uses grok-4\.3 \(up to 120 calls, ~\$0\.14–\$0\.25 on upload, plus any background backfill\)/)).toBeTruthy();
+
+    rerender(
+      <UploadZone
+        {...props}
+        file={audioFile}
+        selectedFileDuration={300}
+        captionFrames={true}
+        onCaptionFramesChange={onCaptionFramesChange}
+        xaiKeyStatus="valid"
+      >
+        <div />
+      </UploadZone>,
+    );
+    expect(screen.queryByRole("checkbox", { name: /AI scene captions \(xAI\)/i })).toBeNull();
+  });
 });

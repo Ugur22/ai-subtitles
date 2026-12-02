@@ -9,6 +9,7 @@ import os
 import re
 import time
 import httpx
+from collections import deque
 from dataclasses import dataclass
 from typing import Callable, List, Dict, Optional
 from PIL import Image
@@ -49,6 +50,43 @@ def _split_caption_sentences(caption: str) -> List[str]:
     individual sentences and takes the per-image max."""
     parts = re.split(r'(?<=[.!?])\s+', caption.strip())
     return [p.strip() for p in parts if len(p.strip()) >= 15]
+
+
+def _row_timestamp(row: Dict) -> Optional[float]:
+    start = row.get("start_time")
+    if start is not None:
+        try:
+            return float(start)
+        except (TypeError, ValueError):
+            pass
+    url = row.get("screenshot_url") or ""
+    stem = os.path.basename(url.split("?", 1)[0]).rsplit(".", 1)[0]
+    try:
+        return float(stem)
+    except ValueError:
+        return None
+
+
+def _chronological_rows(rows: List[Dict]) -> List[Dict]:
+    indexed = [(i, _row_timestamp(row), row) for i, row in enumerate(rows)]
+    indexed.sort(key=lambda item: (item[1] is None, item[1] if item[1] is not None else 0.0, item[0]))
+    return [row for _, _, row in indexed]
+
+
+def _bisect_order(rows: List[Dict]) -> List[Dict]:
+    n = len(rows)
+    if n <= 2:
+        return list(rows)
+    order = [0, n - 1]
+    queue = deque([(0, n - 1)])
+    while queue:
+        lo, hi = queue.popleft()
+        mid = (lo + hi) // 2
+        if mid > lo:
+            order.append(mid)
+            queue.append((lo, mid))
+            queue.append((mid, hi))
+    return [rows[i] for i in order]
 
 
 class ImageEmbeddingService:
@@ -830,9 +868,11 @@ class ImageEmbeddingService:
         done = 0
         # Frames that used their claimed attempt; the rest are handed back at the end.
         tried: set = set()
+        abort_reason: Optional[str] = None
 
         async def generate(row) -> Optional[str]:
-            if deadline and time.monotonic() >= deadline:
+            nonlocal abort_reason
+            if abort_reason or (deadline and time.monotonic() >= deadline):
                 return None
             if row.get("caption") and not force:
                 tried.add(row["id"])
@@ -858,6 +898,13 @@ class ImageEmbeddingService:
                 tried.add(row["id"])
                 run.attempted += 1
                 caption = await asyncio.wait_for(provider.caption_image(path), timeout=remaining)
+                provider_abort = getattr(provider, "caption_abort_reason", None)
+                if provider_abort and not abort_reason:
+                    abort_reason = provider_abort
+                    print(
+                        f"[ImageEmbedding] Stopping caption run early ({abort_reason}); "
+                        "releasing remaining frames"
+                    )
                 return None if _looks_like_refusal(caption) else caption
             except (Exception, asyncio.TimeoutError) as error:
                 print(f"[ImageEmbedding] Caption failed for {row.get('id')}: {error}")
@@ -899,6 +946,8 @@ class ImageEmbeddingService:
         async def caption_one(row) -> None:
             nonlocal done
             async with semaphore:
+                if abort_reason:
+                    return
                 try:
                     # Stored per frame, before progress_cb (which can raise JobCancelled),
                     # so a cancel or timeout keeps every frame already paid for.
@@ -910,7 +959,7 @@ class ImageEmbeddingService:
                     if progress_cb:
                         progress_cb(done, len(rows))
 
-        tasks = [asyncio.create_task(caption_one(row)) for row in rows]
+        tasks = [asyncio.create_task(caption_one(row)) for row in _bisect_order(_chronological_rows(rows))]
         try:
             await asyncio.gather(*tasks)
         finally:

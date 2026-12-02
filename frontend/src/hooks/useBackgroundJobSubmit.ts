@@ -26,6 +26,7 @@ export interface SubmitOptions {
   language?: string;
   forceLanguage?: boolean;
   model?: WhisperModelChoice;
+  captionFrames?: boolean;
   numSpeakers?: number;
   minSpeakers?: number;
   maxSpeakers?: number;
@@ -62,6 +63,7 @@ export const useBackgroundJobSubmit = (onJobSubmitted?: () => void) => {
         language: options.language,
         forceLanguage: options.forceLanguage,
         model: options.model,
+        captionFrames: options.captionFrames,
         numSpeakers: options.numSpeakers,
         minSpeakers: options.minSpeakers,
         maxSpeakers: options.maxSpeakers,
