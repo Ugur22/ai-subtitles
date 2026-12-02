@@ -128,7 +128,7 @@ What the deployer can do:
 |---|---|---|
 | `roles/run.developer` | Service `ai-subs-backend`, Job `ai-subs-worker` | Deploy new revisions; it cannot change IAM policies, so deploys omit `--allow-unauthenticated` |
 | `roles/iam.serviceAccountUser` | `ai-subs-api`, `ai-subs-worker`, itself | Deploy revisions running as those SAs; Cloud Build runs as the deployer |
-| `roles/artifactregistry.writer` | Repository `ai-subs-repo` | Push images, check tags |
+| `roles/artifactregistry.repoAdmin` | Repository `ai-subs-repo` | Push images, check and delete tags |
 | `roles/cloudbuild.builds.editor` | Project (Cloud Build has no per-resource IAM) | Submit and follow builds |
 | `roles/storage.objectAdmin` + `legacyBucketReader` | `gs://ai-subs-poc-build-staging` | Source upload and build logs |
 

@@ -90,7 +90,7 @@ resource "google_artifact_registry_repository_iam_member" "deployer_push" {
   project    = var.project_id
   location   = var.region
   repository = var.artifact_registry_repository
-  role       = "roles/artifactregistry.writer"
+  role       = "roles/artifactregistry.repoAdmin"
   member     = google_service_account.deployer.member
 }
 
