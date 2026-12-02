@@ -32,6 +32,8 @@ interface ChatComposerProps {
   messagesContainerRef: RefObject<HTMLDivElement | null>;
   videoHash: string | null;
   transcriptSpeakers: string[];
+  /** Workspace chat is text-only: no images, scene search or speaker mentions. */
+  workspace?: boolean;
 }
 
 export const ChatComposer: React.FC<ChatComposerProps> = ({
@@ -55,6 +57,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   messagesContainerRef,
   videoHash,
   transcriptSpeakers,
+  workspace = false,
 }) => {
   const [activePopover, setActivePopover] = useState<ActivePopover>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -68,7 +71,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     mentionIndex,
     setMentionIndex,
     filteredSpeakers,
-  } = useSpeakerMentions(videoHash, transcriptSpeakers);
+  } = useSpeakerMentions(workspace ? null : videoHash, workspace ? [] : transcriptSpeakers);
 
   useEffect(() => {
     if (!activePopover) return;
@@ -120,7 +123,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     const value = e.target.value;
     setInput(value);
     const cursorPos = e.target.selectionStart || value.length;
-    const ctx = getMentionContext(value, cursorPos);
+    const ctx = workspace ? null : getMentionContext(value, cursorPos);
     if (ctx) {
       setActivePopover(null);
       setShowMentions(true);
@@ -195,7 +198,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.items;
-    if (!items) return;
+    if (!items || workspace) return;
     const imageFiles: File[] = [];
     for (const item of Array.from(items)) {
       if (item.kind === "file" && item.type.startsWith("image/")) {
@@ -210,7 +213,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   };
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
-    if (Array.from(e.dataTransfer.types).includes("Files")) {
+    if (!workspace && Array.from(e.dataTransfer.types).includes("Files")) {
       e.preventDefault();
       setIsDragOver(true);
     }
@@ -225,6 +228,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragOver(false);
+    if (workspace) return;
     const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
     if (files.length > 0) {
       onAddAttachments(files);
@@ -248,6 +252,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           setIncludeVisuals={setIncludeVisuals}
           handleReindex={handleReindex}
           reindexing={reindexing}
+          workspace={workspace}
           onClose={() => setActivePopover(null)}
         />
       )}
@@ -351,7 +356,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               e.target.value = "";
             }}
           />
-          {attachments.length > 0 && (
+          {!workspace && attachments.length > 0 && (
             <div className="composer-attachments" aria-label="Attached images">
               {attachments.map((att) => (
                 <div key={att.id} className="composer-attachment-thumb" title={att.name}>
@@ -383,6 +388,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             placeholder={
               loading
                 ? "Draft your next question…"
+                : workspace
+                ? "Ask across all your videos…"
                 : attachments.length > 0
                   ? "Ask about these images and the video…"
                   : "Ask about this video… (@ speaker)"
@@ -390,6 +397,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           />
           <div className="composer-row">
             <div className="composer-tools">
+              {!workspace && (
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -409,6 +417,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                   {attachments.length > 0 ? `Images (${attachments.length})` : "Image"}
                 </span>
               </button>
+              )}
 
               <button
                 type="button"
@@ -424,7 +433,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 <span className="truncate">{modelLabel}</span>
               </button>
 
-              {supportsVision && (
+              {!workspace && supportsVision && (
                 <button
                   type="button"
                   onClick={() => setIncludeVisuals(!includeVisuals)}

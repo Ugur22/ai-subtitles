@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import { Disclosure, DisclosureButton, DisclosurePanel } from "@headlessui/react";
 import { PersonComparisonSection } from "./PersonComparisonSection";
 import { splitIntoSections } from "./answerSections";
-import { buildMarkdownComponents, getSectionIcon } from "./markdown";
+import { buildMarkdownComponents, getSectionIcon, type WorkspaceCitationContext } from "./markdown";
 import type { PersonComparisonData, Source, SwapState, TimelineFrame } from "./types";
 
 const StreamingCursor: React.FC = () => (
@@ -25,6 +25,7 @@ export const AssistantMessageContent: React.FC<{
   role: "user" | "assistant";
   isStreaming?: boolean;
   onTimestampClick?: (ts: string) => void;
+  workspace?: WorkspaceCitationContext;
   onOpenScreenshots?: (sources: Source[], index: number) => void;
   swap?: SwapState;
   onSwapFrame?: (meta: PersonComparisonData, frame: TimelineFrame, target: "a" | "b") => void;
@@ -34,14 +35,15 @@ export const AssistantMessageContent: React.FC<{
   role,
   isStreaming = false,
   onTimestampClick,
+  workspace,
   onOpenScreenshots,
   swap,
   onSwapFrame,
   onDismissSwapError,
 }) => {
   const components = useMemo(
-    () => buildMarkdownComponents(onTimestampClick),
-    [onTimestampClick],
+    () => buildMarkdownComponents(onTimestampClick, workspace),
+    [onTimestampClick, workspace],
   );
 
   const sections = useMemo(() => {

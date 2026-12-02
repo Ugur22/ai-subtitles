@@ -5,13 +5,14 @@ import { ChatComposer } from "./ChatComposer";
 import { ChatMessage } from "./ChatMessage";
 import { ChatStatusBanners } from "./ChatStatusBanners";
 import { ChatSuggestions } from "./ChatSuggestions";
+import { ScopeToggle } from "./ScopeToggle";
 import { ScreenshotModal } from "./ScreenshotModal";
 import { VideoSummaryStepper } from "./VideoSummaryStepper";
-import { useChatConversation } from "./hooks/useChatConversation";
+import { useChatConversation, type ChatConversation, type ChatScope } from "./hooks/useChatConversation";
 import { useChatIndexing } from "./hooks/useChatIndexing";
-import { useChatProviders } from "./hooks/useChatProviders";
+import type { ChatProvidersState } from "./hooks/useChatProviders";
 import { MAX_CHAT_IMAGES, prepareChatImageAttachment } from "./imageAttachments";
-import type { ChatImageAttachment, ScreenshotModalState } from "./types";
+import type { ChatImageAttachment, ScreenshotModalState, Source } from "./types";
 
 interface ChatPanelProps {
   videoHash: string | null;
@@ -19,6 +20,14 @@ interface ChatPanelProps {
   onTimestampClick?: (timeString: string) => void;
   jobId?: string | null;
   accessToken?: string;
+  /** Scope, provider settings and the workspace conversation live above the per-video remount. */
+  scope: ChatScope;
+  onScopeChange: (scope: ChatScope) => void;
+  chatProviders: ChatProvidersState;
+  customInstructions: string;
+  setCustomInstructions: (value: string) => void;
+  workspaceConversation: ChatConversation;
+  onWorkspaceCitation: (source: Source, seconds: number) => void;
 }
 
 const ChatPanelInner: React.FC<ChatPanelProps> = ({
@@ -27,17 +36,23 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
   onTimestampClick,
   jobId,
   accessToken,
+  scope,
+  onScopeChange,
+  chatProviders,
+  customInstructions,
+  setCustomInstructions,
+  workspaceConversation,
+  onWorkspaceCitation,
 }) => {
+  const workspace = scope === "workspace";
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<ChatImageAttachment[]>([]);
   const attachmentsRef = useRef<ChatImageAttachment[]>(attachments);
   attachmentsRef.current = attachments;
   const [includeVisuals, setIncludeVisuals] = useState(true);
   const [screenshotModal, setScreenshotModal] = useState<ScreenshotModalState | null>(null);
-  const [customInstructions, setCustomInstructions] = useState<string>("");
-  const chatProviders = useChatProviders();
   const { indexingStatus, reindexStatus, handleReindex } = useChatIndexing(videoHash);
-  const conversation = useChatConversation({
+  const videoConversation = useChatConversation({
     videoHash,
     selectedProvider: chatProviders.selectedProvider,
     selectedModel: chatProviders.selectedModel,
@@ -46,6 +61,7 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
     includeVisuals,
     customInstructions,
   });
+  const conversation = workspace ? workspaceConversation : videoConversation;
   const { messages, loading, retryMessage, stopGeneration, swapComparisonFrame, dismissSwapError } = conversation;
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -109,10 +125,10 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
   }, []);
 
   const sendMessage = (text: string, customAttachments?: ChatImageAttachment[]) => {
-    const toSend = customAttachments ?? attachments;
+    const toSend = workspace ? [] : customAttachments ?? attachments;
     if (conversation.sendMessage(text, { attachments: toSend })) {
       setInput("");
-      if (!customAttachments) setAttachments([]);
+      if (!customAttachments && !workspace) setAttachments([]);
     }
   };
 
@@ -186,8 +202,9 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
 
   return (
     <div className="flex flex-col h-full" style={{ background: "var(--bg-surface)" }}>
-      <ChatStatusBanners reindexStatus={reindexStatus} indexingStatus={indexingStatus} />
-      <VideoSummaryStepper videoHash={videoHash} provider={chatProviders.activeProvider} />
+      <ScopeToggle scope={scope} onChange={onScopeChange} />
+      {!workspace && <ChatStatusBanners reindexStatus={reindexStatus} indexingStatus={indexingStatus} />}
+      {!workspace && <VideoSummaryStepper videoHash={videoHash} provider={chatProviders.activeProvider} />}
 
       <div className="relative flex-1 min-h-0 flex flex-col">
         <div
@@ -196,7 +213,7 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
           className="flex-1 overflow-y-auto"
           style={{ padding: "14px 16px 12px", display: "flex", flexDirection: "column", gap: "16px", position: "relative", overflowAnchor: "none" }}
         >
-          {messages.length === 0 && <ChatSuggestions sendMessage={sendMessage} />}
+          {messages.length === 0 && <ChatSuggestions sendMessage={sendMessage} workspace={workspace} />}
 
           {messageTransitions((style, message) => (
             <animated.div
@@ -217,9 +234,10 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
                 onSwapFrame={swapComparisonFrame}
                 onDismissSwapError={dismissSwapError}
                 setScreenshotModal={setScreenshotModal}
-                onTimestampClick={onTimestampClick}
+                onTimestampClick={workspace ? undefined : onTimestampClick}
                 jobId={jobId}
                 accessToken={accessToken}
+                onWorkspaceCitation={workspace ? onWorkspaceCitation : undefined}
               />
             </animated.div>
           ))}
@@ -261,6 +279,7 @@ const ChatPanelInner: React.FC<ChatPanelProps> = ({
         messagesContainerRef={messagesContainerRef}
         videoHash={videoHash}
         transcriptSpeakers={transcriptSpeakers}
+        workspace={workspace}
       />
 
       {/* Screenshot Modal with Slideshow */}

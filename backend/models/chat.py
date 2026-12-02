@@ -4,7 +4,7 @@ Chat and RAG Pydantic models
 from typing import List, Literal, Optional, Dict, Any
 import base64
 import binascii
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from services.model_catalog import PlannerMode, ReasoningEffort
 
 MAX_USER_IMAGES = 4
@@ -91,6 +91,11 @@ class IndexVideoResponse(BaseModel):
 class ChatRequest(BaseModel):
     """Request to chat with a video"""
     question: str = Field(..., description="Question to ask about the video")
+    scope: Literal["video", "workspace"] = Field(
+        "video",
+        description="'video' chats with one video (video_hash); 'workspace' searches all of the caller's indexed "
+                    "videos (text only: video_hash and include_visuals are ignored, user_images are rejected).",
+    )
     video_hash: Optional[str] = Field(None, description="Video hash (uses last transcription if not provided)")
     provider: Optional[str] = Field(None, description="LLM provider (ollama, groq, openai, anthropic, grok, deepseek)")
     model: Optional[str] = Field(
@@ -126,6 +131,12 @@ class ChatRequest(BaseModel):
         max_length=MAX_USER_IMAGES,
         description="Optional user-uploaded images sent to the model as extra visual context (up to 4 images)",
     )
+
+    @model_validator(mode="after")
+    def _workspace_is_text_only(self) -> "ChatRequest":
+        if self.scope == "workspace" and self.user_images:
+            raise ValueError("Image attachments are not supported in workspace chat")
+        return self
 
     model_config = {
         "json_schema_extra": {
@@ -176,8 +187,13 @@ class ChatResponse(BaseModel):
     """Response from chat with video"""
     answer: str = Field(..., description="LLM's answer to the question")
     sources: Optional[List[Dict[str, Any]]] = Field(None, description="Source segments used for context")
-    video_hash: str = Field(..., description="Video hash")
+    video_hash: Optional[str] = Field(None, description="Video hash (null for workspace chat)")
     provider_used: Optional[str] = Field(None, description="LLM provider used")
+    scope: Literal["video", "workspace"] = Field("video", description="Scope the answer was retrieved from")
+    coverage: Optional[Dict[str, int]] = Field(
+        None,
+        description="Workspace chat: completed_videos and indexed_videos (videos never indexed are not searched)",
+    )
 
     model_config = {
         "json_schema_extra": {

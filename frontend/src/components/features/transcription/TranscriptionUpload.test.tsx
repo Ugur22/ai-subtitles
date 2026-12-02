@@ -96,6 +96,8 @@ vi.mock("./RecentTranscriptions", () => ({ RecentTranscriptions: h.nothing }));
 vi.mock("./SubmissionProgressDialog", () => ({ SubmissionProgressDialog: h.nothing }));
 vi.mock("./SpeakerEnrollModal", () => ({ SpeakerEnrollModal: h.nothing }));
 vi.mock("./AutoIdentifyConfirmDialog", () => ({ AutoIdentifyConfirmDialog: h.nothing }));
+vi.mock("../chat/hooks/useChatProviders", () => ({ useChatProviders: () => ({}) }));
+vi.mock("../chat/hooks/useChatConversation", () => ({ useChatConversation: () => ({}) }));
 vi.mock("../chat/ChatPanel", () => ({ ChatPanel: h.nothing }));
 vi.mock("./VideoPlayerPanel", () => ({ VideoPlayerPanel: h.nothing }));
 vi.mock("../../common/DraggableImageModal", () => ({ DraggableImageModal: h.nothing }));

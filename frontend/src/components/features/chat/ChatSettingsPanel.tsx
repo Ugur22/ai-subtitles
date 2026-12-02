@@ -17,6 +17,8 @@ interface ChatSettingsPanelProps {
   handleReindex: () => void;
   reindexing: boolean;
   onClose?: () => void;
+  /** Workspace chat is text-only: no scene search, no re-index. */
+  workspace?: boolean;
 }
 
 export const ChatSettingsPanel: React.FC<ChatSettingsPanelProps> = ({
@@ -26,6 +28,7 @@ export const ChatSettingsPanel: React.FC<ChatSettingsPanelProps> = ({
   handleReindex,
   reindexing,
   onClose,
+  workspace = false,
 }) => {
   const {
     providers,
@@ -200,7 +203,7 @@ export const ChatSettingsPanel: React.FC<ChatSettingsPanelProps> = ({
         </p>
       )}
 
-      {VISION_SUPPORTED_PROVIDERS.includes(selectedProvider) && (
+      {!workspace && VISION_SUPPORTED_PROVIDERS.includes(selectedProvider) && (
         <div
           className="mt-2.5 pt-2.5 flex items-center justify-between gap-2"
           style={{ borderTop: "1px solid var(--border-subtle)" }}
