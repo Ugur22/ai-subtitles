@@ -11,9 +11,11 @@
 #   ai-subs-agent ledger [--pr N]            copy the agent ledger to ~/.local/share/ai-subs-agent and summarise it;
 #                                            --pr matches review findings to that PR's `## Review` section
 #   ai-subs-agent shell | down | destroy     debug shell / stop (revokes the token) / remove everything
+#   ai-subs-agent --slot NAME|auto [command] the same, for one slot of the pool: its own container, checkout,
+#                                            volumes, token and ledger; auto (session only) takes the first free one
 #
 # Config, outside the repo: ~/.config/ai-subs-agent/config with APP_ID=, INSTALLATION_ID= and optionally
-# REPO_DIR= (default ~/projects/ai-subs) and INBOX_DIRS= (colon-separated, default ~/Desktop:~/Downloads:~/Pictures,
+# REPO_DIR= (default ~/projects/ai-subs), SLOTS= (colon-separated pool, default a:b:c) and INBOX_DIRS= (colon-separated, default ~/Desktop:~/Downloads:~/Pictures,
 # mounted read-only at the same paths so dragged-in file paths resolve inside); the App's private key at ~/.config/ai-subs-agent/app.pem (mode 600).
 # The key never enters the container: the host mints 1-hour installation tokens for this repository only,
 # passes them on stdin (never argv, env or disk on the host) and revokes them when they're no longer needed.
@@ -38,6 +40,36 @@ ROOT=$(conf_value REPO_DIR || true); ROOT=${ROOT:-$HOME/projects/ai-subs}
 case "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/" in
   "$(cd "$ROOT" && pwd -P)/"*) echo "agent: WARNING: running the working-tree copy; after review use ai-subs-agent (self-install)" >&2 ;;
 esac
+
+# Parallel sessions each get a whole container: sessions sharing one checkout move each other's branches
+# (agent-session's lock). Without --slot the names stay as before, so existing volumes keep working.
+SLOT=""
+if [ "${1:-}" = --slot ]; then
+  [ $# -ge 2 ] || die "usage: ai-subs-agent --slot NAME|auto [command]"
+  SLOT=$2; shift 2
+fi
+valid_slot() { [[ "$1" =~ ^[a-z0-9]{1,12}$ ]]; }
+# Busy = a session holds agent-session's lock in that container; a stopped container is free.
+slot_busy() {
+  [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ] \
+    && ! docker exec -u node "$1" flock -n /work/.agent-session.lock true 2>/dev/null
+}
+if [ "$SLOT" = auto ]; then
+  case "${1:-session}" in session | -*) ;; *) die "--slot auto only starts a session; name the slot for $1" ;; esac
+  pool=$(conf_value SLOTS || true); pool=${pool:-a:b:c}
+  IFS=: read -r -a slots <<< "$pool"
+  for s in "${slots[@]}"; do
+    valid_slot "$s" || die "SLOTS entry '$s' must be 1-12 of a-z 0-9"
+    slot_busy "$NAME-$s" || { SLOT=$s; break; }
+  done
+  # Two launches at once can pick the same slot; agent-session's lock then refuses the second.
+  [ "$SLOT" != auto ] || die "every slot is busy ($pool); finish a session or add one to SLOTS"
+fi
+if [ -n "$SLOT" ]; then
+  valid_slot "$SLOT" || die "slot '$SLOT' must be 1-12 of a-z 0-9"
+  NAME=$NAME-$SLOT
+  echo "agent: slot $SLOT (container $NAME)" >&2
+fi
 
 conf() {
   APP_ID=$(conf_value APP_ID || true); INSTALLATION_ID=$(conf_value INSTALLATION_ID || true)
@@ -187,7 +219,7 @@ cmd_up() { # [--allow-unreviewed]
 }
 
 cmd_ledger() { # [--pr N]
-  local dir="$HOME/.local/share/ai-subs-agent" pr="" branch args=()
+  local dir="$HOME/.local/share/ai-subs-agent${SLOT:+/$SLOT}" pr="" branch args=()
   if [ "${1:-}" = --pr ]; then pr=${2:-}; [[ "$pr" =~ ^[0-9]+$ ]] || die "usage: ledger [--pr NUMBER]"; fi
   running || die "the container is not running; run up"
   mkdir -p "$dir"
@@ -299,7 +331,7 @@ case "${1:-session}" in
   destroy) cmd_down >/dev/null
            docker volume rm "$NAME-work" "$NAME-claude" 2>/dev/null || true
            docker network rm "$NET" 2>/dev/null || true; echo "agent: removed container, volumes and network" ;;
-  -h|--help|help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
   -*) cmd_session "$@" ;;
   *) die "unknown command: $1 (see help)" ;;
 esac
