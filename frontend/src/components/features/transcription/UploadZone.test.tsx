@@ -151,9 +151,54 @@ describe("UploadZone", () => {
     expect(screen.getByText(/Faster mode typically finishes in a few minutes/i)).toBeTruthy();
   });
 
-  it("discloses xAI caption calls and cost, allows toggling off, and hides for audio files", () => {
+  it("warns before upload when a saved caption key was refused, with a link to fix it in Settings", () => {
+    const onOpenApiKeySettings = vi.fn();
+    const videoFile = new File(["video"], "clip.mp4", { type: "video/mp4" });
+    const xaiOutOfCredits = [
+      { provider: "xai" as const, shortLabel: "xAI", reason: "Out of credits or over the billing quota." },
+    ];
+
+    const { rerender } = render(
+      <UploadZone
+        {...baseProps()}
+        file={videoFile}
+        selectedFileDuration={60}
+        availableCaptionProviders={[]}
+        unusableCaptionKeys={xaiOutOfCredits}
+        onOpenApiKeySettings={onOpenApiKeySettings}
+      >
+        <div />
+      </UploadZone>,
+    );
+
+    expect(screen.getByText(/Your xAI key can't be used:/)).toBeTruthy();
+    expect(screen.getByText(/Out of credits or over the billing quota\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add API key in Settings" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fix in Settings" }));
+    expect(onOpenApiKeySettings).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <UploadZone
+        {...baseProps()}
+        file={videoFile}
+        selectedFileDuration={60}
+        captionSelection="openai"
+        availableCaptionProviders={["openai"]}
+        unusableCaptionKeys={xaiOutOfCredits}
+        onOpenApiKeySettings={onOpenApiKeySettings}
+      >
+        <div />
+      </UploadZone>,
+    );
+
+    expect((screen.getByLabelText("AI scene captions") as HTMLSelectElement).value).toBe("openai");
+    expect(screen.getByText(/Your xAI key can't be used:/)).toBeTruthy();
+  });
+
+  it("lets users pick among saved vision providers, defaults to Off with Settings link when keyless, and hides for audio", () => {
     const props = baseProps();
-    const onCaptionFramesChange = vi.fn();
+    const onCaptionSelectionChange = vi.fn();
+    const onOpenApiKeySettings = vi.fn();
     const videoFile = new File(["video"], "clip.mp4", { type: "video/mp4" });
     const audioFile = new File(["audio"], "podcast.mp3", { type: "audio/mpeg" });
 
@@ -162,61 +207,78 @@ describe("UploadZone", () => {
         {...props}
         file={videoFile}
         selectedFileDuration={300}
-        captionFrames={true}
-        onCaptionFramesChange={onCaptionFramesChange}
-        xaiKeyStatus="valid"
+        captionSelection="openai"
+        onCaptionSelectionChange={onCaptionSelectionChange}
+        availableCaptionProviders={["xai", "openai", "anthropic"]}
+        onOpenApiKeySettings={onOpenApiKeySettings}
       >
         <div />
       </UploadZone>,
     );
 
-    const toggle = screen.getByRole("checkbox", { name: /AI scene captions \(xAI\)/i }) as HTMLInputElement;
-    expect(toggle.checked).toBe(true);
-    expect(screen.getByText(/Uses your xAI key \(grok-4\.3\): ~38 vision calls \(est\. ~\$0\.05–\$0\.08 during upload\)/)).toBeTruthy();
+    const select = screen.getByLabelText("AI scene captions") as HTMLSelectElement;
+    expect(select.value).toBe("openai");
+    expect(screen.getByText(/Uses your OpenAI key \(gpt-4\.1-mini\): ~38 vision calls \(est\. ~\$0\.02–\$0\.03 during upload\)/)).toBeTruthy();
 
-    fireEvent.click(toggle);
-    expect(onCaptionFramesChange).toHaveBeenCalledWith(false);
+    fireEvent.change(select, { target: { value: "off" } });
+    expect(onCaptionSelectionChange).toHaveBeenCalledWith("off");
 
     rerender(
       <UploadZone
         {...props}
         file={videoFile}
         selectedFileDuration={300}
-        captionFrames={false}
-        onCaptionFramesChange={onCaptionFramesChange}
-        xaiKeyStatus="valid"
+        captionSelection="off"
+        onCaptionSelectionChange={onCaptionSelectionChange}
+        availableCaptionProviders={["xai", "openai"]}
+        onOpenApiKeySettings={onOpenApiKeySettings}
       >
         <div />
       </UploadZone>,
     );
-    expect(screen.getByText(/Skipped — 0 xAI calls\. Visual search still runs locally using CLIP\./)).toBeTruthy();
+    expect(screen.getByText(/Skipped — 0 AI calls\. Built-in visual search still runs locally for free\./)).toBeTruthy();
 
     rerender(
       <UploadZone
         {...props}
         file={videoFile}
-        selectedFileDuration={3600}
-        captionFrames={true}
-        onCaptionFramesChange={onCaptionFramesChange}
-        xaiKeyStatus="missing"
+        selectedFileDuration={60}
+        captionSelection="off"
+        availableCaptionProviders={[]}
+        onOpenApiKeySettings={onOpenApiKeySettings}
       >
         <div />
       </UploadZone>,
     );
-    expect(screen.getByText(/Requires a valid xAI key in Settings\. Uses grok-4\.3 \(up to 120 calls, ~\$0\.14–\$0\.25 on upload, plus any background backfill\)/)).toBeTruthy();
+    expect(screen.queryByLabelText("AI scene captions")).toBeNull();
+    expect(screen.getByText(/Using built-in visual search \(free, 0 AI calls\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add API key in Settings" }));
+    expect(onOpenApiKeySettings).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <UploadZone
+        {...props}
+        file={videoFile}
+        selectedFileDuration={60}
+        isLoadingCaptionKeys={true}
+      >
+        <div />
+      </UploadZone>,
+    );
+    expect(screen.getByText(/Checking your saved API keys/)).toBeTruthy();
 
     rerender(
       <UploadZone
         {...props}
         file={audioFile}
         selectedFileDuration={300}
-        captionFrames={true}
-        onCaptionFramesChange={onCaptionFramesChange}
-        xaiKeyStatus="valid"
+        captionSelection="openai"
+        availableCaptionProviders={["openai"]}
       >
         <div />
       </UploadZone>,
     );
-    expect(screen.queryByRole("checkbox", { name: /AI scene captions \(xAI\)/i })).toBeNull();
+    expect(screen.queryByLabelText("AI scene captions")).toBeNull();
+    expect(screen.queryByText(/Using built-in visual search/)).toBeNull();
   });
 });

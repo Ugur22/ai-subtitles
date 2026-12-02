@@ -121,6 +121,8 @@ class Settings(BaseSettings):
     TEXT_EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
     ENABLE_VISION_CAPTIONS: bool = True
     XAI_CAPTION_MODEL: str = "grok-4.3"
+    OPENAI_CAPTION_MODEL: str = "gpt-4.1-mini"
+    ANTHROPIC_CAPTION_MODEL: str = "claude-haiku-4-5"
     XAI_CAPTION_CONCURRENCY: int = 4
     CAPTION_MAX_FRAMES: int = 300
     # Captioning makes only API calls but runs while the worker holds the GPU slot;

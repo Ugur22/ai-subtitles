@@ -855,6 +855,24 @@
         "test_worker_caption_job_frames_skips_when_disabled_or_missing_user_key"
       ],
       "why": "the upload worker must skip xAI frame captioning when caption_frames is disabled for the job"
+    },
+    {
+      "id": "key-flag-ignores-resave",
+      "file": "backend/services/key_status.py",
+      "find": "            .or_(f'validated_at.is.null,validated_at.lt.\"{observed_at.isoformat()}\"')\n",
+      "replace": "",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_key_status.py",
+        "-k",
+        "test_a_key_re_saved_after_the_failure_keeps_its_fresh_status"
+      ],
+      "why": "a caption run that failed before the owner re-saved or re-tested their key must not flag the fresh key invalid"
     }
   ]
 }

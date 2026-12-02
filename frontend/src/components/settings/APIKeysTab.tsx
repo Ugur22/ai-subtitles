@@ -6,6 +6,16 @@ import React from 'react';
 import { useAPIKeys } from '../../hooks/useAPIKeys';
 import { ProviderCard } from './ProviderCard';
 import type { LLMProvider } from '../../services/keys';
+import {
+  estimateCaptionUsage,
+  MAX_WORKER_CAPTION_FRAMES,
+  type CaptionProvider,
+} from '../features/transcription/captionEstimate';
+
+function buildCaptionDescription(provider: CaptionProvider, chatLabel: string): string {
+  const estimate = estimateCaptionUsage(null, provider);
+  return `Used for ${chatLabel} and optional video frame captioning on upload (up to ${MAX_WORKER_CAPTION_FRAMES} ${estimate.model} calls, ${estimate.costRangeLabel} on upload, plus any background backfill; toggleable per upload).`;
+}
 
 const PROVIDERS = [
   { id: 'groq' as LLMProvider, name: 'Groq', placeholder: 'gsk_...' },
@@ -13,16 +23,25 @@ const PROVIDERS = [
     id: 'xai' as LLMProvider,
     name: 'xAI (Grok)',
     placeholder: 'xai-...',
-    description:
-      'Used for Grok chat and optional video frame captioning on upload (up to 120 grok-4.3 calls, ~$0.14–$0.25 on upload, plus any background backfill; toggleable per upload).',
+    description: buildCaptionDescription('xai', 'Grok chat'),
   },
-  { id: 'openai' as LLMProvider, name: 'OpenAI', placeholder: 'sk-...' },
-  { id: 'anthropic' as LLMProvider, name: 'Anthropic', placeholder: 'sk-ant-...' },
+  {
+    id: 'openai' as LLMProvider,
+    name: 'OpenAI',
+    placeholder: 'sk-...',
+    description: buildCaptionDescription('openai', 'OpenAI chat'),
+  },
+  {
+    id: 'anthropic' as LLMProvider,
+    name: 'Anthropic',
+    placeholder: 'sk-ant-...',
+    description: buildCaptionDescription('anthropic', 'Claude chat'),
+  },
   { id: 'deepseek' as LLMProvider, name: 'DeepSeek', placeholder: 'sk-...' },
 ];
 
 export const APIKeysTab: React.FC = () => {
-  const { keys, addKey, deleteKey, isLoading } = useAPIKeys();
+  const { keys, addKey, deleteKey, testKey, isLoading } = useAPIKeys();
 
   return (
     <div className="space-y-4 p-4">
@@ -46,7 +65,7 @@ export const APIKeysTab: React.FC = () => {
             </svg>
           </div>
           <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Add your API keys to enable chat features (and optional video frame captioning with xAI).
+            Add your API keys to enable chat features and optional AI scene captions on video uploads (xAI, OpenAI, or Anthropic).
             Keys are encrypted and stored securely. Validation happens in the background.
           </p>
         </div>
@@ -62,6 +81,7 @@ export const APIKeysTab: React.FC = () => {
               savedKey={savedKey}
               onSave={(key) => addKey(provider.id, key)}
               onDelete={() => deleteKey(provider.id)}
+              onRetest={() => testKey(provider.id)}
               isLoading={isLoading}
             />
           );

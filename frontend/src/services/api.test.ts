@@ -30,15 +30,17 @@ describe("submitBackgroundJob", () => {
     });
   });
 
-  it("forwards caption_frames: false when frame captioning is disabled", async () => {
+  it("forwards caption_frames and caption_provider when frame captioning is configured", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const post = vi.spyOn(api, "post").mockResolvedValue({ data: { job_id: "job-2", access_token: "t", cached: false } });
     const file = new File(["data"], "talk.mp4");
 
-    await submitBackgroundJob({ file, captionFrames: false });
+    await submitBackgroundJob({ file, captionFrames: true, captionProvider: "openai" });
+    await submitBackgroundJob({ file, captionFrames: false, captionProvider: "anthropic" });
 
-    const [, body] = post.mock.calls[0];
-    expect(body).toMatchObject({ caption_frames: false });
+    expect(post.mock.calls[0][1]).toMatchObject({ caption_frames: true, caption_provider: "openai" });
+    expect(post.mock.calls[1][1]).toMatchObject({ caption_frames: false });
+    expect((post.mock.calls[1][1] as { caption_provider?: string }).caption_provider).toBeUndefined();
   });
 });
 

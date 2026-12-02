@@ -7,7 +7,7 @@ Keys are encrypted at rest using AES-256-GCM.
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from typing import Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
 
 from middleware.auth import require_auth
 from services.supabase_service import SupabaseService
@@ -133,16 +133,16 @@ async def add_key(request: Request, body: AddKeyRequest):
                 detail="API key cannot be empty"
             )
 
-        is_valid, validation_error = await test_provider_key(body.provider, body.api_key)
-        if not is_valid:
+        check = await test_provider_key(body.provider, body.api_key)
+        if not check.valid:
             raise HTTPException(
                 status_code=400,
-                detail=f"Key not saved: {validation_error or 'the provider rejected it'}. Check the key or use another one."
+                detail=f"Key not saved: {check.error or 'the provider rejected it'}. Check the key or use another one."
             )
 
         user_id = request.state.user["id"]
         client = SupabaseService.get_client()
-        validated_at = datetime.utcnow().isoformat()
+        validated_at = datetime.now(timezone.utc).isoformat()
 
         encryption_key = await get_encryption_key()
 
@@ -266,6 +266,7 @@ async def test_key(request: Request, provider: str, body: Optional[TestKeyReques
         user_id = request.state.user["id"]
 
         # Determine which key to test
+        saved_ciphertext = None
         if body and body.api_key:
             # Test provided key (don't save)
             test_key_value = body.api_key
@@ -291,16 +292,22 @@ async def test_key(request: Request, provider: str, body: Optional[TestKeyReques
             # Decrypt saved key
             from services.encryption import decrypt_api_key
             encryption_key = await get_encryption_key()
-            test_key_value = decrypt_api_key(response.data["encrypted_key"], encryption_key)
+            saved_ciphertext = response.data["encrypted_key"]
+            test_key_value = decrypt_api_key(saved_ciphertext, encryption_key)
 
         # Test the key
-        is_valid, error = await test_provider_key(provider, test_key_value)
+        check = await test_provider_key(provider, test_key_value)
 
-        return TestKeyResponse(
-            provider=provider,
-            valid=is_valid,
-            error=error
-        )
+        if saved_ciphertext and check.definitive:
+            SupabaseService.get_client().table("user_api_keys").update({
+                "is_valid": check.valid,
+                "validation_error": None if check.valid else check.error,
+                "validated_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("user_id", user_id).eq("provider", provider).eq(
+                "encrypted_key", saved_ciphertext
+            ).execute()
+
+        return TestKeyResponse(provider=provider, valid=check.valid, error=check.error)
 
     except HTTPException:
         raise

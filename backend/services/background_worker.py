@@ -196,21 +196,25 @@ async def _caption_job_frames(
     user_id: str,
     caption_segments: list,
     caption_frames: bool,
+    caption_provider: str = "xai",
 ) -> Optional[object]:
     if not settings.ENABLE_VISION_CAPTIONS:
         return None
     if not caption_frames:
         print("[Worker] Skipping vision captioning (disabled for this job)")
         return None
+    if not caption_provider:
+        print("[Worker] Skipping vision captioning (unsupported provider)")
+        return None
 
     api_key = None
     try:
         from services.chat.providers import _get_saved_provider_key
-        api_key = await _get_saved_provider_key(user_id, "xai")
+        api_key = await _get_saved_provider_key(user_id, caption_provider)
     except Exception:
         pass
     if not api_key:
-        print("[Worker] Skipping vision captioning (no saved xAI key for user)")
+        print(f"[Worker] Skipping vision captioning (no saved {caption_provider} key for user)")
         return None
 
     from services.image_embedding_service import image_embedding_service
@@ -229,6 +233,7 @@ async def _caption_job_frames(
         progress_cb=caption_progress,
         max_frames=settings.CAPTION_WORKER_MAX_FRAMES,
         require_user_key=True,
+        caption_provider=caption_provider,
     )
     print(
         f"[Worker] Captioned {captioned.stored}/{captioned.claimed} frames "
@@ -542,6 +547,8 @@ class BackgroundWorker:
             force_language = params.get("force_language", False)
             model_name = resolve_whisper_model(params.get("model"))
             caption_frames = params.get("caption_frames", True) is not False
+            from services.image_embedding_service import resolve_caption_provider
+            caption_provider = resolve_caption_provider(params)
 
             print(f"[Worker] Processing job {job_id}: {filename} ({file_size_bytes / (1024*1024):.1f} MB)")
 
@@ -1048,7 +1055,12 @@ class BackgroundWorker:
                                 )
                                 print(f"[Worker] Successfully indexed {indexed_count} images for visual search")
                                 await _caption_job_frames(
-                                    job_id, video_hash, user_id, caption_segments, caption_frames
+                                    job_id,
+                                    video_hash,
+                                    user_id,
+                                    caption_segments,
+                                    caption_frames,
+                                    caption_provider or "",
                                 )
                             except JobCancelled:
                                 raise

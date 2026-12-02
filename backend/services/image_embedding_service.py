@@ -11,6 +11,7 @@ import time
 import httpx
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Callable, List, Dict, Optional
 from PIL import Image
 from sentence_transformers import SentenceTransformer
@@ -29,12 +30,31 @@ _REFUSAL_PATTERN = re.compile(
 )
 
 
+CAPTION_PROVIDERS = ("xai", "openai", "anthropic")
+
+
+def resolve_caption_provider(params: Optional[Dict]) -> Optional[str]:
+    raw = (params or {}).get("caption_provider")
+    if raw is None:
+        return "xai"
+    if not isinstance(raw, str):
+        return None
+    normalized = _normalized_caption_provider(raw)
+    return normalized if normalized in CAPTION_PROVIDERS else None
+
+
+def _normalized_caption_provider(name: Optional[str]) -> str:
+    normalized = (name or "").strip().lower()
+    return "xai" if normalized == "grok" else normalized
+
+
 @dataclass
 class CaptionRun:
     """Counts survive a timeout: the worker and the backfill read them after wait_for."""
     claimed: int = 0
     attempted: int = 0
     stored: int = 0
+    key_problem: Optional[str] = None
 
 
 def _looks_like_refusal(text: Optional[str]) -> bool:
@@ -784,25 +804,36 @@ class ImageEmbeddingService:
         max_frames: Optional[int] = None,
         timeout_seconds: Optional[float] = None,
         require_user_key: bool = False,
+        caption_provider: str = "xai",
     ) -> CaptionRun:
         """Claims up to max_frames frames spread across the video, captions and stores each.
 
         require_user_key: return before claiming anything when api_key is empty, instead of
-        falling back to the server's own xAI key (background runs bill the owner only).
+        falling back to a server key (background runs bill the owner only).
         """
         run = CaptionRun()
+        started_at = datetime.now(timezone.utc)
         operation = self._caption_video_images(
             run, video_hash, user_id, segments=segments, api_key=api_key, force=force,
             progress_cb=progress_cb, max_frames=max_frames, timeout_seconds=timeout_seconds,
-            require_user_key=require_user_key,
+            require_user_key=require_user_key, caption_provider=caption_provider,
         )
-        if timeout_seconds is None:
-            await operation
-            return run
         try:
-            await asyncio.wait_for(operation, timeout=max(0.01, timeout_seconds))
-        except asyncio.TimeoutError:
-            pass
+            if timeout_seconds is None:
+                await operation
+            else:
+                try:
+                    await asyncio.wait_for(operation, timeout=max(0.01, timeout_seconds))
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            if run.key_problem and require_user_key:
+                from services.key_status import mark_saved_key_unusable
+                await asyncio.to_thread(
+                    mark_saved_key_unusable,
+                    user_id, _normalized_caption_provider(caption_provider), api_key,
+                    run.key_problem, started_at,
+                )
         return run
 
     async def _caption_video_images(
@@ -817,6 +848,7 @@ class ImageEmbeddingService:
         max_frames: Optional[int] = None,
         timeout_seconds: Optional[float] = None,
         require_user_key: bool = False,
+        caption_provider: str = "xai",
     ) -> None:
         deadline = time.monotonic() + timeout_seconds if timeout_seconds else None
         if not user_id:
@@ -825,10 +857,20 @@ class ImageEmbeddingService:
             return
         if require_user_key and not api_key:
             return
-        from llm_providers import GrokProvider
+        import llm_providers
+
+        normalized_provider = _normalized_caption_provider(caption_provider)
+        provider_factories = {
+            "xai": lambda: llm_providers.GrokProvider(),
+            "openai": lambda: llm_providers.OpenAIProvider(),
+            "anthropic": lambda: llm_providers.AnthropicProvider(),
+        }
+        factory = provider_factories.get(normalized_provider)
+        if not factory:
+            return
 
         # Checked before claiming: a claim spends one of the frame's attempts.
-        provider = GrokProvider()
+        provider = factory()
         if api_key:
             provider.api_key = api_key
         if not provider.is_available():
@@ -894,10 +936,15 @@ class ImageEmbeddingService:
                         storage.materialize_screenshot, object_key, user_id, video_hash, False
                     )
                     temporary = True
+                if abort_reason or getattr(provider, "caption_abort_reason", None) or (
+                    deadline and time.monotonic() >= deadline
+                ):
+                    return None
                 remaining = max(0.01, deadline - time.monotonic()) if deadline else 100.0
                 tried.add(row["id"])
                 run.attempted += 1
                 caption = await asyncio.wait_for(provider.caption_image(path), timeout=remaining)
+                run.key_problem = run.key_problem or getattr(provider, "caption_key_problem", None)
                 provider_abort = getattr(provider, "caption_abort_reason", None)
                 if provider_abort and not abort_reason:
                     abort_reason = provider_abort

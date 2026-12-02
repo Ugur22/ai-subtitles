@@ -19,6 +19,7 @@ CREDIT_MARKERS = (
     "billing",
     "usage limit",
     "spending limit",
+    "current quota",
 )
 
 
@@ -39,3 +40,12 @@ def is_credit_exhausted(text: str) -> bool:
     """True when an error message says the account is out of credits or over a spending cap."""
     lowered = text.lower()
     return any(marker in lowered for marker in CREDIT_MARKERS)
+
+
+def is_out_of_credits(response: httpx.Response) -> bool:
+    """True when a provider refused a request because the account has no credits or quota."""
+    if response.status_code == 402:
+        return True
+    if response.status_code not in (400, 403, 429):
+        return False
+    return is_credit_exhausted(provider_error_detail(response)) or is_credit_exhausted(response.text[:300])

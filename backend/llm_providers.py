@@ -18,7 +18,11 @@ from dotenv import load_dotenv
 from pathlib import Path
 from PIL import Image
 from services.model_catalog import ReasoningEffort, reasoning_effort_options
-from services.provider_http import VisionGenerationError, VisionTimeoutError
+from services.provider_http import (
+    VisionGenerationError,
+    VisionTimeoutError,
+    is_out_of_credits,
+)
 
 load_dotenv()
 
@@ -432,6 +436,8 @@ class OpenAIProvider(OpenAIToolsMixin, BaseLLMProvider):
         self.api_key = os.getenv("OPENAI_API_KEY")
         self.model = os.getenv("OPENAI_MODEL", "gpt-5.6-terra")
         self.base_url = "https://api.openai.com/v1"
+        self.caption_abort_reason: Optional[str] = None
+        self.caption_key_problem: Optional[str] = None
 
     def _build_payload(self, messages: List[Dict[str, Any]], max_tokens: int) -> Dict[str, Any]:
         # GPT-5+ rejects max_tokens and any non-default temperature with HTTP 400.
@@ -621,6 +627,33 @@ class OpenAIProvider(OpenAIToolsMixin, BaseLLMProvider):
                 "OpenAI", e, timeout_seconds=request_timeout, model=self.model, image_count=len(image_paths)
             ) from e
 
+    async def caption_image(
+        self,
+        image_path: str,
+        prompt: str = "Caption this frame.",
+        temperature: float = 0.2,
+        max_tokens: int = 250,
+    ) -> Optional[str]:
+        """Caption a single frame for the search index. Never raises."""
+        if not self.api_key or self.api_key == "your_openai_api_key_here":
+            return None
+
+        from config import settings
+        caption_model = settings.OPENAI_CAPTION_MODEL
+        request_timeout = float(os.getenv("OPENAI_VISION_TIMEOUT_SECONDS", "45"))
+        supports_temp = not caption_model.lower().startswith(("gpt-5", "o1", "o3", "o4"))
+        return await _caption_openai_compatible(
+            self,
+            image_path=image_path,
+            prompt=prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            caption_model=caption_model,
+            timeout_seconds=request_timeout,
+            max_tokens_key="max_completion_tokens",
+            include_temperature=supports_temp,
+        )
+
 
 class AnthropicProvider(BaseLLMProvider):
     """Anthropic (Claude) cloud LLM provider"""
@@ -691,6 +724,8 @@ class AnthropicProvider(BaseLLMProvider):
         self.api_key = os.getenv("ANTHROPIC_API_KEY")
         self.model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
         self.base_url = "https://api.anthropic.com/v1"
+        self.caption_abort_reason: Optional[str] = None
+        self.caption_key_problem: Optional[str] = None
 
     async def generate(
         self,
@@ -917,6 +952,66 @@ class AnthropicProvider(BaseLLMProvider):
                 "Anthropic", e, timeout_seconds=request_timeout, model=self.model, image_count=len(image_paths)
             ) from e
 
+    async def caption_image(
+        self,
+        image_path: str,
+        prompt: str = "Caption this frame.",
+        temperature: float = 0.2,
+        max_tokens: int = 250,
+    ) -> Optional[str]:
+        """Caption a single frame for the search index. Never raises."""
+        if not self.api_key or self.api_key == "your_anthropic_api_key_here":
+            return None
+
+        loaded = await asyncio.to_thread(_load_image_as_base64, image_path)
+        if not loaded:
+            return None
+        encoded_image, media_type = loaded
+
+        from config import settings
+        caption_model = settings.ANTHROPIC_CAPTION_MODEL
+        request_timeout = float(os.getenv("ANTHROPIC_VISION_TIMEOUT_SECONDS", "45"))
+
+        payload = {
+            "model": caption_model,
+            "system": CAPTION_SYSTEM_PROMPT,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": media_type,
+                                "data": encoded_image,
+                            },
+                        },
+                        {"type": "text", "text": prompt},
+                    ],
+                },
+            ],
+        }
+        data = await _post_caption_json(
+            self,
+            url=f"{self.base_url}/messages",
+            headers={
+                "x-api-key": self.api_key,
+                "anthropic-version": "2023-06-01",
+                "Content-Type": "application/json",
+            },
+            payload=payload,
+            timeout_seconds=request_timeout,
+            retry_statuses=(429, 502, 503, 504, 529),
+        )
+        if not data:
+            return None
+        blocks = data.get("content") or []
+        content = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+        return content or None
+
 
 class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
     """xAI Grok cloud LLM provider (OpenAI-compatible API)"""
@@ -927,6 +1022,7 @@ class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
         self.base_url = "https://api.x.ai/v1"
         self.reasoning_effort: Optional[ReasoningEffort] = None
         self.caption_abort_reason: Optional[str] = None
+        self.caption_key_problem: Optional[str] = None
 
     def _reasoning_parameters(self) -> Dict[str, str]:
         return {"reasoning_effort": self.reasoning_effort} if self.reasoning_effort else {}
@@ -1230,70 +1326,140 @@ class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
         if not self.api_key or self.api_key == "your_xai_api_key_here":
             return None
 
-        result = await asyncio.to_thread(_load_image_as_base64, image_path)
-        if not result:
-            return None
-        encoded_image, _ = result
-
         from config import settings
         caption_model = settings.XAI_CAPTION_MODEL
         request_timeout = float(os.getenv("XAI_VISION_TIMEOUT_SECONDS", "45"))
+        return await _caption_openai_compatible(
+            self,
+            image_path=image_path,
+            prompt=prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            caption_model=caption_model,
+            timeout_seconds=request_timeout,
+        )
 
-        payload = {
-            "model": caption_model,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "messages": [
-                {"role": "system", "content": CAPTION_SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{encoded_image}"},
-                        },
-                    ],
-                },
-            ],
-        }
 
-        for attempt in range(2):
-            try:
-                timeout = httpx.Timeout(request_timeout, connect=10.0, write=30.0, pool=10.0)
-                async with httpx.AsyncClient(timeout=timeout) as client:
-                    response = await asyncio.wait_for(
-                        client.post(
-                            f"{self.base_url}/chat/completions",
-                            headers={
-                                "Authorization": f"Bearer {self.api_key}",
-                                "Content-Type": "application/json",
-                            },
-                            json=payload,
-                        ),
-                        timeout=request_timeout,
-                    )
-                    response.raise_for_status()
-                    content = response.json()["choices"][0]["message"]["content"]
-                    return content.strip() if content else None
-            except (asyncio.TimeoutError, httpx.TimeoutException, httpx.ConnectError):
-                if attempt == 0:
-                    await asyncio.sleep(3)
-                    continue
+def _caption_abort_from_status(status: int, response: httpx.Response) -> Optional[str]:
+    if status in (401, 402, 403):
+        return f"HTTP {status}"
+    if status in (400, 429) and is_out_of_credits(response):
+        return f"HTTP {status} (quota)"
+    return None
+
+
+CAPTION_KEY_OUT_OF_CREDITS = "Out of credits or over the billing quota. Top up, then re-test the key."
+CAPTION_KEY_REJECTED = "The provider rejected this key. Replace it or re-test it."
+
+
+def _caption_key_problem(status: int, response: httpx.Response) -> Optional[str]:
+    """Fixed text: provider bodies can echo part of the key. A plain
+    403 may be model access only, which still leaves chat working, so it stays quiet."""
+    if status == 401:
+        return CAPTION_KEY_REJECTED
+    return CAPTION_KEY_OUT_OF_CREDITS if is_out_of_credits(response) else None
+
+
+async def _post_caption_json(
+    provider: Any,
+    *,
+    url: str,
+    headers: Dict[str, str],
+    payload: Dict[str, Any],
+    timeout_seconds: float,
+    retry_statuses: tuple[int, ...] = (429, 502, 503, 504),
+) -> Optional[Dict[str, Any]]:
+    for attempt in range(2):
+        try:
+            timeout = httpx.Timeout(timeout_seconds, connect=10.0, write=30.0, pool=10.0)
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await asyncio.wait_for(
+                    client.post(url, headers=headers, json=payload),
+                    timeout=timeout_seconds,
+                )
+                response.raise_for_status()
+                return response.json()
+        except (asyncio.TimeoutError, httpx.TimeoutException, httpx.ConnectError):
+            if attempt == 0:
+                await asyncio.sleep(3)
+                continue
+            return None
+        except httpx.HTTPStatusError as e:
+            status = e.response.status_code
+            abort_reason = _caption_abort_from_status(status, e.response)
+            if abort_reason:
+                provider.caption_abort_reason = abort_reason
+                provider.caption_key_problem = (
+                    getattr(provider, "caption_key_problem", None)
+                    or _caption_key_problem(status, e.response)
+                )
+                print(f"Caption request failed ({abort_reason}): {e.response.text[:200]}")
                 return None
-            except httpx.HTTPStatusError as e:
-                status = e.response.status_code
-                if status in (429, 502, 503, 504) and attempt == 0:
-                    await asyncio.sleep(3)
-                    continue
-                if status in (401, 402, 403):
-                    self.caption_abort_reason = f"HTTP {status}"
-                print(f"Caption request failed ({status}): {e.response.text[:200]}")
-                return None
-            except Exception as e:
-                print(f"Caption request failed: {e}")
-                return None
+            if status in retry_statuses and attempt == 0:
+                await asyncio.sleep(3)
+                continue
+            print(f"Caption request failed ({status}): {e.response.text[:200]}")
+            return None
+        except Exception as e:
+            print(f"Caption request failed: {e}")
+            return None
+    return None
+
+
+async def _caption_openai_compatible(
+    provider: Any,
+    *,
+    image_path: str,
+    prompt: str,
+    temperature: float,
+    max_tokens: int,
+    caption_model: str,
+    timeout_seconds: float,
+    max_tokens_key: str = "max_tokens",
+    include_temperature: bool = True,
+) -> Optional[str]:
+    loaded = await asyncio.to_thread(_load_image_as_base64, image_path)
+    if not loaded:
         return None
+    encoded_image, media_type = loaded
+
+    payload: Dict[str, Any] = {
+        "model": caption_model,
+        max_tokens_key: max_tokens,
+        "messages": [
+            {"role": "system", "content": CAPTION_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{media_type};base64,{encoded_image}"},
+                    },
+                ],
+            },
+        ],
+    }
+    if include_temperature:
+        payload["temperature"] = temperature
+
+    data = await _post_caption_json(
+        provider,
+        url=f"{provider.base_url}/chat/completions",
+        headers={
+            "Authorization": f"Bearer {provider.api_key}",
+            "Content-Type": "application/json",
+        },
+        payload=payload,
+        timeout_seconds=timeout_seconds,
+    )
+    if not data:
+        return None
+    choices = data.get("choices") or []
+    if not choices:
+        return None
+    content = (choices[0].get("message") or {}).get("content") or ""
+    return content.strip() or None
 
 
 # Captions feed a private per-user search index, not user-facing text, so keep them plain and factual.

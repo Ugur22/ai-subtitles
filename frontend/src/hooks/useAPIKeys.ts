@@ -49,7 +49,13 @@ export const useAPIKeys = () => {
 
   const testKeyMutation = useMutation({
     mutationFn: (provider: LLMProvider) => keysService.testAPIKey(provider),
-    onSuccess: (data) => {
+    onSuccess: (data, provider) => {
+      const saved = keys.find((k) => k.provider === provider);
+      if (saved && saved.is_valid !== data.valid) {
+        invalidateKeyDependents();
+      } else {
+        queryClient.invalidateQueries({ queryKey: queryKeys.apiKeys });
+      }
       if (data.valid) {
         toast.success('API key is valid!');
       } else {

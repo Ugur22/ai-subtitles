@@ -21,11 +21,22 @@ describe("useBackgroundJobSubmit", () => {
     const file = new File(["data"], "talk.mp4");
 
     await act(async () => {
-      await result.current.submit(file, { model: "turbo", language: "nl" });
+      await result.current.submit(file, {
+        model: "turbo",
+        language: "nl",
+        captionFrames: true,
+        captionProvider: "anthropic",
+      });
     });
 
     expect(submitBackgroundJob).toHaveBeenCalledWith(
-      expect.objectContaining({ file, model: "turbo", language: "nl" }),
+      expect.objectContaining({
+        file,
+        model: "turbo",
+        language: "nl",
+        captionFrames: true,
+        captionProvider: "anthropic",
+      }),
     );
     expect(JSON.parse(localStorage.getItem("ai-subs-jobs") ?? "[]")).toEqual([{ job_id: "job-1" }]);
     expect(localStorage.getItem("ai-subs-jobs")).not.toContain("token-1");

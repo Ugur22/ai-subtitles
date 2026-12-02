@@ -120,10 +120,10 @@ def test_xai_validator_reports_exhausted_credits_not_permissions(monkeypatch):
         lambda **kw: real_client(transport=httpx.MockTransport(lambda r: httpx.Response(403, json=body)), **kw),
     )
 
-    ok, message = asyncio.run(key_validator._test_xai("xai-key", httpx.Timeout(5.0)))
+    check = asyncio.run(key_validator._test_xai("xai-key", httpx.Timeout(5.0)))
 
-    assert ok is False
-    assert "out of credits" in message and "permissions" not in message
+    assert check.valid is False
+    assert "out of credits" in check.error and "permissions" not in check.error
 
 
 def test_chat_request_rejects_malformed_model_id():
