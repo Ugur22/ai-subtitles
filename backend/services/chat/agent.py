@@ -8,6 +8,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple, Union
 
+from models.chat import MAX_PRIOR_VISUAL_RANGES
 from services import feature_flags
 from services.chat.segments import _format_segment_time, _segment_bounds, _segment_text
 from services.chat.text_retrieval import _retrieve_text_context
@@ -321,6 +322,16 @@ async def _read_visuals(ctx, args: Dict[str, Any]) -> Tuple[str, str, Optional[T
     return label, "\n".join(lines), (start, end)
 
 
+def _merge_ranges(*groups: List[Tuple[float, float]]) -> List[Tuple[float, float]]:
+    """Distinct ranges in order, newest kept when over the cap the client may send back."""
+    merged: List[Tuple[float, float]] = []
+    for start, end in (pair for group in groups for pair in group):
+        pair = (float(start), float(end))
+        if pair not in merged:
+            merged.append(pair)
+    return merged[-MAX_PRIOR_VISUAL_RANGES:]
+
+
 async def _attach_visual_range_frames(ctx, retrieved, visual_ranges: List[Tuple[float, float]]):
     if not visual_ranges or not getattr(ctx, "include_visuals", False):
         return retrieved
@@ -377,7 +388,24 @@ async def _search_transcript(ctx, segments: list, args: Dict[str, Any]) -> Tuple
     return f'Searching transcript: "{label_query}"', context[:TOOL_OUTPUT_MAX_CHARS] or "No matches.", tagged
 
 
-def _planner_messages(question: str, overview: str, classic_context: str, history: Optional[list]) -> List[dict]:
+def _active_scene_note(ranges: List[Tuple[float, float]], frames_attached: bool) -> List[str]:
+    if not ranges:
+        return []
+    labels = ", ".join(_range_label(start, end) for start, end in ranges)
+    note = f"ACTIVE SCENE (inspected with read_visuals in the previous turn): {labels}. The question refers to it."
+    if frames_attached:
+        note += " Its frames are already attached for the answer; do not call read_visuals for it again."
+    return ["", note]
+
+
+def _planner_messages(
+    question: str,
+    overview: str,
+    classic_context: str,
+    history: Optional[list],
+    active_ranges: Optional[List[Tuple[float, float]]] = None,
+    frames_attached: bool = False,
+) -> List[dict]:
     recent = [
         f"{m['role']}: {m['content'][:500]}"
         for m in (history or [])[-2:]
@@ -389,6 +417,7 @@ def _planner_messages(question: str, overview: str, classic_context: str, histor
     ]
     if recent:
         parts += ["", "RECENT CONVERSATION:", *recent]
+    parts += _active_scene_note(active_ranges or [], frames_attached)
     parts += ["", f"QUESTION: {question}"]
     return [{"role": "system", "content": PLANNER_PROMPT}, {"role": "user", "content": "\n".join(parts)}]
 
@@ -412,7 +441,12 @@ async def _run_loop(ctx, provider, tree: Tree, overview: str, retrieved, state: 
     planner = _planner(provider)
     segments = _owned_segments(ctx)
     messages = _planner_messages(
-        retrieved.question, overview, retrieved.context, ctx.chat_request.conversation_history
+        retrieved.question,
+        overview,
+        retrieved.context,
+        ctx.chat_request.conversation_history,
+        active_ranges=retrieved.visual_ranges,
+        frames_attached=bool(retrieved.image_paths) and getattr(ctx, "include_visuals", False),
     )
     seen: set = set()
     seen_sources = {(round(s["start"], 2), round(s["end"], 2)) for s in retrieved.sources if "start" in s}
@@ -516,9 +550,10 @@ async def augment(ctx, provider, retrieved) -> AsyncIterator[Union[Dict[str, str
     overview_context = overview
     if state.lookups:
         overview_context += "\n\nEXTRA LOOKUPS:\n" + "\n\n".join(state.lookups)
+    visual_ranges = _merge_ranges(retrieved.visual_ranges, state.visual_ranges)
     if state.visual_ranges:
         try:
-            retrieved = await _attach_visual_range_frames(ctx, retrieved, state.visual_ranges)
+            retrieved = await _attach_visual_range_frames(ctx, retrieved, visual_ranges)
         except Exception as e:
             print(f"[ChatAgent] visual range frame attach failed: {type(e).__name__}")
     yield replace(
@@ -526,4 +561,5 @@ async def augment(ctx, provider, retrieved) -> AsyncIterator[Union[Dict[str, str
         overview_context=overview_context,
         sources=retrieved.sources + state.sources,
         tool_calls=state.tool_calls,
+        visual_ranges=visual_ranges,
     )

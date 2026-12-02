@@ -168,3 +168,56 @@ def test_no_results_answer_is_not_metered(chat_env):
     assert body == {"answer": pipeline.NO_RESULTS_ANSWER, "sources": [], "provider_used": "grok", "video_hash": "vh"}
     assert _of_type(events, "done") == [{"type": "done", "provider_used": "grok", "video_hash": "vh"}]
     assert chat_env.metered == []
+
+
+def test_followup_reuses_prior_visual_ranges_and_returns_them(chat_env, monkeypatch):
+    """A scene follow-up ('there') scopes visual retrieval to the previous turn's ranges,
+    and both endpoints hand the ranges back so the next turn can carry them forward."""
+    scene_ranges_seen = []
+
+    async def visual_context(_video, _question, _n, **kwargs):
+        scene_ranges_seen.append(kwargs.get("scene_ranges"))
+        return {"images_indexed": False}
+
+    monkeypatch.setattr(pipeline, "_retrieve_visual_context", visual_context)
+    chat_request = ChatRequest(
+        question="What's on the table in the background there?",
+        video_hash="vh",
+        include_visuals=True,
+        provider="grok",
+        conversation_history=[
+            {"role": "user", "content": "What happens during the silent scene around 02:30?"},
+            {"role": "assistant", "content": "Someone sets a cup down."},
+        ],
+        prior_visual_ranges=[[150.0, 168.0]],
+    )
+
+    body = asyncio.run(chat.chat_with_video.__wrapped__(_request(), chat_request))
+
+    async def collect():
+        response = await chat.chat_with_video_stream.__wrapped__(_request(), chat_request)
+        return [json.loads(chunk[len("data: "):]) async for chunk in response.body_iterator]
+
+    events = asyncio.run(collect())
+
+    assert scene_ranges_seen == [[(150.0, 168.0)], [(150.0, 168.0)]]
+    assert body["visual_ranges"] == [[150.0, 168.0]]
+    assert _of_type(events, "sources")[0]["visual_ranges"] == [[150.0, 168.0]]
+
+
+def test_unrelated_followup_drops_prior_visual_ranges(chat_env):
+    chat_request = ChatRequest(
+        question="What is the plan?",
+        video_hash="vh",
+        provider="grok",
+        conversation_history=[{"role": "user", "content": "What happens at 02:30?"}],
+        prior_visual_ranges=[[150.0, 168.0]],
+    )
+
+    async def collect():
+        response = await chat.chat_with_video_stream.__wrapped__(_request(), chat_request)
+        return [json.loads(chunk[len("data: "):]) async for chunk in response.body_iterator]
+
+    events = asyncio.run(collect())
+
+    assert _of_type(events, "sources")[0]["visual_ranges"] == []

@@ -109,6 +109,8 @@ export interface Message {
   visual_query_used?: string;
   visual_query_variants?: string[];
   tool_calls?: ToolCallChip[];
+  /** [start, end] seconds whose frames this answer inspected; sent back on a follow-up. */
+  visual_ranges?: VisualRange[];
   coverage?: WorkspaceCoverage;
   original_question?: string;
   original_attachments?: ChatImageAttachment[];
@@ -135,6 +137,8 @@ export type PhaseId =
   | "analyzing_audio"
   | "planning"
   | "generating";
+
+export type VisualRange = [number, number];
 
 export interface ToolCallChip {
   name: string;

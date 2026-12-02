@@ -1,4 +1,4 @@
-import type { Message, MessageStatus } from "./types";
+import type { Message, MessageStatus, VisualRange } from "./types";
 
 const HISTORY_LIMIT = 10;
 
@@ -54,4 +54,19 @@ export function buildConversationHistory(messages: Message[], retryQuestion?: st
     }
   }
   return completed.slice(-HISTORY_LIMIT).map((m) => ({ role: m.role, content: m.content }));
+}
+
+/**
+ * The scene ranges the last completed answer inspected, so a follow-up such as
+ * "what's in the background there?" stays on that scene. A failed answer in between
+ * ends the chain, except the one a retry replaces.
+ */
+export function latestVisualRanges(messages: Message[], retryQuestion?: string): VisualRange[] | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== "assistant" || m.status.kind === "streaming") continue;
+    if (retryQuestion !== undefined && m.status.kind === "error" && m.status.retryQuestion === retryQuestion) continue;
+    return m.status.kind === "done" && m.visual_ranges?.length ? m.visual_ranges : undefined;
+  }
+  return undefined;
 }

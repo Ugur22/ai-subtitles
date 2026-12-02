@@ -1,0 +1,278 @@
+"""Follow-up turns reuse the scene ranges read_visuals inspected in the previous turn.
+
+Turn 1: "What happens during the silent scene around 02:30?" -> the answer carries
+visual_ranges. Turn 2: "What's on the table in the background there?" sends them back
+as prior_visual_ranges, so frames come from that scene instead of a whole-video CLIP
+search, and the planner is told the scene is already inspected.
+"""
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from pydantic import ValidationError
+
+from llm_providers import ToolCall, ToolTurn
+from models import ChatRequest
+from services.chat import agent, visual_retrieval
+from services.chat.context import _chat_user_id, _hash_resources_allowed
+from services.chat.pipeline import Retrieved
+from services.chat.query import _active_visual_ranges
+from services.video_summaries import generator
+from services.video_summaries.windows import fingerprint
+
+USER_A = "user-a"
+HASH = "a" * 64
+HISTORY = [
+    {"role": "user", "content": "What happens during the silent scene around 02:30?"},
+    {"role": "assistant", "content": "A man sets a cup on the table."},
+]
+PRIOR = [(150.0, 168.0)]
+
+
+@pytest.mark.parametrize("question", [
+    "What's on the table in the background there?",
+    "What colour is the wall in that scene?",
+    "Who walks in at that point?",
+    "What is she holding in the background?",
+    "What happens then?",
+    "Is there a cup on the table there?",
+    "What was he doing there?",
+])
+def test_scene_followups_reuse_prior_ranges(question):
+    assert _active_visual_ranges(question, HISTORY, PRIOR) == PRIOR
+
+
+@pytest.mark.parametrize("question, history, prior", [
+    # Not a reference back to the scene.
+    ("What is the movie about?", HISTORY, PRIOR),
+    ("Where does she go next?", HISTORY, PRIOR),
+    # Existential "there" is not a reference to the scene.
+    ("Is there a car chase?", HISTORY, PRIOR),
+    ("Are there any dogs?", HISTORY, PRIOR),
+    ("There was a fight, right?", HISTORY, PRIOR),
+    ("There's a song playing, who sings it?", HISTORY, PRIOR),
+    # Asks to leave the scene.
+    ("Is that table anywhere else in the video?", HISTORY, PRIOR),
+    ("Does the cup appear there or elsewhere?", HISTORY, PRIOR),
+    # Names its own time range, which wins.
+    ("What is in the background there at 10:00?", HISTORY, PRIOR),
+    # Nothing to carry forward.
+    ("What's in the background there?", None, PRIOR),
+    ("What's in the background there?", HISTORY, None),
+    ("What's in the background there?", HISTORY, []),
+])
+def test_other_questions_drop_prior_ranges(question, history, prior):
+    assert _active_visual_ranges(question, history, prior) == []
+
+
+def test_active_ranges_are_deduplicated():
+    ranges = [(150.0, 168.0), (150.0, 168.0), (300.0, 320.0)]
+    assert _active_visual_ranges("What is on the table there?", HISTORY, ranges) == [(150.0, 168.0), (300.0, 320.0)]
+
+
+def test_chat_request_accepts_valid_prior_ranges():
+    req = ChatRequest(question="q", video_hash=HASH, prior_visual_ranges=[[150, 168], [0, 600]])
+    assert req.prior_visual_ranges == [(150.0, 168.0), (0.0, 600.0)]
+
+
+@pytest.mark.parametrize("ranges", [
+    [[10.0, 5.0]],                  # end before start
+    [[-1.0, 5.0]],                  # negative
+    [[0.0, 601.0]],                 # longer than read_visuals ever returns
+    [[float("inf"), float("inf")]],
+    [[float("nan"), 5.0]],
+    [[0, 1], [2, 3], [4, 5], [6, 7], [8, 9]],  # more than 4
+    [[1.0, 2.0, 3.0]],
+])
+def test_chat_request_rejects_bad_prior_ranges(ranges):
+    with pytest.raises(ValidationError):
+        ChatRequest(question="q", video_hash=HASH, prior_visual_ranges=ranges)
+
+
+def _frame(user_id, video_hash, start):
+    return {
+        "screenshot_url": f"https://signed/screenshots/{user_id}/{video_hash}/{start:.2f}.jpg",
+        "metadata": {
+            "video_hash": video_hash, "segment_id": f"s{start}", "image_embedding_id": f"i{start}",
+            "start": start, "end": start + 5.0, "speaker": "VISUAL",
+        },
+        "similarity": 1.0,
+        "caption": f"Frame at {start:.0f}",
+        "source": "time_range",
+    }
+
+
+def _run_visual(monkeypatch, question, scene_ranges, n_images=6):
+    range_calls, clip_calls, caption_calls = [], [], []
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "image_collection_exists", lambda vh, uid: True)
+    monkeypatch.setattr(visual_retrieval, "_extract_all_speakers_from_query", lambda q, vh: [])
+    monkeypatch.setattr(visual_retrieval, "get_transcription_from_any_source", lambda vh: None)
+    monkeypatch.setattr(visual_retrieval, "_owner_scoped_screenshot_url", lambda ref, vh: ref)
+
+    def fake_range(video_hash, user_id, start, end, limit=None, sign_urls=True):
+        range_calls.append((video_hash, user_id, start, end, limit, sign_urls))
+        return [_frame(user_id, video_hash, start + offset) for offset in (0.0, 6.0, 12.0)][:limit]
+
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "get_images_in_range", fake_range)
+    monkeypatch.setattr(
+        visual_retrieval.image_embedding_service, "search_images", lambda *a, **kw: clip_calls.append(a) or []
+    )
+    monkeypatch.setattr(
+        visual_retrieval.image_embedding_service, "search_images_by_caption",
+        lambda *a, **kw: caption_calls.append(a) or [],
+    )
+    tok_u = _chat_user_id.set(USER_A)
+    tok_h = _hash_resources_allowed.set(True)
+    try:
+        vis = asyncio.run(visual_retrieval._retrieve_visual_context(
+            HASH, question, n_images=n_images, scene_ranges=scene_ranges,
+        ))
+    finally:
+        _chat_user_id.reset(tok_u)
+        _hash_resources_allowed.reset(tok_h)
+    return vis, range_calls, clip_calls, caption_calls
+
+
+def test_visual_retrieval_uses_active_scene_instead_of_whole_video_clip(monkeypatch):
+    vis, range_calls, clip_calls, caption_calls = _run_visual(
+        monkeypatch, "What's on the table in the background there?", PRIOR
+    )
+    assert range_calls == [(HASH, USER_A, 150.0, 168.0, 6, True)]
+    assert clip_calls == [] and caption_calls == []
+    assert vis["visual_sources"][0]["evidence_label"] == "Time range"
+    assert "Frame at 150" in vis["visual_context"]
+
+
+def test_visual_retrieval_spreads_frames_across_several_active_ranges(monkeypatch):
+    vis, range_calls, clip_calls, _ = _run_visual(
+        monkeypatch, "What is on the table there?", [(100.0, 120.0), (500.0, 520.0)], n_images=4
+    )
+    assert [(c[2], c[4]) for c in range_calls] == [(100.0, 2), (500.0, 2)]
+    assert clip_calls == []
+    assert len(vis["image_paths"]) == 4
+    assert "100.00.jpg" in vis["image_paths"][0] and "506.00.jpg" in vis["image_paths"][-1]
+
+
+def test_explicit_time_range_wins_over_active_scene(monkeypatch):
+    _vis, range_calls, _clip, _ = _run_visual(monkeypatch, "What is on the table there at 10:00?", PRIOR)
+    assert range_calls == [(HASH, USER_A, 570.0, 630.0, 6, True)]
+
+
+def test_without_active_scene_visual_retrieval_still_searches_the_whole_video(monkeypatch):
+    _vis, range_calls, clip_calls, _ = _run_visual(monkeypatch, "Show me a red car", [])
+    assert range_calls == []
+    assert clip_calls
+
+
+class _Planner:
+    def __init__(self, turns):
+        self.turns = list(turns)
+        self.seen_messages = []
+
+    def supports_tools(self):
+        return True
+
+    async def generate_with_tools(self, messages, tools, max_tokens=1500):
+        self.seen_messages.append([dict(m) for m in messages])
+        return self.turns.pop(0) if self.turns else ToolTurn(text="DONE")
+
+
+def _retrieved(question, visual_ranges, image_paths=()):
+    return Retrieved(
+        question=question, context="", sources=[], image_paths=list(image_paths), visual_context="",
+        visual_sources=[], visual_query_used=None, visual_query_variants=[], audio_context="",
+        audio_sources=[], visual_ranges=list(visual_ranges),
+    )
+
+
+def _ctx_with_tree(monkeypatch, question, include_visuals=True):
+    segments = [{"start": 0.0, "end": 5.0, "text": "intro", "speaker": "SPEAKER_00"}]
+    tree = generator.new_tree(1)
+    tree["scenes"] = [{"start": 0.0, "end": 3000.0, "text": "scene"}]
+    tree["acts"] = [{"start": 0.0, "end": 3000.0, "text": "act"}]
+    tree["episode"] = {"start": 0.0, "end": 3000.0, "text": "episode"}
+    monkeypatch.setattr(agent.feature_flags, "is_enabled_for", lambda name, uid: True)
+    monkeypatch.setattr(
+        agent.repository, "read_own",
+        lambda uid, vh, tok: {"status": "ready", "source_fingerprint": fingerprint(segments), "summary": tree},
+    )
+    return SimpleNamespace(
+        request=SimpleNamespace(state=SimpleNamespace(), cookies={"auth_token": "jwt-a"}),
+        chat_request=ChatRequest(
+            question=question, video_hash=HASH, provider="openai", include_visuals=include_visuals,
+            conversation_history=HISTORY, prior_visual_ranges=PRIOR,
+        ),
+        user_id=USER_A,
+        owned_transcription={"transcription": {"segments": segments}},
+        report_progress=True,
+        include_visuals=include_visuals,
+    )
+
+
+def _augment(ctx, planner, retrieved):
+    async def collect():
+        return [item async for item in agent.augment(ctx, planner, retrieved)]
+
+    return asyncio.run(collect())[-1]
+
+
+def test_planner_is_told_the_active_scene_is_already_inspected(monkeypatch):
+    question = "Why does he leave the table there?"  # broad, so the planner runs
+    ctx = _ctx_with_tree(monkeypatch, question)
+    planner = _Planner([])
+
+    result = _augment(ctx, planner, _retrieved(question, PRIOR, ["https://signed/150.jpg"]))
+
+    prompt = planner.seen_messages[0][1]["content"]
+    assert "ACTIVE SCENE (inspected with read_visuals in the previous turn): 00:02:30-00:02:48" in prompt
+    assert "do not call read_visuals for it again" in prompt
+    assert result.tool_calls == []
+    assert result.visual_ranges == PRIOR
+    assert result.image_paths == ["https://signed/150.jpg"]
+
+
+def test_planner_note_without_attached_frames_does_not_forbid_read_visuals(monkeypatch):
+    question = "Why does he leave the table there?"
+    ctx = _ctx_with_tree(monkeypatch, question, include_visuals=False)
+    planner = _Planner([])
+
+    _augment(ctx, planner, _retrieved(question, PRIOR))
+
+    prompt = planner.seen_messages[0][1]["content"]
+    assert "ACTIVE SCENE" in prompt
+    assert "do not call read_visuals" not in prompt
+
+
+def test_new_read_visuals_range_is_added_to_the_carried_ranges(monkeypatch):
+    question = "Why does he leave the table there?"
+    ctx = _ctx_with_tree(monkeypatch, question)
+    monkeypatch.setattr(visual_retrieval, "_owner_scoped_screenshot_url", lambda ref, vh: ref)
+
+    def fake_get_images(video_hash, user_id, start, end, limit=None, sign_urls=True):
+        if not sign_urls:
+            return [{"start_time": start, "end_time": start + 5.0, "caption": "Door closes"}]
+        return [_frame(user_id, video_hash, start)]
+
+    monkeypatch.setattr(agent, "_get_images_in_range", fake_get_images)
+    planner = _Planner([ToolTurn("", [ToolCall("1", "read_visuals", {"start": "03:00", "end": "03:20"})])])
+
+    result = _augment(ctx, planner, _retrieved(question, PRIOR, ["https://signed/150.jpg"]))
+
+    assert result.visual_ranges == [(150.0, 168.0), (180.0, 200.0)]
+    # Frames now come from both the carried scene and the newly read one.
+    assert any("150.00.jpg" in p for p in result.image_paths)
+    assert any("180.00.jpg" in p for p in result.image_paths)
+
+
+def test_without_a_summary_the_carried_ranges_pass_through(monkeypatch):
+    monkeypatch.setattr(agent.feature_flags, "is_enabled_for", lambda name, uid: False)
+    ctx = SimpleNamespace(chat_request=ChatRequest(question="q", video_hash=HASH), user_id=USER_A)
+
+    result = _augment(ctx, _Planner([]), _retrieved("What is there?", PRIOR))
+
+    assert result.visual_ranges == PRIOR
+
+
+def test_merged_ranges_keep_the_newest_within_the_request_cap():
+    ranges = [(float(i), float(i) + 1) for i in range(6)]
+    assert agent._merge_ranges(ranges[:3], ranges[2:]) == ranges[2:]

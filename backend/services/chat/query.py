@@ -1,4 +1,5 @@
 """Question normalisation, visual-term matching and follow-up resolution."""
+import re
 from typing import List, Optional
 from services.chat.context import _chat_user_id, _hash_resources_allowed, get_transcription_from_any_source
 
@@ -215,6 +216,49 @@ def _resolve_contextual_visual_question(
     resolved = f"{question} {' '.join(additions)}"
     print(f"Resolved contextual visual question: '{question}' -> '{resolved}'")
     return resolved
+
+
+# A follow-up that points back at the scene just inspected ("there", "that moment",
+# "in the background"), as opposed to a pronoun that only keeps the subject.
+# Existential "there" ("is there a car?", "there was a fight") is not a reference.
+_SCENE_REFERENCE = re.compile(
+    r"(?<!\bis )(?<!\bare )(?<!\bwas )(?<!\bwere )\bthere\b(?!\s+(?:is|are|was|were|be)\b)(?!['’]s)"
+    r"|\b(then|at that point|in the background|in the foreground|in that frame"
+    r"|(?:that|this|the same|same) (?:scene|moment|shot|frame|part|clip|point|time|room|place|table|wall))\b",
+    re.IGNORECASE,
+)
+# Wording that asks to leave the scene ("anywhere else", "the whole video").
+_SCENE_ESCAPE = re.compile(
+    r"\b(else(?:where)?|anywhere|other (?:scenes?|parts?|times?)|whole (?:video|movie|film)"
+    r"|entire (?:video|movie|film)|throughout|again later|ever)\b",
+    re.IGNORECASE,
+)
+MAX_PRIOR_VISUAL_RANGES = 4
+
+
+def _active_visual_ranges(
+    question: str,
+    conversation_history: Optional[list],
+    prior_visual_ranges: Optional[list],
+) -> list[tuple[float, float]]:
+    """The previous turn's inspected ranges, when this question is a follow-up about that scene.
+
+    Empty when there is no prior turn, the question names its own time range, or it
+    doesn't refer back to the scene (or explicitly asks to look elsewhere).
+    """
+    if not prior_visual_ranges or not conversation_history:
+        return []
+    q = question or ""
+    if _extract_time_range(q) is not None:
+        return []
+    if not _SCENE_REFERENCE.search(q) or _SCENE_ESCAPE.search(q):
+        return []
+    ranges: list[tuple[float, float]] = []
+    for start, end in prior_visual_ranges[:MAX_PRIOR_VISUAL_RANGES]:
+        pair = (float(start), float(end))
+        if pair not in ranges:
+            ranges.append(pair)
+    return ranges
 
 
 def _visual_query_variants(

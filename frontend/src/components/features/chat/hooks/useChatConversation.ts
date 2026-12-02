@@ -2,12 +2,12 @@ import { useRef, useState } from "react";
 import axios from "axios";
 import { API_BASE_URL } from "../../../../config";
 import { getFriendlyErrorMessage } from "../chatErrors";
-import { advancePhases, parseCoverage, parseStreamSources, parseToolCalls, takeSseDataLines } from "../chatStream";
-import { buildConversationHistory, newMessageId, settleStreamingMessages, updateMessageById, updateStreamingProgress } from "../messages";
+import { advancePhases, parseCoverage, parseStreamSources, parseToolCalls, parseVisualRanges, takeSseDataLines } from "../chatStream";
+import { buildConversationHistory, latestVisualRanges, newMessageId, settleStreamingMessages, updateMessageById, updateStreamingProgress } from "../messages";
 import { withWorkspaceHistoryCitations } from "../citations";
 import { PHASE_LABELS, isPhaseId } from "../phases";
 import { useStableCallback } from "../../../../hooks/useStableCallback";
-import type { ChatImageAttachment, Message, PersonComparisonData, PlannerMode, ReasoningEffort, SwapState, TimelineFrame } from "../types";
+import type { ChatImageAttachment, Message, PersonComparisonData, PlannerMode, ReasoningEffort, SwapState, TimelineFrame, VisualRange } from "../types";
 
 export type ChatScope = "video" | "workspace";
 
@@ -45,6 +45,7 @@ export function useChatConversation({
     assistantId: string,
     signal: AbortSignal,
     attachments?: ChatImageAttachment[],
+    priorVisualRanges?: VisualRange[],
   ) => {
     const updateAssistant = (update: (message: Message) => Message) => updateMessage(assistantId, update);
     try {
@@ -81,6 +82,7 @@ export function useChatConversation({
             custom_instructions: customInstructions || undefined,
             conversation_history: history.length > 0 ? history : undefined,
             user_images: userImagesPayload,
+            prior_visual_ranges: priorVisualRanges,
           };
       const response = await axios.post<ReadableStream<Uint8Array>>(
         `${API_BASE_URL}/api/chat/stream`,
@@ -135,8 +137,12 @@ export function useChatConversation({
                 const screenshotCount = sources.filter((source) => source.screenshot_url).length;
                 const toolCalls = parseToolCalls("tool_calls" in event ? event.tool_calls : undefined);
                 const coverage = scope === "workspace" && "coverage" in event ? parseCoverage(event.coverage) : undefined;
+                const visualRanges = parseVisualRanges("visual_ranges" in event ? event.visual_ranges : undefined);
                 updateAssistant((message) => updateStreamingProgress(
-                  { ...message, sources, visual_query_used: visualQuery, visual_query_variants: variants, tool_calls: toolCalls, coverage },
+                  {
+                    ...message, sources, visual_query_used: visualQuery, visual_query_variants: variants,
+                    tool_calls: toolCalls, coverage, visual_ranges: visualRanges,
+                  },
                   () => ({ screenshotCount }),
                 ));
                 break;
@@ -299,12 +305,13 @@ export function useChatConversation({
       scope === "workspace" ? withWorkspaceHistoryCitations(messages) : messages,
       retryQuestion,
     );
+    const priorVisualRanges = scope === "video" ? latestVisualRanges(messages, retryQuestion) : undefined;
     const controller = new AbortController();
     streamController.current = controller;
 
     void (async () => {
       try {
-        await sendViaStream(textToSend, history, placeholderAssistant.id, controller.signal, attachments);
+        await sendViaStream(textToSend, history, placeholderAssistant.id, controller.signal, attachments, priorVisualRanges);
       } finally {
         const isLatestSend = streamController.current === controller;
         if (isLatestSend) {
