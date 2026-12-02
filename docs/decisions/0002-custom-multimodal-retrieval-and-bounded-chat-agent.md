@@ -1,6 +1,6 @@
 # 0002. Custom multimodal retrieval and a bounded chat agent, without an LLM framework
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-02 (records the design as of 2026-11-29)
 - Applies to: `backend/services/chat/`, `backend/llm_providers.py`, `backend/routers/chat.py`
 
