@@ -41,28 +41,21 @@ case "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/" in
   "$(cd "$ROOT" && pwd -P)/"*) echo "agent: WARNING: running the working-tree copy; after review use ai-subs-agent (self-install)" >&2 ;;
 esac
 
-# Parallel sessions each get a whole container: sessions sharing one checkout move each other's branches
-# (agent-session's lock). Without --slot the names stay as before, so existing volumes keep working.
 SLOT=""
 if [ "${1:-}" = --slot ]; then
   [ $# -ge 2 ] || die "usage: ai-subs-agent --slot NAME|auto [command]"
   SLOT=$2; shift 2
 fi
 valid_slot() { [[ "$1" =~ ^[a-z0-9]{1,12}$ ]]; }
-# Busy = a session holds agent-session's lock in that container; a stopped container is free.
-slot_busy() {
-  [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ] \
-    && ! docker exec -u node "$1" flock -n /work/.agent-session.lock true 2>/dev/null
-}
+running() { [ "$(docker inspect -f '{{.State.Running}}' "${1:-$NAME}" 2>/dev/null)" = true ]; }
+session_lock_held() { running "$1" && ! docker exec -u node "$1" flock -n /work/.agent-session.lock true 2>/dev/null; }
 if [ "$SLOT" = auto ]; then
   case "${1:-session}" in session | -*) ;; *) die "--slot auto only starts a session; name the slot for $1" ;; esac
   pool=$(conf_value SLOTS || true); pool=${pool:-a:b:c}
   IFS=: read -r -a slots <<< "$pool"
   for s in "${slots[@]}"; do
-    valid_slot "$s" || die "SLOTS entry '$s' must be 1-12 of a-z 0-9"
-    slot_busy "$NAME-$s" || { SLOT=$s; break; }
+    session_lock_held "$NAME-$s" || { SLOT=$s; break; }
   done
-  # Two launches at once can pick the same slot; agent-session's lock then refuses the second.
   [ "$SLOT" != auto ] || die "every slot is busy ($pool); finish a session or add one to SLOTS"
 fi
 if [ -n "$SLOT" ]; then
@@ -151,8 +144,6 @@ revoke_token() { # [container]: best effort; a token that can't be revoked still
     | curl -q -s -o /dev/null --max-time 15 -X DELETE -H @- https://api.github.com/installation/token || true
 }
 
-running() { [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]; }
-
 run_container() { # name image [extra docker run args...]
   local n=$1 img=$2; shift 2
   docker run -d --name "$n" --hostname "$n" --network "$NET" --init \
@@ -219,7 +210,7 @@ cmd_up() { # [--allow-unreviewed]
 }
 
 cmd_ledger() { # [--pr N]
-  local dir="$HOME/.local/share/ai-subs-agent${SLOT:+/$SLOT}" pr="" branch args=()
+  local dir="$HOME/.local/share/$NAME" pr="" branch args=()
   if [ "${1:-}" = --pr ]; then pr=${2:-}; [[ "$pr" =~ ^[0-9]+$ ]] || die "usage: ledger [--pr NUMBER]"; fi
   running || die "the container is not running; run up"
   mkdir -p "$dir"
@@ -331,7 +322,7 @@ case "${1:-session}" in
   destroy) cmd_down >/dev/null
            docker volume rm "$NAME-work" "$NAME-claude" 2>/dev/null || true
            docker network rm "$NET" 2>/dev/null || true; echo "agent: removed container, volumes and network" ;;
-  -h|--help|help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0" ;;
   -*) cmd_session "$@" ;;
   *) die "unknown command: $1 (see help)" ;;
 esac
