@@ -16,7 +16,7 @@ interface ProviderCardProps {
   savedKey?: APIKey;
   onSave: (key: string) => Promise<void>;
   onDelete: () => Promise<void>;
-  onRetest?: () => Promise<void>;
+  onRetest?: () => Promise<unknown>;
   isLoading?: boolean;
 }
 

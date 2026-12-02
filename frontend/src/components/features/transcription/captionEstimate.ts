@@ -1,4 +1,5 @@
 import type { CaptionProvider } from "../../../types/job";
+import type { APIKey } from "../../../services/keys";
 
 export type { CaptionProvider };
 export type CaptionProviderSelection = "off" | CaptionProvider;
@@ -45,15 +46,9 @@ export interface UnusableCaptionKey {
   reason: string;
 }
 
-interface SavedKeyStatus {
-  provider: string;
-  is_valid: boolean | null;
-  validation_error: string | null;
-}
-
-/** Saved caption-capable keys the provider refused (no credits, revoked), so the
- * upload card can say why captions are off instead of hiding the key. */
-export function findUnusableCaptionKeys(keys: readonly SavedKeyStatus[]): UnusableCaptionKey[] {
+export function findUnusableCaptionKeys(
+  keys: readonly Pick<APIKey, "provider" | "is_valid" | "validation_error">[],
+): UnusableCaptionKey[] {
   return CAPTION_PROVIDER_ORDER.flatMap((provider) => {
     const key = keys.find((k) => k.provider === provider);
     if (!key || key.is_valid !== false) return [];

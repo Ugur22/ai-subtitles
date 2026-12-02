@@ -11,7 +11,7 @@ import time
 import httpx
 from collections import deque
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Callable, List, Dict, Optional
 from PIL import Image
 from sentence_transformers import SentenceTransformer
@@ -34,16 +34,18 @@ CAPTION_PROVIDERS = ("xai", "openai", "anthropic")
 
 
 def resolve_caption_provider(params: Optional[Dict]) -> Optional[str]:
-    """Return the validated caption provider stored on a job, defaulting legacy jobs to xai."""
     raw = (params or {}).get("caption_provider")
     if raw is None:
         return "xai"
     if not isinstance(raw, str):
         return None
-    normalized = raw.strip().lower()
-    if normalized == "grok":
-        normalized = "xai"
+    normalized = _normalized_caption_provider(raw)
     return normalized if normalized in CAPTION_PROVIDERS else None
+
+
+def _normalized_caption_provider(name: Optional[str]) -> str:
+    normalized = (name or "").strip().lower()
+    return "xai" if normalized == "grok" else normalized
 
 
 @dataclass
@@ -53,7 +55,6 @@ class CaptionRun:
     attempted: int = 0
     stored: int = 0
     key_problem: Optional[str] = None
-    key_problem_at: Optional[datetime] = None
 
 
 def _looks_like_refusal(text: Optional[str]) -> bool:
@@ -811,6 +812,7 @@ class ImageEmbeddingService:
         falling back to a server key (background runs bill the owner only).
         """
         run = CaptionRun()
+        started_at = datetime.now(timezone.utc)
         operation = self._caption_video_images(
             run, video_hash, user_id, segments=segments, api_key=api_key, force=force,
             progress_cb=progress_cb, max_frames=max_frames, timeout_seconds=timeout_seconds,
@@ -819,21 +821,20 @@ class ImageEmbeddingService:
         try:
             if timeout_seconds is None:
                 await operation
-                return run
-            try:
-                await asyncio.wait_for(operation, timeout=max(0.01, timeout_seconds))
-            except asyncio.TimeoutError:
-                pass
-            return run
+            else:
+                try:
+                    await asyncio.wait_for(operation, timeout=max(0.01, timeout_seconds))
+                except asyncio.TimeoutError:
+                    pass
         finally:
-            # In finally so a timeout or a cancelled job still tells the owner before their next upload.
-            # Server-key runs never touch a user's row.
-            if run.key_problem and run.key_problem_at and require_user_key and api_key and user_id:
+            if run.key_problem and require_user_key:
                 from services.key_status import mark_saved_key_unusable
                 await asyncio.to_thread(
                     mark_saved_key_unusable,
-                    user_id, caption_provider, api_key, run.key_problem, run.key_problem_at,
+                    user_id, _normalized_caption_provider(caption_provider), api_key,
+                    run.key_problem, started_at,
                 )
+        return run
 
     async def _caption_video_images(
         self,
@@ -858,9 +859,7 @@ class ImageEmbeddingService:
             return
         import llm_providers
 
-        normalized_provider = (caption_provider or "").strip().lower()
-        if normalized_provider == "grok":
-            normalized_provider = "xai"
+        normalized_provider = _normalized_caption_provider(caption_provider)
         provider_factories = {
             "xai": lambda: llm_providers.GrokProvider(),
             "openai": lambda: llm_providers.OpenAIProvider(),
@@ -945,10 +944,7 @@ class ImageEmbeddingService:
                 tried.add(row["id"])
                 run.attempted += 1
                 caption = await asyncio.wait_for(provider.caption_image(path), timeout=remaining)
-                key_problem = getattr(provider, "caption_key_problem", None)
-                if key_problem and not run.key_problem:
-                    run.key_problem = key_problem
-                    run.key_problem_at = getattr(provider, "caption_key_problem_at", None)
+                run.key_problem = run.key_problem or getattr(provider, "caption_key_problem", None)
                 provider_abort = getattr(provider, "caption_abort_reason", None)
                 if provider_abort and not abort_reason:
                     abort_reason = provider_abort

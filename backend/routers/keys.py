@@ -133,11 +133,11 @@ async def add_key(request: Request, body: AddKeyRequest):
                 detail="API key cannot be empty"
             )
 
-        is_valid, validation_error = await test_provider_key(body.provider, body.api_key)
-        if not is_valid:
+        check = await test_provider_key(body.provider, body.api_key)
+        if not check.valid:
             raise HTTPException(
                 status_code=400,
-                detail=f"Key not saved: {validation_error or 'the provider rejected it'}. Check the key or use another one."
+                detail=f"Key not saved: {check.error or 'the provider rejected it'}. Check the key or use another one."
             )
 
         user_id = request.state.user["id"]
@@ -297,25 +297,17 @@ async def test_key(request: Request, provider: str, body: Optional[TestKeyReques
 
         # Test the key
         check = await test_provider_key(provider, test_key_value)
-        is_valid, error = check
 
-        # Re-testing a saved key is how a topped-up key becomes usable again. A rate
-        # limit or outage says nothing about the key, so only definitive results are
-        # stored, and only onto the exact ciphertext tested (each save re-encrypts).
         if saved_ciphertext and check.definitive:
             SupabaseService.get_client().table("user_api_keys").update({
-                "is_valid": is_valid,
-                "validation_error": None if is_valid else error,
+                "is_valid": check.valid,
+                "validation_error": None if check.valid else check.error,
                 "validated_at": datetime.now(timezone.utc).isoformat(),
             }).eq("user_id", user_id).eq("provider", provider).eq(
                 "encrypted_key", saved_ciphertext
             ).execute()
 
-        return TestKeyResponse(
-            provider=provider,
-            valid=is_valid,
-            error=error
-        )
+        return TestKeyResponse(provider=provider, valid=check.valid, error=check.error)
 
     except HTTPException:
         raise

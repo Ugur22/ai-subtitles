@@ -807,7 +807,6 @@ def test_caption_video_images_routes_provider_and_rechecks_abort_after_materiali
         nonlocal materialize_count
         materialize_count += 1
         if materialize_count == 2:
-            # Delay the second download briefly so the first request finishes and sets caption_abort_reason.
             import time as _t
             _t.sleep(0.05)
         return orig_materialize(key, owner, video, legacy)
@@ -884,23 +883,12 @@ def test_worker_and_backfill_use_each_owners_selected_caption_provider(monkeypat
     ]
 
 
-def _key_problem_provider(status, body):
-    """A provider whose caption call goes through the real _post_caption_json."""
+def _install_key_problem_provider(monkeypatch, status, body):
     import httpx
     import llm_providers
 
-    class FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def post(self, url, **kwargs):
-            return httpx.Response(status, json=body, request=httpx.Request("POST", url))
+    real_client = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda request: httpx.Response(status, json=body))
 
     class Provider:
         def __init__(self):
@@ -915,7 +903,10 @@ def _key_problem_provider(status, body):
             )
             return None
 
-    return Provider, FakeClient
+    monkeypatch.setattr(llm_providers, "GrokProvider", Provider)
+    monkeypatch.setattr(
+        llm_providers.httpx, "AsyncClient", lambda **kw: real_client(transport=transport, **kw)
+    )
 
 
 def _flag_calls(monkeypatch):
@@ -937,13 +928,11 @@ def test_user_key_run_flags_owner_key_on_credit_or_auth_failure(caption_setup, m
     service, _client, _, _ = caption_setup
     import llm_providers
 
-    provider, fake_client = _key_problem_provider(status, body)
-    monkeypatch.setattr(llm_providers, "GrokProvider", provider)
-    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", fake_client)
+    _install_key_problem_provider(monkeypatch, status, body)
     calls = _flag_calls(monkeypatch)
 
     asyncio.run(service.caption_video_images(
-        "same-hash", "alice", api_key="alice-xai-key", require_user_key=True, caption_provider="xai",
+        "same-hash", "alice", api_key="alice-xai-key", require_user_key=True, caption_provider="grok",
     ))
 
     assert len(calls) == 1
@@ -956,19 +945,14 @@ def test_user_key_run_flags_owner_key_on_credit_or_auth_failure(caption_setup, m
 
 def test_plain_403_and_server_key_runs_never_flag_a_user_key(caption_setup, monkeypatch):
     service, _client, _, _ = caption_setup
-    import llm_providers
 
     calls = _flag_calls(monkeypatch)
-    provider, fake_client = _key_problem_provider(403, {"error": "Model not available to this team"})
-    monkeypatch.setattr(llm_providers, "GrokProvider", provider)
-    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", fake_client)
+    _install_key_problem_provider(monkeypatch, 403, {"error": "Model not available to this team"})
     asyncio.run(service.caption_video_images(
         "same-hash", "alice", api_key="alice-xai-key", require_user_key=True,
     ))
 
-    provider, fake_client = _key_problem_provider(402, {"error": "Payment required"})
-    monkeypatch.setattr(llm_providers, "GrokProvider", provider)
-    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", fake_client)
+    _install_key_problem_provider(monkeypatch, 402, {"error": "Payment required"})
     asyncio.run(service.caption_video_images("same-hash", "alice", api_key="server-key"))
 
     assert calls == []
@@ -985,16 +969,15 @@ def test_key_problem_is_written_even_when_the_run_times_out(caption_setup, monke
     class FlagThenHang:
         def __init__(self):
             self.caption_abort_reason = None
+            self.caption_key_problem = None
 
         def is_available(self):
             return True
 
         async def caption_image(self, _path):
-            if getattr(self, "caption_key_problem", None):
+            if self.caption_key_problem:
                 await asyncio.sleep(10)
             self.caption_key_problem = llm_providers.CAPTION_KEY_OUT_OF_CREDITS
-            from datetime import datetime, timezone
-            self.caption_key_problem_at = datetime.now(timezone.utc)
             return None
 
     monkeypatch.setattr(llm_providers, "GrokProvider", FlagThenHang)

@@ -12,7 +12,6 @@ import copy
 import json
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from abc import ABC, abstractmethod
 from typing import AsyncIterator, Dict, List, Optional, Any
 from dotenv import load_dotenv
@@ -22,8 +21,7 @@ from services.model_catalog import ReasoningEffort, reasoning_effort_options
 from services.provider_http import (
     VisionGenerationError,
     VisionTimeoutError,
-    is_credit_exhausted,
-    provider_error_detail,
+    is_out_of_credits,
 )
 
 load_dotenv()
@@ -439,6 +437,7 @@ class OpenAIProvider(OpenAIToolsMixin, BaseLLMProvider):
         self.model = os.getenv("OPENAI_MODEL", "gpt-5.6-terra")
         self.base_url = "https://api.openai.com/v1"
         self.caption_abort_reason: Optional[str] = None
+        self.caption_key_problem: Optional[str] = None
 
     def _build_payload(self, messages: List[Dict[str, Any]], max_tokens: int) -> Dict[str, Any]:
         # GPT-5+ rejects max_tokens and any non-default temperature with HTTP 400.
@@ -726,6 +725,7 @@ class AnthropicProvider(BaseLLMProvider):
         self.model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
         self.base_url = "https://api.anthropic.com/v1"
         self.caption_abort_reason: Optional[str] = None
+        self.caption_key_problem: Optional[str] = None
 
     async def generate(
         self,
@@ -1022,6 +1022,7 @@ class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
         self.base_url = "https://api.x.ai/v1"
         self.reasoning_effort: Optional[ReasoningEffort] = None
         self.caption_abort_reason: Optional[str] = None
+        self.caption_key_problem: Optional[str] = None
 
     def _reasoning_parameters(self) -> Dict[str, str]:
         return {"reasoning_effort": self.reasoning_effort} if self.reasoning_effort else {}
@@ -1342,14 +1343,8 @@ class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
 def _caption_abort_from_status(status: int, response: httpx.Response) -> Optional[str]:
     if status in (401, 402, 403):
         return f"HTTP {status}"
-    if status in (400, 429):
-        detail = provider_error_detail(response)
-        if (
-            is_credit_exhausted(detail)
-            or is_credit_exhausted(response.text[:300])
-            or "current quota" in detail.lower()
-        ):
-            return f"HTTP {status} (quota)"
+    if status in (400, 429) and is_out_of_credits(response):
+        return f"HTTP {status} (quota)"
     return None
 
 
@@ -1358,22 +1353,11 @@ CAPTION_KEY_REJECTED = "The provider rejected this key. Replace it or re-test it
 
 
 def _caption_key_problem(status: int, response: httpx.Response) -> Optional[str]:
-    """What to tell the owner about their saved key, or None when the failure says
-    nothing about it. Fixed text: provider bodies can echo part of the key. A plain
+    """Fixed text: provider bodies can echo part of the key. A plain
     403 may be model access only, which still leaves chat working, so it stays quiet."""
     if status == 401:
         return CAPTION_KEY_REJECTED
-    detail = provider_error_detail(response)
-    if status == 402 or (
-        status in (400, 403, 429)
-        and (
-            is_credit_exhausted(detail)
-            or is_credit_exhausted(response.text[:300])
-            or "current quota" in detail.lower()
-        )
-    ):
-        return CAPTION_KEY_OUT_OF_CREDITS
-    return None
+    return CAPTION_KEY_OUT_OF_CREDITS if is_out_of_credits(response) else None
 
 
 async def _post_caption_json(
@@ -1405,10 +1389,10 @@ async def _post_caption_json(
             abort_reason = _caption_abort_from_status(status, e.response)
             if abort_reason:
                 provider.caption_abort_reason = abort_reason
-                key_problem = _caption_key_problem(status, e.response)
-                if key_problem and not getattr(provider, "caption_key_problem", None):
-                    provider.caption_key_problem = key_problem
-                    provider.caption_key_problem_at = datetime.now(timezone.utc)
+                provider.caption_key_problem = (
+                    getattr(provider, "caption_key_problem", None)
+                    or _caption_key_problem(status, e.response)
+                )
                 print(f"Caption request failed ({abort_reason}): {e.response.text[:200]}")
                 return None
             if status in retry_statuses and attempt == 0:

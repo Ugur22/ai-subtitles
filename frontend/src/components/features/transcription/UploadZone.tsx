@@ -274,30 +274,31 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
         ? "Skipped — 0 AI calls. Built-in visual search still runs locally for free."
         : `Uses your ${activeCaptionInfo.shortLabel} key (${captionEstimate.model}): ${captionCallPhrase} (est. ${captionEstimate.costRangeLabel}${captionBackfillSuffix}).`;
 
-    const captionKeyWarning =
-      unusableCaptionKeys.length > 0 ? (
-        <div
-          role="status"
-          className="flex flex-col gap-1 border-l-2 border-[#B86B35] pl-2.5 dark:border-[#E29F6E]"
+    const hasUnusableKey = unusableCaptionKeys.length > 0;
+    const settingsLink = onOpenApiKeySettings && (
+      <div>
+        <button
+          type="button"
+          onClick={onOpenApiKeySettings}
+          className="cursor-pointer bg-transparent p-0 text-[11px] font-medium text-[#B86B35] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E29F6E]/50 dark:text-[#E29F6E]"
         >
-          {unusableCaptionKeys.map((key) => (
-            <p key={key.provider} className="m-0 text-[11px] leading-4 text-[#141418] dark:text-[#F4EFE9]">
-              <span className="font-medium">Your {key.shortLabel} key can&apos;t be used:</span> {key.reason}
-            </p>
-          ))}
-          {onOpenApiKeySettings && (
-            <div>
-              <button
-                type="button"
-                onClick={onOpenApiKeySettings}
-                className="cursor-pointer bg-transparent p-0 text-[11px] font-medium text-[#B86B35] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E29F6E]/50 dark:text-[#E29F6E]"
-              >
-                Fix in Settings
-              </button>
-            </div>
-          )}
-        </div>
-      ) : null;
+          {hasUnusableKey ? "Fix in Settings" : "Add API key in Settings"}
+        </button>
+      </div>
+    );
+    const captionKeyWarning = hasUnusableKey && (
+      <div
+        role="status"
+        className="flex flex-col gap-1 border-l-2 border-[#B86B35] pl-2.5 dark:border-[#E29F6E]"
+      >
+        {unusableCaptionKeys.map((key) => (
+          <p key={key.provider} className="m-0 text-[11px] leading-4 text-[#141418] dark:text-[#F4EFE9]">
+            <span className="font-medium">Your {key.shortLabel} key can&apos;t be used:</span> {key.reason}
+          </p>
+        ))}
+        {settingsLink}
+      </div>
+    );
 
     return (
       <section
@@ -525,22 +526,12 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
                         </span>
                       </div>
                       <p className="m-0 text-[11px] leading-4 text-[#6B6760] dark:text-[#98959E]">
-                        {captionKeyWarning
+                        {hasUnusableKey
                           ? "Using built-in visual search (free, 0 AI calls) until a key works again."
                           : "Using built-in visual search (free, 0 AI calls). Add an xAI, OpenAI, or Anthropic key in Settings for AI scene captions."}
                       </p>
                       {captionKeyWarning}
-                      {!captionKeyWarning && onOpenApiKeySettings && (
-                        <div>
-                          <button
-                            type="button"
-                            onClick={onOpenApiKeySettings}
-                            className="cursor-pointer bg-transparent p-0 text-[11px] font-medium text-[#B86B35] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E29F6E]/50 dark:text-[#E29F6E]"
-                          >
-                            Add API key in Settings
-                          </button>
-                        </div>
-                      )}
+                      {!hasUnusableKey && settingsLink}
                     </div>
                   ) : (
                     <div className="flex flex-col gap-1.5">

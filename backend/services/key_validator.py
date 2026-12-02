@@ -1,60 +1,32 @@
 import os
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 import httpx
 from services.supabase_service import SupabaseService
-from services.provider_http import is_credit_exhausted, provider_error_detail
+from services.provider_http import is_out_of_credits, provider_error_detail
 
 
 PENDING_KEY_STALE_SECONDS = 600
 
 
-class KeyCheck(tuple):
-    """(is_valid, error) that also says whether the answer is safe to store.
-
-    A rate limit, outage or timeout is not evidence about the key, so a stored
-    is_valid must only change on a definitive result.
-    """
-
-    definitive: bool
-
-    def __new__(cls, valid: bool, error: Optional[str] = None, definitive: bool = True):
-        check = super().__new__(cls, (valid, error))
-        check.definitive = definitive
-        return check
-
-    @property
-    def valid(self) -> bool:
-        return self[0]
-
-    @property
-    def error(self) -> Optional[str]:
-        return self[1]
+@dataclass(frozen=True)
+class KeyCheck:
+    valid: bool
+    error: Optional[str] = None
+    definitive: bool = True
 
 
 def _transient(error: str) -> KeyCheck:
     return KeyCheck(False, error, definitive=False)
 
 
-def _out_of_credits(response: httpx.Response) -> bool:
-    if response.status_code == 402:
-        return True
-    if response.status_code not in (400, 403, 429):
-        return False
-    detail = provider_error_detail(response)
-    # OpenAI's message ("exceeded your current quota") has no credit marker; its code does.
-    return (
-        is_credit_exhausted(detail)
-        or is_credit_exhausted(response.text[:300])
-        or "current quota" in detail.lower()
-    )
-
-
-def _from_status(response: httpx.Response, name: str) -> KeyCheck:
-    """Shared reading of a non-200 provider answer."""
+def _from_status(response: httpx.Response, name: str, authenticated: tuple[int, ...] = ()) -> KeyCheck:
     status = response.status_code
-    if _out_of_credits(response):
+    if is_out_of_credits(response):
         return KeyCheck(False, f"{name} account is out of credits or over its billing quota")
+    if status in authenticated:
+        return KeyCheck(True)
     if status == 401:
         return KeyCheck(False, "Invalid API key")
     if status == 403:
@@ -109,8 +81,7 @@ async def test_provider_key(provider: str, api_key: str) -> KeyCheck:
         api_key: Plain text API key to test
 
     Returns:
-        KeyCheck: unpacks as (is_valid, error_message); .definitive is False for
-        rate limits, outages and timeouts
+        KeyCheck; .definitive is False for rate limits, outages and timeouts
     """
     try:
         # Set a reasonable timeout for validation requests
@@ -172,7 +143,7 @@ async def _test_xai(api_key: str, timeout: httpx.Timeout) -> KeyCheck:
         if response.status_code == 200:
             return KeyCheck(True)
         # xAI answers 403 for exhausted credits too, so only a non-credit 403 is a refusal.
-        if response.status_code == 403 and not _out_of_credits(response):
+        if response.status_code == 403 and not is_out_of_credits(response):
             return KeyCheck(False, f"xAI refused the key: {provider_error_detail(response)}")
         return _from_status(response, "xAI")
     except Exception as e:
@@ -180,9 +151,7 @@ async def _test_xai(api_key: str, timeout: httpx.Timeout) -> KeyCheck:
 
 
 async def _test_openai(api_key: str, timeout: httpx.Timeout) -> KeyCheck:
-    """Test OpenAI API key with a tiny generation.
-
-    Listing models answers 200 for an account with no balance; only a generation
+    """Listing models answers 200 for an account with no balance; only a generation
     surfaces insufficient_quota.
     """
     try:
@@ -203,21 +172,13 @@ async def _test_openai(api_key: str, timeout: httpx.Timeout) -> KeyCheck:
 
         if response.status_code == 200:
             return KeyCheck(True)
-        # Anything short of 401 or a quota error means the key authenticated: a refused
-        # parameter (400), no access to this test model (403/404) or a rate limit (429)
-        # must not block saving a funded key that chat or captions can still use.
-        if response.status_code in (400, 403, 404, 429) and not _out_of_credits(response):
-            return KeyCheck(True)
-        return _from_status(response, "OpenAI")
+        return _from_status(response, "OpenAI", authenticated=(400, 403, 404, 429))
     except Exception as e:
         return _from_exception(e, "OpenAI")
 
 
 async def _test_anthropic(api_key: str, timeout: httpx.Timeout) -> KeyCheck:
-    """Test Anthropic API key with a one-token message.
-
-    A 400 or 429 still proves the key authenticated, unless it is the credit-balance error.
-    """
+    """A 400 or 429 still proves the key authenticated, unless it is the credit-balance error."""
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
@@ -236,9 +197,7 @@ async def _test_anthropic(api_key: str, timeout: httpx.Timeout) -> KeyCheck:
 
         if response.status_code == 200:
             return KeyCheck(True)
-        if response.status_code in (400, 429) and not _out_of_credits(response):
-            return KeyCheck(True)
-        return _from_status(response, "Anthropic")
+        return _from_status(response, "Anthropic", authenticated=(400, 429))
     except Exception as e:
         return _from_exception(e, "Anthropic")
 

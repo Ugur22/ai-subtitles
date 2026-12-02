@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { APIKey } from "../../../services/keys";
 import { estimateCaptionUsage, findUnusableCaptionKeys, isVideoFileForCaptioning } from "./captionEstimate";
 
 describe("isVideoFileForCaptioning", () => {
@@ -66,7 +67,7 @@ describe("estimateCaptionUsage", () => {
 
 describe("findUnusableCaptionKeys", () => {
   it("lists refused caption keys in provider order with their reason, ignoring valid, pending and chat-only keys", () => {
-    const keys = [
+    const keys: Pick<APIKey, "provider" | "is_valid" | "validation_error">[] = [
       { provider: "anthropic", is_valid: false, validation_error: null },
       { provider: "xai", is_valid: false, validation_error: "Out of credits or over the billing quota." },
       { provider: "openai", is_valid: true, validation_error: null },

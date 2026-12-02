@@ -81,9 +81,7 @@ export const APIKeysTab: React.FC = () => {
               savedKey={savedKey}
               onSave={(key) => addKey(provider.id, key)}
               onDelete={() => deleteKey(provider.id)}
-              onRetest={async () => {
-                await testKey(provider.id);
-              }}
+              onRetest={() => testKey(provider.id)}
               isLoading={isLoading}
             />
           );
