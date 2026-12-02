@@ -4,11 +4,11 @@ AI video transcription with speaker diarization, translation, and RAG-powered ch
 
 <img width="1056" alt="AI Subs upload screen" src="docs/images/app-screenshot.png" />
 
-**How changes are made.** Claude Code agents build features in a container with no production credentials. The risk tier, computed from the diff, decides which reviews are required, and only the owner can merge, apply migrations or deploy. The rules are in [CLAUDE.md](CLAUDE.md).
+**How changes are made.** Claude Code agents build features in a container with no production credentials, up to three in parallel, launched and monitored from [Herdr](https://herdr.dev). The risk tier, computed from the diff, decides which reviews are required, and only the owner can merge, apply migrations or deploy. The rules are in [CLAUDE.md](CLAUDE.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-workflow-dark.png">
-  <img src="docs/images/agent-workflow.png" alt="Agent workflow: Claude Code builds and checks a change in the agent container, with advisor and reviewer reviews as the risk tier requires, then opens a pull request. CI and the policy check run on GitHub; only the owner merges and deploys to Cloud Run and Netlify.">
+  <img src="docs/images/agent-workflow.png" alt="Agent workflow: you hand a task to Herdr, which launches Claude Code in one of up to three parallel agent containers (bin/agent --slot a, b or c). Claude Code builds and checks a change in its container, with advisor and reviewer reviews as the risk tier requires, then opens a pull request. CI and the policy check run on GitHub; only the owner merges and deploys to Cloud Run and Netlify.">
 </picture>
 
 ## Features
