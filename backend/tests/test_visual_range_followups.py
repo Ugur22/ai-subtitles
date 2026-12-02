@@ -37,6 +37,7 @@ PRIOR = [(150.0, 168.0)]
     "What happens then?",
     "Is there a cup on the table there?",
     "What was he doing there?",
+    "What else is on the table in the background?",
 ])
 def test_scene_followups_reuse_prior_ranges(question):
     assert _active_visual_ranges(question, HISTORY, PRIOR) == PRIOR
@@ -54,6 +55,10 @@ def test_scene_followups_reuse_prior_ranges(question):
     # Asks to leave the scene.
     ("Is that table anywhere else in the video?", HISTORY, PRIOR),
     ("Does the cup appear there or elsewhere?", HISTORY, PRIOR),
+    ("Where else is the table in that scene shown?", HISTORY, PRIOR),
+    # "then" as a conjunction, not "what happened then".
+    ("If so, then how many people appear overall?", HISTORY, PRIOR),
+    ("And then who is the host?", HISTORY, PRIOR),
     # Names its own time range, which wins.
     ("What is in the background there at 10:00?", HISTORY, PRIOR),
     # Nothing to carry forward.
@@ -71,8 +76,9 @@ def test_active_ranges_are_deduplicated():
 
 
 def test_chat_request_accepts_valid_prior_ranges():
-    req = ChatRequest(question="q", video_hash=HASH, prior_visual_ranges=[[150, 168], [0, 600]])
-    assert req.prior_visual_ranges == [(150.0, 168.0), (0.0, 600.0)]
+    # The boundaries the frontend's parseVisualRanges also accepts: a 600 s span and start == end.
+    req = ChatRequest(question="q", video_hash=HASH, prior_visual_ranges=[[150, 168], [0, 600], [5, 5], [600, 1200]])
+    assert req.prior_visual_ranges == [(150.0, 168.0), (0.0, 600.0), (5.0, 5.0), (600.0, 1200.0)]
 
 
 @pytest.mark.parametrize("ranges", [

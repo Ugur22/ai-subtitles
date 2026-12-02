@@ -1,6 +1,7 @@
 """Question normalisation, visual-term matching and follow-up resolution."""
 import re
 from typing import List, Optional
+from models.chat import MAX_PRIOR_VISUAL_RANGES
 from services.chat.context import _chat_user_id, _hash_resources_allowed, get_transcription_from_any_source
 
 
@@ -223,19 +224,16 @@ def _resolve_contextual_visual_question(
 # Existential "there" ("is there a car?", "there was a fight") is not a reference.
 _SCENE_REFERENCE = re.compile(
     r"(?<!\bis )(?<!\bare )(?<!\bwas )(?<!\bwere )\bthere\b(?!\s+(?:is|are|was|were|be)\b)(?!['’]s)"
-    r"|\b(then|at that point|in the background|in the foreground|in that frame"
+    r"|\b((?:happen\w*|doing|do|did) then|at that (?:point|time)|in the background|in the foreground|in that frame"
     r"|(?:that|this|the same|same) (?:scene|moment|shot|frame|part|clip|point|time|room|place|table|wall))\b",
     re.IGNORECASE,
 )
 # Wording that asks to leave the scene ("anywhere else", "the whole video").
 _SCENE_ESCAPE = re.compile(
-    r"\b(else(?:where)?|anywhere|other (?:scenes?|parts?|times?)|whole (?:video|movie|film)"
+    r"\b(elsewhere|anywhere|(?:where|anything|anyone|somewhere|who) else|other (?:scenes?|parts?|times?)|whole (?:video|movie|film)"
     r"|entire (?:video|movie|film)|throughout|again later|ever)\b",
     re.IGNORECASE,
 )
-MAX_PRIOR_VISUAL_RANGES = 4
-
-
 def _active_visual_ranges(
     question: str,
     conversation_history: Optional[list],
