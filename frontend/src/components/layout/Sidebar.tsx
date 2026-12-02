@@ -159,7 +159,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const renderContent = (compact: boolean, isMobileDrawer: boolean) => (
-    <div className="flex h-full flex-col overflow-hidden bg-[#EBE7E0]/80 backdrop-blur-xl text-[#141418] dark:bg-[#0D0D11]/82 dark:text-[#F4EFE9]">
+    <div className="flex h-full flex-col overflow-hidden bg-[#EBE7E0]/80 backdrop-blur-xl text-[#141418] dark:bg-[#0D0D11]/[0.82] dark:text-[#F4EFE9]">
       <div className="flex h-16 shrink-0 items-center pl-5 pr-3 border-b border-black/[0.06] dark:border-white/[0.06]">
         <Link
           to="/"
