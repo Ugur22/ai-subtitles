@@ -109,6 +109,28 @@ describe("useJobTracker.deleteJob", () => {
     expect(result.current.jobs.map((j) => j.job_id)).toEqual(["job-kept", "job-doomed"]);
     expect(JSON.parse(localStorage.getItem("ai-subs-jobs") ?? "[]")).toEqual([{ job_id: "job-doomed" }]);
   });
+
+  it("puts the job back in the cached list when the delete fails, so a reload still shows it", async () => {
+    const request = deferred();
+    vi.mocked(deleteJobPermanent).mockReturnValue(request.promise);
+    const { result, unmount } = await renderTracker();
+
+    let deletion!: Promise<void>;
+    act(() => {
+      deletion = result.current.deleteJob(result.current.jobs[1]);
+    });
+    // The refetch after the failure hasn't landed when the page reloads.
+    vi.mocked(getJobs).mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      request.reject(new Error("network"));
+      await deletion.catch(() => {});
+    });
+    expect(getJobs).toHaveBeenCalledTimes(2);
+
+    unmount();
+    const reloaded = renderHook(() => useJobTracker());
+    expect(reloaded.result.current.jobs.map((j) => j.job_id)).toEqual(["job-kept", "job-doomed"]);
+  });
 });
 
 describe("useJobTracker cache", () => {

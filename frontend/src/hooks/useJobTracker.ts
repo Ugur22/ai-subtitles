@@ -45,15 +45,30 @@ const readCachedFirstPage = (): Job[] => {
 };
 
 // Drop a job from the cached first page, so a reload during its DELETE request
-// doesn't draw it again until the fresh list arrives.
-const dropFromCache = (jobId: string) => {
+// doesn't draw it again until the fresh list arrives. Returns a function that
+// puts it back at the same position, for when the delete fails.
+const dropFromCache = (jobId: string): (() => void) => {
+  const noop = () => {};
   try {
     const cached: unknown = JSON.parse(localStorage.getItem(JOBS_CACHE_KEY) ?? '[]');
-    if (!Array.isArray(cached)) return;
-    const kept = (cached as Job[]).filter(j => j.job_id !== jobId);
-    if (kept.length !== cached.length) localStorage.setItem(JOBS_CACHE_KEY, JSON.stringify(kept));
+    if (!Array.isArray(cached)) return noop;
+    const index = (cached as Job[]).findIndex(j => j.job_id === jobId);
+    if (index === -1) return noop;
+    const [entry] = cached.splice(index, 1);
+    localStorage.setItem(JOBS_CACHE_KEY, JSON.stringify(cached));
+    return () => {
+      try {
+        const now: unknown = JSON.parse(localStorage.getItem(JOBS_CACHE_KEY) ?? '[]');
+        if (!Array.isArray(now) || (now as Job[]).some(j => j.job_id === jobId)) return;
+        now.splice(Math.min(index, now.length), 0, entry);
+        localStorage.setItem(JOBS_CACHE_KEY, JSON.stringify(now));
+      } catch {
+        // Unreadable or unavailable storage: the next successful fetch rewrites the cache.
+      }
+    };
   } catch {
     // Unreadable or unavailable storage: the next successful fetch rewrites the cache.
+    return noop;
   }
 };
 
@@ -260,15 +275,19 @@ export const useJobTracker = () => {
   const deleteJob = useCallback(async (job: Job) => {
     setHiddenIds(prev => new Set(prev).add(job.job_id));
     // The request can run for a minute; a reload meanwhile starts from the cache.
-    dropFromCache(job.job_id);
+    const restoreCache = dropFromCache(job.job_id);
     try {
       await deleteJobPermanent(job.job_id, job.access_token);
     } catch (error) {
+      // Put the job back in the cache too, so a reload before the refetch
+      // lands still shows it; the refetch then settles what the server has.
+      restoreCache();
       setHiddenIds(prev => {
         const next = new Set(prev);
         next.delete(job.job_id);
         return next;
       });
+      fetchJobs();
       throw error;
     }
     // The id stays hidden on success: the refetch is async, and un-hiding
