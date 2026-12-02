@@ -33,6 +33,7 @@ vi.mock("../../../hooks/useJobs", () => ({
   useJobs: () => ({ setActiveJobCount: () => {}, showJobPanel: false, setShowJobPanel: () => {} }),
 }));
 vi.mock("../../../hooks/useAuth", () => ({ useAuth: () => ({ user: { is_admin: false } }) }));
+vi.mock("../../../hooks/useAPIKeys", () => ({ useAPIKeys: () => ({ keys: [], isLoading: false }) }));
 vi.mock("../../../hooks/useFileUpload", () => ({
   useFileUpload: () => ({
     file: new File(["data"], "talk.mp4"),
@@ -69,12 +70,14 @@ vi.mock("./hooks/useTranscriptPlayback", () => ({
 type UploadZoneStubProps = {
   children: ReactNode;
   onModelChange: (model: WhisperModelChoice) => void;
+  onCaptionFramesChange?: (enabled: boolean) => void;
   handleStartTranscriptionClick: () => void;
 };
 vi.mock("./UploadZone", () => ({
-  UploadZone: ({ children, onModelChange, handleStartTranscriptionClick }: UploadZoneStubProps) => (
+  UploadZone: ({ children, onModelChange, onCaptionFramesChange, handleStartTranscriptionClick }: UploadZoneStubProps) => (
     <div>
       <button onClick={() => onModelChange("turbo")}>pick turbo</button>
+      <button onClick={() => onCaptionFramesChange?.(false)}>disable captions</button>
       <button onClick={handleStartTranscriptionClick}>start</button>
       {children}
     </div>
@@ -121,7 +124,21 @@ describe("TranscriptionUpload", () => {
     expect(h.submit).toHaveBeenCalledTimes(1);
     expect(h.submit).toHaveBeenCalledWith(
       expect.objectContaining({ name: "talk.mp4" }),
-      expect.objectContaining({ model: "turbo", durationSeconds: 60 }),
+      expect.objectContaining({ model: "turbo", durationSeconds: 60, captionFrames: true }),
+    );
+  });
+
+  it("passes captionFrames=false to submit when the user disables xAI scene captions", async () => {
+    render(<TranscriptionUpload />);
+
+    fireEvent.click(screen.getByRole("button", { name: "disable captions" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "start" }));
+    });
+
+    expect(h.submit).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "talk.mp4" }),
+      expect.objectContaining({ captionFrames: false }),
     );
   });
 

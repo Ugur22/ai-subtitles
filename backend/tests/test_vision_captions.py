@@ -513,3 +513,106 @@ def test_grok_caption_image_sets_abort_reason_on_403(monkeypatch, tmp_path):
     monkeypatch.setattr(llm_providers.httpx, "AsyncClient", make_client(500))
     assert asyncio.run(provider_500.caption_image(str(img))) is None
     assert provider_500.caption_abort_reason is None
+
+
+def test_job_submit_request_caption_frames_defaults_true_and_accepts_false():
+    from routers.jobs import JobSubmitRequest
+
+    base = dict(filename="a.mp4", gcs_path="uploads/u/a.mp4", file_size_bytes=1, video_hash="0" * 64)
+    assert JobSubmitRequest(**base).caption_frames is True
+    assert JobSubmitRequest(**base, caption_frames=False).caption_frames is False
+
+
+def test_worker_caption_job_frames_skips_when_disabled_or_missing_user_key(monkeypatch):
+    from services import background_worker as worker
+    from services.chat import providers
+
+    key_lookups = []
+    caption_calls = []
+
+    async def fake_key(user_id, provider_name):
+        key_lookups.append((user_id, provider_name))
+        return "user-xai-key"
+
+    async def fake_caption(video_hash, user_id, **kwargs):
+        caption_calls.append((video_hash, user_id, kwargs))
+        return image_module.CaptionRun(claimed=2, attempted=2, stored=2)
+
+    monkeypatch.setattr(worker.settings, "ENABLE_VISION_CAPTIONS", True)
+    monkeypatch.setattr(providers, "_get_saved_provider_key", fake_key)
+    monkeypatch.setattr(image_module.image_embedding_service, "caption_video_images", fake_caption)
+    monkeypatch.setattr(worker, "_check_cancelled", lambda _job_id: None)
+    monkeypatch.setattr(worker.JobQueueService, "update_progress", lambda *a, **kw: None)
+
+    assert asyncio.run(worker._caption_job_frames("job-1", "vh-1", "alice", [], False)) is None
+    assert key_lookups == [] and caption_calls == []
+
+    async def no_key(_user_id, _provider):
+        return None
+
+    monkeypatch.setattr(providers, "_get_saved_provider_key", no_key)
+    assert asyncio.run(worker._caption_job_frames("job-1", "vh-1", "alice", [], True)) is None
+    assert caption_calls == []
+
+    monkeypatch.setattr(providers, "_get_saved_provider_key", fake_key)
+    run = asyncio.run(worker._caption_job_frames("job-1", "vh-1", "alice", [], True))
+    assert run.stored == 2
+    assert len(caption_calls) == 1
+    assert caption_calls[0][2]["api_key"] == "user-xai-key"
+    assert caption_calls[0][2]["require_user_key"] is True
+
+
+def test_transcription_repository_get_job_selects_params():
+    from services.transcription_repository import TranscriptionRepository
+
+    selected = []
+
+    class FakeQuery:
+        def select(self, fields):
+            selected.append(fields)
+            return self
+
+        def eq(self, *_args):
+            return self
+
+        def order(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, *_args):
+            return self
+
+        def execute(self):
+            return SimpleNamespace(data=[{"id": "j1", "params": {"caption_frames": False}}])
+
+    repo = TranscriptionRepository(
+        client_factory=lambda: SimpleNamespace(table=lambda _name: FakeQuery())
+    )
+    job = repo.get_job("same-hash", "alice")
+    assert "params" in selected[0].split(",")
+    assert job["params"] == {"caption_frames": False}
+
+
+def test_cron_backfill_skips_opted_out_job_but_captions_other_owners_same_video(backfill, monkeypatch):
+    from services import transcription_repository
+
+    backfill.candidates = [("alice", "same-hash"), ("bob", "same-hash")]
+    backfill.keys = {"alice": "alice-key", "bob": "bob-key"}
+    backfill.claimed = 1
+
+    def get_job_by_owner(_video, owner):
+        return {
+            "id": f"{owner}-job",
+            "gcs_path": f"uploads/{owner}/movie.mp4",
+            "params": {"caption_frames": owner != "alice"},
+        }
+
+    monkeypatch.setattr(transcription_repository.transcription_repository, "get_job", get_job_by_owner)
+
+    response = backfill.call()
+    assert [(v, o) for v, o, _kw in backfill.captured] == [("same-hash", "bob")]
+    assert response.skipped == 1 and response.processed_videos == 1
+
+    backfill.captured.clear()
+    targeted = backfill.call(video_hash="same-hash", user_id="alice", dense=False)
+    assert [(v, o) for v, o, _kw in backfill.captured] == [("same-hash", "alice")]
+    assert targeted.processed_videos == 1

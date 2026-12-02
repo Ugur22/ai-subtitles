@@ -326,6 +326,7 @@ export interface BackgroundJobOptions {
   language?: string;
   forceLanguage?: boolean;
   model?: WhisperModelChoice;
+  captionFrames?: boolean;
   numSpeakers?: number;
   minSpeakers?: number;
   maxSpeakers?: number;
@@ -346,7 +347,7 @@ export interface BackgroundJobOptions {
 export const submitBackgroundJob = async (
   options: BackgroundJobOptions
 ): Promise<JobSubmitResponse> => {
-  const { file, durationSeconds, language, forceLanguage = false, model, numSpeakers, minSpeakers, maxSpeakers, onProgress } = options;
+  const { file, durationSeconds, language, forceLanguage = false, model, captionFrames = true, numSpeakers, minSpeakers, maxSpeakers, onProgress } = options;
 
   const report = (stage: SubmissionStage, progress: number, message: string) => {
     if (onProgress) {
@@ -390,6 +391,7 @@ export const submitBackgroundJob = async (
     language,
     force_language: forceLanguage,
     model,
+    caption_frames: captionFrames,
     num_speakers: numSpeakers,
     min_speakers: minSpeakers,
     max_speakers: maxSpeakers,

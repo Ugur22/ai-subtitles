@@ -59,6 +59,7 @@ class JobSubmitRequest(BaseModel):
     language: Optional[str] = None
     force_language: bool = False
     model: Literal[tuple(WHISPER_MODEL_CHOICES)] = DEFAULT_WHISPER_MODEL_CHOICE
+    caption_frames: bool = True
 
 
 class JobSubmitResponse(BaseModel):
@@ -366,6 +367,7 @@ async def submit_job(
             language=job_request.language,
             force_language=job_request.force_language,
             model=job_request.model,
+            caption_frames=job_request.caption_frames,
         )
 
         # If not cached, trigger the Cloud Run Job worker (runs to completion outside the Service).
@@ -1260,6 +1262,9 @@ async def backfill_captions(
             try:
                 job = await _run_in_executor(transcription_repository.get_job, vh, owner_id)
                 if not job:
+                    stats["skipped"] += 1
+                    continue
+                if not video_hash and (job.get("params") or {}).get("caption_frames") is False:
                     stats["skipped"] += 1
                     continue
                 storage = get_media_storage()

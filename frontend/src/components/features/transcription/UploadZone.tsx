@@ -5,6 +5,11 @@ import { HelperModal } from "./HelperModal";
 import { formatFileSize } from "../../../utils/file";
 import { secondsToTimeString } from "../../../utils/time";
 import type { WhisperModelChoice } from "../../../types/job";
+import {
+  estimateCaptionUsage,
+  isVideoFileForCaptioning,
+  MAX_WORKER_CAPTION_FRAMES,
+} from "./captionEstimate";
 
 interface SelectOption<T extends string = string> {
   value: T;
@@ -90,6 +95,9 @@ interface UploadZoneProps {
   maxFreeMinutes?: number;
   selectedFileDuration?: number | null;
   durationLimitError?: string | null;
+  captionFrames?: boolean;
+  onCaptionFramesChange?: (enabled: boolean) => void;
+  xaiKeyStatus?: "loading" | "valid" | "missing";
   onResetFile?: () => void;
   children: React.ReactNode;
 }
@@ -187,6 +195,9 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
     maxFreeMinutes = 30,
     selectedFileDuration = null,
     durationLimitError = null,
+    captionFrames = true,
+    onCaptionFramesChange,
+    xaiKeyStatus = "loading",
     onResetFile,
     children,
   }) => {
@@ -219,6 +230,21 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
       selectedModel === "turbo"
         ? "Runs in the background — you can close this tab. Faster mode typically finishes in a few minutes."
         : "Runs in the background — you can close this tab. Best accuracy takes ~5–30 min depending on file length.";
+
+    const showCaptionOption = isVideoFileForCaptioning(file);
+    const captionEstimate = estimateCaptionUsage(selectedFileDuration);
+    const captionCallPhrase =
+      captionEstimate.isUpperBound || captionEstimate.exceedsUploadPass
+        ? `up to ${captionEstimate.uploadCalls} vision calls`
+        : `~${captionEstimate.uploadCalls} vision calls`;
+    const captionBackfillSuffix = captionEstimate.exceedsUploadPass
+      ? " during upload, plus any background backfill if enabled"
+      : " during upload";
+    const captionHint = !captionFrames
+      ? "Skipped — 0 xAI calls. Visual search still runs locally using CLIP."
+      : xaiKeyStatus === "missing"
+        ? `Requires a valid xAI key in Settings. Uses ${captionEstimate.model} (up to ${MAX_WORKER_CAPTION_FRAMES} calls, ${captionEstimate.costRangeLabel} on upload, plus any background backfill). Without one, visual search uses local CLIP.`
+        : `${xaiKeyStatus === "valid" ? "Uses your xAI key" : "Uses your saved xAI key"} (${captionEstimate.model}): ${captionCallPhrase} (est. ${captionEstimate.costRangeLabel}${captionBackfillSuffix}).`;
 
     return (
       <section
@@ -425,6 +451,32 @@ export const UploadZone: React.FC<UploadZoneProps> = React.memo(
                   options={modelOptions}
                   disabled={isTranscribing}
                 />
+                {showCaptionOption && (
+                  <label
+                    htmlFor="caption-frames-toggle"
+                    className={[
+                      "flex items-start gap-2.5 rounded-md border border-black/[0.09] bg-[#F7F5F0]/70 px-3.5 py-2.5 transition-colors dark:border-white/[0.1] dark:bg-[#1B1B22]/75",
+                      isTranscribing ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:border-[#B86B35]/40 dark:hover:border-[#E29F6E]/40",
+                    ].join(" ")}
+                  >
+                    <input
+                      id="caption-frames-toggle"
+                      type="checkbox"
+                      checked={captionFrames}
+                      onChange={(e) => onCaptionFramesChange?.(e.target.checked)}
+                      disabled={isTranscribing}
+                      className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[#B86B35] dark:accent-[#E29F6E]"
+                    />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-xs font-medium text-[#141418] dark:text-[#F4EFE9]">
+                        AI scene captions (xAI)
+                      </span>
+                      <span className="text-[11px] leading-4 text-[#6B6760] dark:text-[#98959E]">
+                        {captionHint}
+                      </span>
+                    </span>
+                  </label>
+                )}
               </div>
 
               {file && !isTranscribing && !durationLimitError && (

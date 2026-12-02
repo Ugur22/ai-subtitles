@@ -11,6 +11,7 @@ interface ProviderCardProps {
     id: LLMProvider;
     name: string;
     placeholder: string;
+    description?: string;
   };
   savedKey?: APIKey;
   onSave: (key: string) => Promise<void>;
@@ -67,6 +68,12 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
         <h3 className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>{provider.name}</h3>
         {savedKey && <KeyStatusIndicator status={savedKey.is_valid} />}
       </div>
+
+      {provider.description && (
+        <p className="text-xs mb-2.5" style={{ color: 'var(--text-secondary)' }}>
+          {provider.description}
+        </p>
+      )}
 
       {savedKey ? (
         <div>

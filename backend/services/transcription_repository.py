@@ -11,7 +11,7 @@ class TranscriptionRepository:
 
     _JOB_FIELDS = (
         "id,user_id,status,filename,gcs_path,video_hash,"
-        "result_json,result_srt,result_vtt,created_at"
+        "params,result_json,result_srt,result_vtt,created_at"
     )
 
     def __init__(self, client_factory: Callable[[], Any] = supabase):

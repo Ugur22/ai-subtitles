@@ -819,6 +819,42 @@
         "test_json_endpoint_searches_only_the_authenticated_callers_library"
       ],
       "why": "a workspace request must never authorize or read the video_hash in its body"
+    },
+    {
+      "id": "caption-backfill-ignores-opted-out-job",
+      "file": "backend/routers/jobs.py",
+      "find": "                if not video_hash and (job.get(\"params\") or {}).get(\"caption_frames\") is False:\n                    stats[\"skipped\"] += 1\n                    continue\n",
+      "replace": "",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_vision_captions.py",
+        "-k",
+        "test_cron_backfill_skips_opted_out_job_but_captions_other_owners_same_video"
+      ],
+      "why": "background caption backfill must respect the owner's upload-time caption opt-out"
+    },
+    {
+      "id": "caption-worker-ignores-opt-out",
+      "file": "backend/services/background_worker.py",
+      "find": "    if not caption_frames:\n        print(\"[Worker] Skipping vision captioning (disabled for this job)\")\n        return None\n",
+      "replace": "",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_vision_captions.py",
+        "-k",
+        "test_worker_caption_job_frames_skips_when_disabled_or_missing_user_key"
+      ],
+      "why": "the upload worker must skip xAI frame captioning when caption_frames is disabled for the job"
     }
   ]
 }

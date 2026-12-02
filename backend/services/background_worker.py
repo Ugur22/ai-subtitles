@@ -190,6 +190,53 @@ def _check_cancelled(job_id: str) -> None:
         )
 
 
+async def _caption_job_frames(
+    job_id: str,
+    video_hash: str,
+    user_id: str,
+    caption_segments: list,
+    caption_frames: bool,
+) -> Optional[object]:
+    if not settings.ENABLE_VISION_CAPTIONS:
+        return None
+    if not caption_frames:
+        print("[Worker] Skipping vision captioning (disabled for this job)")
+        return None
+
+    api_key = None
+    try:
+        from services.chat.providers import _get_saved_provider_key
+        api_key = await _get_saved_provider_key(user_id, "xai")
+    except Exception:
+        pass
+    if not api_key:
+        print("[Worker] Skipping vision captioning (no saved xAI key for user)")
+        return None
+
+    from services.image_embedding_service import image_embedding_service
+
+    def caption_progress(done, total):
+        _check_cancelled(job_id)
+        JobQueueService.update_progress(
+            job_id, 81, "captioning", f"Captioning frames... {done}/{total}"
+        )
+
+    captioned = await image_embedding_service.caption_video_images(
+        video_hash,
+        user_id,
+        segments=caption_segments,
+        api_key=api_key,
+        progress_cb=caption_progress,
+        max_frames=settings.CAPTION_WORKER_MAX_FRAMES,
+        require_user_key=True,
+    )
+    print(
+        f"[Worker] Captioned {captioned.stored}/{captioned.claimed} frames "
+        "for visual search; the backfill cron captions the rest"
+    )
+    return captioned
+
+
 class HeartbeatThread(threading.Thread):
     """
     Independent heartbeat thread that runs outside the asyncio event loop.
@@ -486,7 +533,7 @@ class BackgroundWorker:
             user_id = job.get("user_id")  # For RLS policy compliance
             if not user_id:
                 raise RuntimeError("Job has no owner; refusing unscoped processing")
-            params = job.get("params", {})
+            params = job.get("params") or {}
 
             speaker_bounds = {
                 name: params.get(name) for name in ("num_speakers", "min_speakers", "max_speakers")
@@ -494,6 +541,7 @@ class BackgroundWorker:
             language = params.get("language")
             force_language = params.get("force_language", False)
             model_name = resolve_whisper_model(params.get("model"))
+            caption_frames = params.get("caption_frames", True) is not False
 
             print(f"[Worker] Processing job {job_id}: {filename} ({file_size_bytes / (1024*1024):.1f} MB)")
 
@@ -999,29 +1047,9 @@ class BackgroundWorker:
                                     collect_segments=caption_segments,
                                 )
                                 print(f"[Worker] Successfully indexed {indexed_count} images for visual search")
-                                if settings.ENABLE_VISION_CAPTIONS:
-                                    api_key = None
-                                    try:
-                                        from services.chat.providers import _get_saved_provider_key
-                                        api_key = await _get_saved_provider_key(user_id, "xai")
-                                    except Exception:
-                                        pass
-
-                                    def caption_progress(done, total):
-                                        _check_cancelled(job_id)
-                                        JobQueueService.update_progress(
-                                            job_id, 81, "captioning", f"Captioning frames... {done}/{total}"
-                                        )
-
-                                    captioned = await image_embedding_service.caption_video_images(
-                                        video_hash, user_id, segments=caption_segments,
-                                        api_key=api_key, progress_cb=caption_progress,
-                                        max_frames=settings.CAPTION_WORKER_MAX_FRAMES,
-                                    )
-                                    print(
-                                        f"[Worker] Captioned {captioned.stored}/{captioned.claimed} frames "
-                                        "for visual search; the backfill cron captions the rest"
-                                    )
+                                await _caption_job_frames(
+                                    job_id, video_hash, user_id, caption_segments, caption_frames
+                                )
                             except JobCancelled:
                                 raise
                             except IncompleteIndexError as error:

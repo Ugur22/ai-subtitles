@@ -26,7 +26,19 @@ describe("submitBackgroundJob", () => {
       video_hash: "hash-1",
       language: "nl",
       model: "turbo",
+      caption_frames: true,
     });
+  });
+
+  it("forwards caption_frames: false when frame captioning is disabled", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const post = vi.spyOn(api, "post").mockResolvedValue({ data: { job_id: "job-2", access_token: "t", cached: false } });
+    const file = new File(["data"], "talk.mp4");
+
+    await submitBackgroundJob({ file, captionFrames: false });
+
+    const [, body] = post.mock.calls[0];
+    expect(body).toMatchObject({ caption_frames: false });
   });
 });
 

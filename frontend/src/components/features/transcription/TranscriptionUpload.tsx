@@ -36,7 +36,9 @@ import { useSubtitles } from "../../../hooks/useSubtitles";
 import { useBackgroundJobSubmit } from "../../../hooks/useBackgroundJobSubmit";
 import { useJobTracker } from "../../../hooks/useJobTracker";
 import { useAuth } from "../../../hooks/useAuth";
+import { useAPIKeys } from "../../../hooks/useAPIKeys";
 import { getMediaDurationSeconds } from "../../../utils/file";
+import { isVideoFileForCaptioning } from "./captionEstimate";
 import { JobPanel } from "../jobs";
 
 // Per-file video length cap for non-admin (free) users. Backend (middleware/quota.py)
@@ -94,6 +96,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
   const [chatMountedFor, setChatMountedFor] = useState<string | null>(null);
   const [selectedLanguage, setSelectedLanguage] = useState<string>("");
   const [selectedModel, setSelectedModel] = useState<WhisperModelChoice>(DEFAULT_WHISPER_MODEL);
+  const [captionFrames, setCaptionFrames] = useState(true);
   const [modalImageUrl, setModalImageUrl] = useState<string | null>(null);
   const [transcription, setTranscription] = useState<TranscriptionResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -117,6 +120,12 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
 
   // Current user (for plan/admin-aware upload limits)
   const { user } = useAuth();
+  const { keys: apiKeys, isLoading: isLoadingApiKeys } = useAPIKeys();
+  const xaiKeyStatus: "loading" | "valid" | "missing" = isLoadingApiKeys
+    ? "loading"
+    : apiKeys.some((k) => k.provider === "xai" && k.is_valid === true)
+      ? "valid"
+      : "missing";
 
   // Initialize job tracker for background processing
   const jobTracker = useJobTracker();
@@ -278,6 +287,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
         language: selectedLanguage || undefined,
         forceLanguage: true,
         model: selectedModel,
+        captionFrames: isVideoFileForCaptioning(file) ? captionFrames : false,
       });
 
       if (result) {
@@ -302,6 +312,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
     setShowTranslation(true);
     setSelectedLanguage("");
     setSelectedModel(DEFAULT_WHISPER_MODEL);
+    setCaptionFrames(true);
     setFilteredSpeaker(null);
   }, [resetJobSubmit, setVideoUrl]);
 
@@ -362,6 +373,9 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
               maxFreeMinutes={FREE_MAX_FILE_MINUTES}
               selectedFileDuration={selectedFileDuration}
               durationLimitError={durationLimitError}
+              captionFrames={captionFrames}
+              onCaptionFramesChange={setCaptionFrames}
+              xaiKeyStatus={xaiKeyStatus}
               onResetFile={handleResetSelectedFile}
             >
             <ActiveJobsSection jobs={jobTracker.jobs} onOpenJobPanel={() => setShowJobPanel(true)} />
