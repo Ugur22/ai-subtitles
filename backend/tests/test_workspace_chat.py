@@ -94,7 +94,7 @@ def env(monkeypatch):
     monkeypatch.setattr(middleware.quota, "check_can_chat", lambda _profile: None)
     monkeypatch.setattr(model_preloader, "models_ready", lambda: True)
     monkeypatch.setattr(services.usage_meter, "record_chat_message", lambda user, llm_tokens: state.metered.append(user))
-    monkeypatch.setattr(workspace, "transcript_embedding_service", service)
+    monkeypatch.setattr(workspace, "_embedding_service", lambda: service)
     monkeypatch.setattr(workspace, "_run_in_executor", run_inline)
     monkeypatch.setattr(workspace, "_get_chat_provider", provider)
     return state

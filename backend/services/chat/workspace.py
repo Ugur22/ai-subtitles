@@ -13,7 +13,6 @@ from services.chat.context import _run_in_executor
 from services.chat.pipeline import Prepared
 from services.chat.providers import _get_chat_provider
 from services.chat.query import _clean_query_for_retrieval
-from services.transcript_embedding_service import transcript_embedding_service
 
 WORKSPACE_MATCH_COUNT = 16
 WORKSPACE_PER_VIDEO_LIMIT = 4
@@ -140,20 +139,26 @@ def build_workspace_messages(
     return messages
 
 
+def _embedding_service():
+    # Imported on use: the embedding service loads sentence-transformers at import time.
+    from services.transcript_embedding_service import transcript_embedding_service
+    return transcript_embedding_service
+
+
 async def retrieve_workspace(user_id: str, question: str, n_results: int = WORKSPACE_MATCH_COUNT) -> WorkspaceRetrieved:
     """Search the caller's whole library. `user_id` must be the authenticated id."""
     if not user_id:
         return WorkspaceRetrieved(question=question, context="", sources=[])
     query = _clean_query_for_retrieval(question) or question
     hits = await _run_in_executor(
-        transcript_embedding_service.search_workspace_transcript_chunks,
+        _embedding_service().search_workspace_transcript_chunks,
         query,
         user_id,
         n_results=max(1, min(n_results, 50)),
         per_video_limit=WORKSPACE_PER_VIDEO_LIMIT,
     )
     try:
-        coverage = await _run_in_executor(transcript_embedding_service.workspace_index_coverage, user_id)
+        coverage = await _run_in_executor(_embedding_service().workspace_index_coverage, user_id)
     except Exception as e:  # coverage is advisory; never fail the answer on it
         print(f"[workspace] index coverage failed: {type(e).__name__}: {e}")
         coverage = {}
