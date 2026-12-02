@@ -48,11 +48,12 @@ const readCachedFirstPage = (): Job[] => {
 // doesn't draw it again until the fresh list arrives.
 const dropFromCache = (jobId: string) => {
   try {
-    const cached = readCachedFirstPage();
-    const kept = cached.filter(j => j.job_id !== jobId);
+    const cached: unknown = JSON.parse(localStorage.getItem(JOBS_CACHE_KEY) ?? '[]');
+    if (!Array.isArray(cached)) return;
+    const kept = (cached as Job[]).filter(j => j.job_id !== jobId);
     if (kept.length !== cached.length) localStorage.setItem(JOBS_CACHE_KEY, JSON.stringify(kept));
   } catch {
-    // Storage unavailable: the next successful fetch rewrites the cache.
+    // Unreadable or unavailable storage: the next successful fetch rewrites the cache.
   }
 };
 
