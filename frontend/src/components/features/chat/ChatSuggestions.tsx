@@ -5,6 +5,12 @@ const quickQuestions = [
   "What decisions were made?",
 ];
 
+const workspaceQuestions = [
+  "Which videos mention pricing, and what was said?",
+  "Compare what different videos say about the same topic",
+  "Where did anyone talk about deadlines or next steps?",
+];
+
 const SUGGESTION_ICONS = [
   "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z",
   "M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z",
@@ -14,9 +20,10 @@ const SUGGESTION_ICONS = [
 
 interface ChatSuggestionsProps {
   sendMessage: (question: string) => void;
+  workspace?: boolean;
 }
 
-export const ChatSuggestions: React.FC<ChatSuggestionsProps> = ({ sendMessage }) => (
+export const ChatSuggestions: React.FC<ChatSuggestionsProps> = ({ sendMessage, workspace = false }) => (
   <div className="chat-empty">
     <div className="chat-empty-intro">
       <div className="chat-empty-title">
@@ -29,14 +36,18 @@ export const ChatSuggestions: React.FC<ChatSuggestionsProps> = ({ sendMessage })
             />
           </svg>
         </span>
-        <h3>Ask this transcript</h3>
+        <h3>{workspace ? "Ask all your videos" : "Ask this transcript"}</h3>
       </div>
-      <p>Answers cite exact moments in the video — click any timestamp to jump.</p>
+      <p>
+        {workspace
+          ? "Answers cite moments across your library — click a citation to open that video at that time."
+          : "Answers cite exact moments in the video — click any timestamp to jump."}
+      </p>
     </div>
 
     <div className="sug-list">
       <div className="sug-list-label">Try asking</div>
-      {quickQuestions.map((question, index) => (
+      {(workspace ? workspaceQuestions : quickQuestions).map((question, index) => (
         <button
           key={index}
           type="button"

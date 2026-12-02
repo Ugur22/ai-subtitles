@@ -210,6 +210,15 @@ sequenceDiagram
 
 Retrieval lives in `backend/services/chat/`: `text_retrieval.py` (`_retrieve_text_context`), `visual_retrieval.py` (`_retrieve_visual_context`) and `audio_retrieval.py` (`_retrieve_audio_context`). `backend/routers/chat.py` holds the endpoints. Every search is scoped to the owner of the video.
 
+### Workspace chat (all videos)
+
+With `scope: "workspace"`, the same endpoints answer across all of the caller's indexed videos (ADR 0003, proposed). This is a separate, text-only path in `backend/services/chat/workspace.py`:
+- The owner comes only from the authenticated profile, and the branch runs before the single-video authorization.
+- `search_workspace_transcript_chunks` (migration 027) does an exact scan over the owner's transcript chunks. It returns at most a few hits per video, each with the `job_id` and `filename` of the owner's newest completed job.
+- The prompt labels each video `V1`, `V2`, …, and the answer cites `[V2 00:12:30]`. The frontend resolves a label through that answer's sources and opens the cited job at that time (`?job=<id>&t=<seconds>`).
+- Screenshots, audio events, summaries and the agent loop are per-video and not used in workspace chat.
+- Videos that were never indexed (transcripts are indexed on first chat) are not searched. The response reports `coverage` so the UI can say how many.
+
 ## Speaker Recognition Flow
 
 Diarization (pyannote, in the worker) labels speakers generically (`SPEAKER_00`, ...). Users can enroll a voice under a name, and later segments are matched against saved voiceprints:

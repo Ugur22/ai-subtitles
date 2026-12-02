@@ -61,6 +61,12 @@ from services.chat.providers import (
     llm_manager,
 )
 from services.chat.visual_refs import _load_speaker_reference_embedding
+from services.chat.workspace import (
+    NO_WORKSPACE_RESULTS_ANSWER,
+    WorkspaceRetrieved,
+    prepare_workspace_generation,
+    retrieve_workspace,
+)
 from services.video_summaries import service as video_summaries
 
 
@@ -74,6 +80,101 @@ def _authorize_video(request: Request, video_hash: Optional[str]) -> tuple[str, 
     _chat_user_id.set(user_id)
     _hash_resources_allowed.set(True)
     return user_id, transcription
+
+
+def _workspace_owner(request: Request) -> str:
+    """Workspace chat searches the authenticated caller's library; nothing in the body selects it."""
+    user_id = authenticated_user_id(request)
+    _chat_user_id.set(user_id)
+    return user_id
+
+
+def _workspace_response(answer: str, retrieved: WorkspaceRetrieved, provider_used: Optional[str]) -> Dict:
+    return {
+        "answer": answer,
+        "sources": retrieved.sources,
+        "provider_used": provider_used,
+        "video_hash": None,
+        "scope": "workspace",
+        "coverage": retrieved.coverage,
+    }
+
+
+async def _workspace_chat_json(request: Request, chat_request: ChatRequest, quota_user_id: Optional[str]) -> Dict:
+    user_id = _workspace_owner(request)
+    provider_name = chat_request.provider
+    retrieved = await retrieve_workspace(user_id, chat_request.question)
+    if not retrieved.sources:
+        return _workspace_response(NO_WORKSPACE_RESULTS_ANSWER, retrieved, provider_name or "none")
+    try:
+        prepared = await prepare_workspace_generation(request, chat_request, retrieved)
+        answer = await generate_answer(prepared, provider_name)
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[chat/workspace] provider generation failed: {type(e).__name__}: {e}")
+        raise HTTPException(
+            status_code=_provider_http_status(e),
+            detail=_provider_error_message(e, provider_name),
+            headers={"X-LLM-Error-Code": _classify_provider_error(e)},
+        )
+    _meter_chat_message(quota_user_id, "chat/workspace")
+    return _workspace_response(answer, retrieved, provider_name or llm_manager.default_provider)
+
+
+def _workspace_chat_stream(request: Request, chat_request: ChatRequest, quota_user_id: Optional[str]) -> StreamingResponse:
+    user_id = _workspace_owner(request)
+    provider_name = chat_request.provider
+
+    from model_preloader import models_ready, wait_for_models
+
+    async def _event_stream() -> AsyncIterator[str]:
+        def _sse(event: dict) -> str:
+            return f"data: {json.dumps(event)}\n\n"
+
+        if not models_ready():
+            if not wait_for_models(timeout=5.0):
+                yield _sse({
+                    "type": "error",
+                    "message": "The server just started and is still loading AI models. Please try again in about 30 seconds."
+                })
+                return
+
+        try:
+            yield _sse({"type": "phase", "phase": "searching", "label": "Searching your videos"})
+            retrieved = await retrieve_workspace(user_id, chat_request.question)
+            sources_event = {
+                "type": "sources",
+                "sources": retrieved.sources,
+                "coverage": retrieved.coverage,
+                "visual_query_used": None,
+                "visual_query_variants": [],
+                "tool_calls": [],
+            }
+            done_event = {"type": "done", "video_hash": None, "scope": "workspace"}
+            if not retrieved.sources:
+                yield _sse(sources_event)
+                yield _sse({"type": "token", "content": NO_WORKSPACE_RESULTS_ANSWER})
+                yield _sse({**done_event, "provider_used": provider_name or "none"})
+                return
+
+            prepared = await prepare_workspace_generation(request, chat_request, retrieved)
+            yield _sse(sources_event)
+            async for event in stream_answer(prepared, provider_name):
+                yield _sse(event)
+            yield _sse({**done_event, "provider_used": provider_name or llm_manager.default_provider})
+            _meter_chat_message(quota_user_id, "chat/workspace/stream")
+        except ChatPipelineError as e:
+            yield _sse({"type": "error", "message": e.message})
+        except Exception as e:
+            print(f"Error in workspace streaming chat: {type(e).__name__}: {e}")
+            yield _sse(provider_error_event(e, provider_name, detail=f"{type(e).__name__}: {e}"))
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+    )
 
 
 def _meter_chat_message(user_id: Optional[str], log_tag: str) -> None:
@@ -205,13 +306,13 @@ async def chat_with_video(request: Request, chat_request: ChatRequest) -> Dict:
     from model_preloader import models_ready, wait_for_models
     if not models_ready():
         if not wait_for_models(timeout=5.0):
-            # video_hash is required by ChatResponse — omitting it turns this
-            # friendly cold-start message into a 500 ResponseValidationError.
+            workspace = chat_request.scope == "workspace"
             return {
                 "answer": "The server just started and is still loading AI models. Please try again in about 30 seconds.",
                 "sources": [],
-                "video_hash": chat_request.video_hash,
+                "video_hash": None if workspace else chat_request.video_hash,
                 "provider_used": "none",
+                "scope": chat_request.scope,
             }
 
     try:
@@ -219,6 +320,10 @@ async def chat_with_video(request: Request, chat_request: ChatRequest) -> Dict:
         # Checked before authorization so a missing question stays a 400.
         if not chat_request.question:
             raise HTTPException(status_code=400, detail="Question is required")
+
+        # Before _authorize_video: workspace chat never authorizes (or reads) the body's video_hash.
+        if chat_request.scope == "workspace":
+            return await _workspace_chat_json(request, chat_request, _quota_user_id)
 
         user_id, owned_transcription = _authorize_video(request, chat_request.video_hash)
         ctx = ChatContext(request, chat_request, user_id, owned_transcription)
@@ -483,6 +588,9 @@ async def chat_with_video_stream(request: Request, chat_request: ChatRequest) ->
     from middleware.quota import check_can_chat
     check_can_chat(getattr(request.state, "profile", None))
     _stream_user_id = (request.state.profile or {}).get("id") if hasattr(request.state, "profile") else None
+    # Before _authorize_video: workspace chat never authorizes (or reads) the body's video_hash.
+    if chat_request.scope == "workspace":
+        return _workspace_chat_stream(request, chat_request, _stream_user_id)
     user_id, owned_transcription = _authorize_video(request, chat_request.video_hash)
     ctx = ChatContext(request, chat_request, user_id, owned_transcription, report_progress=True)
     provider_name = chat_request.provider

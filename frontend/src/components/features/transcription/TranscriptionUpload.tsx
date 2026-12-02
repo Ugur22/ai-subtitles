@@ -1,9 +1,15 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import toast from "react-hot-toast";
 import { match } from "ts-pattern";
+import { useStableCallback } from "../../../hooks/useStableCallback";
 import { useJobs } from "../../../hooks/useJobs";
 import type { TranscriptionResponse } from "../../../services/api";
 import { ChatPanel } from "../chat/ChatPanel";
+import { decideCitationJump } from "../chat/citations";
+import { useChatConversation, type ChatScope } from "../chat/hooks/useChatConversation";
+import { useChatProviders } from "../chat/hooks/useChatProviders";
+import { formatSecondsToTimestamp } from "../chat/timestamps";
+import type { Source } from "../chat/types";
 import React from "react";
 import { secondsToTimeString } from "../../../utils/time";
 import { formatSpeakerLabel } from "../../../utils/speaker";
@@ -70,6 +76,21 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
   // UI-specific state (keep these)
   const [showTranslation, setShowTranslation] = useState(true);
   const [activeTab, setActiveTab] = useState<TranscriptTab>("transcript");
+  // Chat scope, provider settings and the workspace conversation live here because ChatPanel is
+  // remounted for every opened video and the "All videos" conversation must survive that.
+  const [chatScope, setChatScope] = useState<ChatScope>("video");
+  const [customInstructions, setCustomInstructions] = useState("");
+  const chatProviders = useChatProviders();
+  const workspaceConversation = useChatConversation({
+    videoHash: null,
+    scope: "workspace",
+    selectedProvider: chatProviders.selectedProvider,
+    selectedModel: chatProviders.selectedModel,
+    selectedEffort: chatProviders.selectedEffort,
+    plannerMode: chatProviders.plannerMode,
+    includeVisuals: false,
+    customInstructions,
+  });
   const [chatMountedFor, setChatMountedFor] = useState<string | null>(null);
   const [selectedLanguage, setSelectedLanguage] = useState<string>("");
   const [selectedModel, setSelectedModel] = useState<WhisperModelChoice>(DEFAULT_WHISPER_MODEL);
@@ -284,7 +305,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
     setFilteredSpeaker(null);
   }, [resetJobSubmit, setVideoUrl]);
 
-  const { handleViewTranscript, handleVideoError, closeJob, currentJobId, currentAccessToken } = useOpenJob({
+  const { handleViewTranscript, handleVideoError, closeJob, navigateToJob, currentJobId, currentAccessToken } = useOpenJob({
     jobs: jobTracker.jobs,
     isFresh: jobTracker.isFresh,
     transcription,
@@ -293,6 +314,14 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
     setVideoUrl,
     setShowJobPanel,
     closeTranscription,
+    videoElement: videoRef,
+    seek,
+  });
+
+  const openWorkspaceCitation = useStableCallback((source: Source, seconds: number) => {
+    const jump = decideCitationJump(source, seconds, transcription?.video_hash ?? null);
+    if (jump.kind === "seek") seekToTimestamp(formatSecondsToTimestamp(jump.seconds));
+    else if (jump.kind === "navigate") navigateToJob(jump.jobId, jump.seconds);
   });
 
   // Function to open the modal
@@ -437,6 +466,13 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
                           onTimestampClick={seekToTimestamp}
                           jobId={currentJobId}
                           accessToken={currentAccessToken}
+                          scope={chatScope}
+                          onScopeChange={setChatScope}
+                          chatProviders={chatProviders}
+                          customInstructions={customInstructions}
+                          setCustomInstructions={setCustomInstructions}
+                          workspaceConversation={workspaceConversation}
+                          onWorkspaceCitation={openWorkspaceCitation}
                         />
                       </div>
                     )}

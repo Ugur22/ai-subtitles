@@ -52,6 +52,11 @@ export interface Source {
   face_score?: number;
   source_kind?: "clip" | "face_tag" | string;
   evidence_label?: string;
+  /** Workspace scope only: which video the source came from. Labels are per answer. */
+  video_hash?: string;
+  job_id?: string;
+  filename?: string;
+  video_label?: string;
   bboxes?: Array<{
     person?: string;
     bbox?: FaceBbox | null;
@@ -61,7 +66,7 @@ export interface Source {
 export function isChatSource(value: unknown): value is Source {
   if (!value || typeof value !== "object") return false;
   const required = ["start_time", "end_time", "speaker"];
-  const strings = ["text", "screenshot_url", "event_type", "visual_query_variant", "source_kind", "evidence_label"];
+  const strings = ["text", "screenshot_url", "event_type", "visual_query_variant", "source_kind", "evidence_label", "video_hash", "job_id", "filename", "video_label"];
   const numbers = ["confidence", "overlap_score", "visual_similarity", "hybrid_score", "face_score"];
   const fields = Object.fromEntries(Object.entries(value));
   return required.every((key) => typeof fields[key] === "string")
@@ -90,6 +95,11 @@ export interface ChatImageAttachment {
   name: string;
 }
 
+export interface WorkspaceCoverage {
+  completed_videos: number;
+  indexed_videos: number;
+}
+
 export interface Message {
   id: string;
   role: "user" | "assistant";
@@ -99,6 +109,7 @@ export interface Message {
   visual_query_used?: string;
   visual_query_variants?: string[];
   tool_calls?: ToolCallChip[];
+  coverage?: WorkspaceCoverage;
   original_question?: string;
   original_attachments?: ChatImageAttachment[];
   status: MessageStatus;
