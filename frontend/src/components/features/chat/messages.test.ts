@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildConversationHistory, newMessageId, settleStreamingMessages, updateMessageById, updateStreamingProgress } from "./messages";
+import { buildConversationHistory, latestVisualRanges, newMessageId, settleStreamingMessages, updateMessageById, updateStreamingProgress } from "./messages";
 import type { Message, MessageStatus } from "./types";
 
 let nextId = 0;
@@ -74,6 +74,36 @@ describe("buildConversationHistory", () => {
     const history = buildConversationHistory([user("same"), answer("first"), user("same")], "same");
 
     expect(history).toEqual([{ role: "user", content: "same" }, { role: "assistant", content: "first" }]);
+  });
+});
+
+describe("latestVisualRanges", () => {
+  const scene: [number, number][] = [[150, 168]];
+
+  it("returns the ranges of the last completed answer", () => {
+    const messages = [user("q1"), answer("a1", { visual_ranges: [[10, 20]] }), user("q2"), answer("a2", { visual_ranges: scene })];
+
+    expect(latestVisualRanges(messages)).toEqual(scene);
+  });
+
+  it("skips the answer still streaming", () => {
+    const messages = [user("q1"), answer("a1", { visual_ranges: scene }), user("q2"), answer("", { status: streaming })];
+
+    expect(latestVisualRanges(messages)).toEqual(scene);
+  });
+
+  it("is empty when the last answer inspected no scene or failed", () => {
+    expect(latestVisualRanges([user("q1"), answer("a1", { visual_ranges: scene }), user("q2"), answer("a2")])).toBeUndefined();
+    expect(latestVisualRanges([
+      user("q1"), answer("a1", { visual_ranges: scene }), user("q2"), answer("boom", { status: failedWith("q2") }),
+    ])).toBeUndefined();
+    expect(latestVisualRanges([])).toBeUndefined();
+  });
+
+  it("skips the failed answer a retry replaces", () => {
+    const messages = [user("q1"), answer("a1", { visual_ranges: scene }), user("q2"), answer("boom", { status: failedWith("q2") })];
+
+    expect(latestVisualRanges(messages, "q2")).toEqual(scene);
   });
 });
 

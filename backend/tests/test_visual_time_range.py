@@ -275,7 +275,7 @@ def test_agent_read_visuals_adds_captions_and_attaches_signed_frames(monkeypatch
             },
         ]
 
-    monkeypatch.setattr(agent, "_get_images_in_range", fake_get_images)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "get_images_in_range", fake_get_images)
 
     planner = _Planner([
         ToolTurn("", [ToolCall("1", "read_visuals", {"start": "45:00", "end": "48:00", "user_id": USER_B, "video_hash": "b" * 64})]),
@@ -341,7 +341,7 @@ def test_attach_visual_range_frames_evenly_samples_across_multiple_ranges(monkey
             for offset in (0.0, 10.0)
         ]
 
-    monkeypatch.setattr(agent, "_get_images_in_range", fake_get_images)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "get_images_in_range", fake_get_images)
     ctx = SimpleNamespace(
         chat_request=ChatRequest(question="q", video_hash=HASH, provider="openai", include_visuals=True, n_images=6),
         user_id=USER_A,

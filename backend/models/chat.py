@@ -1,8 +1,9 @@
 """
 Chat and RAG Pydantic models
 """
-from typing import List, Literal, Optional, Dict, Any
+from typing import List, Literal, Optional, Dict, Any, Tuple
 import base64
+import math
 import binascii
 from pydantic import BaseModel, Field, field_validator, model_validator
 from services.model_catalog import PlannerMode, ReasoningEffort
@@ -10,6 +11,9 @@ from services.model_catalog import PlannerMode, ReasoningEffort
 MAX_USER_IMAGES = 4
 MAX_USER_IMAGE_BYTES = 5 * 1024 * 1024
 ALLOWED_IMAGE_MEDIA_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
+MAX_PRIOR_VISUAL_RANGES = 4
+# The read_visuals cap (agent.READ_MAX_SECONDS); the server never returns a longer range.
+MAX_VISUAL_RANGE_SECONDS = 600.0
 
 
 class UserImageAttachment(BaseModel):
@@ -131,6 +135,24 @@ class ChatRequest(BaseModel):
         max_length=MAX_USER_IMAGES,
         description="Optional user-uploaded images sent to the model as extra visual context (up to 4 images)",
     )
+    prior_visual_ranges: Optional[List[Tuple[float, float]]] = Field(
+        None,
+        max_length=MAX_PRIOR_VISUAL_RANGES,
+        description="The previous answer's visual_ranges ([start, end] seconds). A follow-up that refers back to "
+                    "that scene ('there', 'in the background') reuses them instead of searching the whole video.",
+    )
+
+    @field_validator("prior_visual_ranges")
+    @classmethod
+    def _validate_prior_visual_ranges(
+        cls, value: Optional[List[Tuple[float, float]]]
+    ) -> Optional[List[Tuple[float, float]]]:
+        for start, end in value or []:
+            if not (math.isfinite(start) and math.isfinite(end)) or start < 0 or end < start:
+                raise ValueError("Each visual range needs 0 <= start <= end")
+            if end - start > MAX_VISUAL_RANGE_SECONDS:
+                raise ValueError(f"A visual range can span at most {MAX_VISUAL_RANGE_SECONDS:g} seconds")
+        return value
 
     @model_validator(mode="after")
     def _workspace_is_text_only(self) -> "ChatRequest":
@@ -193,6 +215,11 @@ class ChatResponse(BaseModel):
     coverage: Optional[Dict[str, int]] = Field(
         None,
         description="Workspace chat: completed_videos and indexed_videos (videos never indexed are not searched)",
+    )
+    visual_ranges: Optional[List[Tuple[float, float]]] = Field(
+        None,
+        description="Time ranges ([start, end] seconds) whose frames this answer inspected; "
+                    "send them back as prior_visual_ranges on the next turn",
     )
 
     model_config = {

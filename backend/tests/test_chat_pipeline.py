@@ -95,12 +95,16 @@ def _run_json(question="What is the plan?"):
     return asyncio.run(chat.chat_with_video.__wrapped__(_request(), _chat_request(question)))
 
 
-def _run_stream(question="What is the plan?"):
+def _stream_events(chat_request):
     async def collect():
-        response = await chat.chat_with_video_stream.__wrapped__(_request(), _chat_request(question))
+        response = await chat.chat_with_video_stream.__wrapped__(_request(), chat_request)
         return [json.loads(chunk[len("data: "):]) async for chunk in response.body_iterator]
 
     return asyncio.run(collect())
+
+
+def _run_stream(question="What is the plan?"):
+    return _stream_events(_chat_request(question))
 
 
 def _of_type(events, kind):
@@ -168,3 +172,74 @@ def test_no_results_answer_is_not_metered(chat_env):
     assert body == {"answer": pipeline.NO_RESULTS_ANSWER, "sources": [], "provider_used": "grok", "video_hash": "vh"}
     assert _of_type(events, "done") == [{"type": "done", "provider_used": "grok", "video_hash": "vh"}]
     assert chat_env.metered == []
+
+
+def test_followup_reuses_prior_visual_ranges_and_returns_them(chat_env, monkeypatch):
+    """A scene follow-up ('there') scopes visual retrieval to the previous turn's ranges,
+    and both endpoints hand the ranges back so the next turn can carry them forward."""
+    scene_ranges_seen = []
+
+    async def visual_context(_video, _question, _n, **kwargs):
+        scene_ranges_seen.append(kwargs.get("scene_ranges"))
+        return {"images_indexed": False}
+
+    monkeypatch.setattr(pipeline, "_retrieve_visual_context", visual_context)
+    chat_request = ChatRequest(
+        question="What's on the table in the background there?",
+        video_hash="vh",
+        include_visuals=True,
+        provider="grok",
+        conversation_history=[
+            {"role": "user", "content": "What happens during the silent scene around 02:30?"},
+            {"role": "assistant", "content": "Someone sets a cup down."},
+        ],
+        prior_visual_ranges=[[150.0, 168.0]],
+    )
+
+    body = asyncio.run(chat.chat_with_video.__wrapped__(_request(), chat_request))
+    events = _stream_events(chat_request)
+
+    assert scene_ranges_seen == [[(150.0, 168.0)], [(150.0, 168.0)]]
+    assert body["visual_ranges"] == [(150.0, 168.0)]
+    assert _of_type(events, "sources")[0]["visual_ranges"] == [[150.0, 168.0]]
+
+
+def test_unrelated_followup_drops_prior_visual_ranges(chat_env):
+    chat_request = ChatRequest(
+        question="What is the plan?",
+        video_hash="vh",
+        provider="grok",
+        conversation_history=[{"role": "user", "content": "What happens at 02:30?"}],
+        prior_visual_ranges=[[150.0, 168.0]],
+    )
+
+    events = _stream_events(chat_request)
+
+    assert _of_type(events, "sources")[0]["visual_ranges"] == []
+
+
+def test_turn_with_explicit_time_range_returns_it_for_the_next_turn(chat_env, monkeypatch):
+    """Turn 1 'the silent scene around 02:30' takes frames from its explicit range; that
+    range comes back as visual_ranges even when the planner never calls read_visuals."""
+    async def visual_context(_video, _question, _n, **_kwargs):
+        return {
+            "images_indexed": True,
+            "image_paths": ["https://signed/150.jpg"],
+            "visual_context": "A cup on a table",
+            "visual_sources": [{"type": "visual", "start": 150.0, "end": 155.0}],
+            "visual_query_used": None,
+            "image_results": [],
+            "visual_ranges": [(120.0, 180.0)],
+        }
+
+    async def no_observations(**_kwargs):
+        return ""
+
+    monkeypatch.setattr(pipeline, "_retrieve_visual_context", visual_context)
+    monkeypatch.setattr(pipeline, "_generate_visual_observations_with_fallback", no_observations)
+    events = _stream_events(ChatRequest(
+        question="What happens during the silent scene around 02:30?",
+        video_hash="vh", include_visuals=True, provider="grok",
+    ))
+
+    assert _of_type(events, "sources")[0]["visual_ranges"] == [[120.0, 180.0]]

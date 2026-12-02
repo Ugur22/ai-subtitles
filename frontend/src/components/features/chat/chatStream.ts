@@ -1,5 +1,5 @@
 import { isChatSource } from "./types";
-import type { PhaseEntry, PhaseId, Source, ToolCallChip, WorkspaceCoverage } from "./types";
+import type { PhaseEntry, PhaseId, Source, ToolCallChip, VisualRange, WorkspaceCoverage } from "./types";
 
 export function takeSseDataLines(buffer: string): { payloads: string[]; rest: string } {
   const payloads: string[] = [];
@@ -23,6 +23,19 @@ export function parseToolCalls(raw: unknown): ToolCallChip[] {
       && "label" in item && typeof item.label === "string")
     .slice(0, MAX_TOOL_CHIPS)
     .map(({ name, label }) => ({ name, label }));
+}
+
+// Mirrors the backend's ChatRequest.prior_visual_ranges limits, so a forwarded range is never rejected.
+const MAX_VISUAL_RANGES = 4;
+const MAX_VISUAL_RANGE_SECONDS = 600;
+
+export function parseVisualRanges(raw: unknown): VisualRange[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((pair): pair is VisualRange => Array.isArray(pair) && pair.length === 2
+      && pair.every((value) => typeof value === "number" && Number.isFinite(value))
+      && pair[0] >= 0 && pair[1] >= pair[0] && pair[1] - pair[0] <= MAX_VISUAL_RANGE_SECONDS)
+    .slice(-MAX_VISUAL_RANGES);
 }
 
 export function parseStreamSources(rawSources: unknown[]): Source[] {

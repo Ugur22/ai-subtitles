@@ -1,5 +1,8 @@
 """Screenshot retrieval: CLIP search, face-tag frames and scene scoring."""
+import asyncio
+import math
 from typing import Awaitable, Callable, Optional
+from models.chat import MAX_VISUAL_RANGE_SECONDS
 from services.image_embedding_service import image_embedding_service
 from services.chat.context import _chat_user_id, _hash_resources_allowed, _run_in_executor, get_transcription_from_any_source
 from services.chat.query import (
@@ -254,6 +257,28 @@ def _scene_score(result: dict) -> float:
     return max(sim, result.get('caption_similarity') or 0.0)
 
 
+async def _images_in_ranges(
+    video_hash: str, user_id: str, ranges: list[tuple[float, float]], n_images: int
+) -> list:
+    """Signed, owner-scoped frames from each range, at most n_images, evenly spread and in time order."""
+    per_range = max(1, math.ceil(n_images / len(ranges)))
+    batches = await asyncio.gather(*(
+        _run_in_executor(
+            image_embedding_service.get_images_in_range,
+            video_hash, user_id, start, end, limit=per_range, sign_urls=True,
+        )
+        for start, end in ranges
+    ))
+    collected, seen = [], set()
+    for frame in (frame for batch in batches for frame in batch):
+        key = (frame.get("metadata") or {}).get("image_embedding_id") or frame.get("screenshot_url")
+        if key not in seen:
+            seen.add(key)
+            collected.append(frame)
+    collected.sort(key=lambda item: float((item.get("metadata") or {}).get("start") or 0.0))
+    return image_embedding_service._evenly_sample(collected, n_images)
+
+
 async def _retrieve_visual_context(
     video_hash: str,
     question: str,
@@ -261,10 +286,14 @@ async def _retrieve_visual_context(
     user_visual_terms: Optional[set[str]] = None,
     user_visual_phrases: Optional[list[str]] = None,
     phase_cb: Optional[Callable[[str, str], Awaitable[None]]] = None,
+    scene_ranges: Optional[list[tuple[float, float]]] = None,
 ) -> dict:
     """
     Search image embeddings, apply temporal + face re-ranking, and return visual context.
 
+    scene_ranges: the active scene's (start, end) ranges from the previous turn. Used like
+                  an explicit time range when the question names none. The ranges that
+                  served frames are returned as visual_ranges.
     phase_cb: optional async callback(phase_name, label) called before each sub-stage.
               The streaming endpoint passes a coroutine that emits SSE phase events;
               the sync endpoint passes None.
@@ -321,26 +350,15 @@ async def _retrieve_visual_context(
                 await phase_cb("analyzing_scenes", "Analyzing scenes")
 
             requested_range = _extract_time_range(question)
-            if requested_range is not None:
-                range_start, range_end = requested_range
-                range_results = await _run_in_executor(
-                    image_embedding_service.get_images_in_range,
-                    video_hash,
-                    user_id,
-                    range_start,
-                    range_end,
-                    limit=n_images,
-                    sign_urls=True,
-                )
+            ranges = [requested_range] if requested_range is not None else list(scene_ranges or [])
+            if ranges:
+                range_results = await _images_in_ranges(video_hash, user_id, ranges, n_images)
                 if range_results:
                     owned_results, image_paths, visual_context, visual_sources = _format_visual_results(
                         range_results[:n_images], video_hash
                     )
                     if owned_results:
-                        print(
-                            f"Found {len(owned_results)} time-range images "
-                            f"({range_start:.1f}s - {range_end:.1f}s)"
-                        )
+                        print(f"Found {len(owned_results)} time-range images ({ranges})")
                         print(f"Visual context: {visual_context}")
                         return {
                             "images_indexed": True,
@@ -352,6 +370,8 @@ async def _retrieve_visual_context(
                             "image_results": owned_results,
                             "face_tags_available": False,
                             "speaker_names": speaker_names,
+                            # The scene these frames came from, for the next turn (within the request cap).
+                            "visual_ranges": [r for r in ranges if r[1] - r[0] <= MAX_VISUAL_RANGE_SECONDS],
                         }
 
             seen_image_paths = set()

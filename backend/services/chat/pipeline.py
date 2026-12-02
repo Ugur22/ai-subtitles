@@ -27,7 +27,7 @@ from services.chat.providers import (
     _provider_error_message,
     llm_manager,
 )
-from services.chat.query import _resolve_contextual_visual_question, _user_visual_search_config
+from services.chat.query import _active_visual_ranges, _resolve_contextual_visual_question, _user_visual_search_config
 from services.chat.text_retrieval import _retrieve_text_context
 from services.chat.visual_retrieval import _retrieve_visual_context
 
@@ -86,6 +86,11 @@ class Retrieved:
     audio_sources: list
     overview_context: str = ""
     tool_calls: list = field(default_factory=list)
+    # (start, end) ranges whose frames this answer inspected: the active scene carried
+    # over from the previous turn plus any the planner read. Returned to the client.
+    visual_ranges: list = field(default_factory=list)
+    # True when frames from visual_ranges are already in image_paths.
+    scene_frames_attached: bool = False
 
     @property
     def all_sources(self) -> list:
@@ -202,6 +207,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
         user_visual_phrases,
         video_hash,
     )
+    active_ranges = _active_visual_ranges(question, req.conversation_history, req.prior_visual_ranges)
 
     if not transcript_embedding_service.transcript_chunks_exist(video_hash, ctx.user_id):
         if not ctx.owned_transcription:
@@ -245,6 +251,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
     visual_query_used = None
     visual_query_variants: list = []
     image_results: list = []
+    served_ranges: list = []
 
     if ctx.include_visuals:
         # yield is unavailable inside the callback, so phases are queued and drained after.
@@ -261,6 +268,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
             req.n_images or 6,
             user_visual_terms=user_visual_terms,
             user_visual_phrases=user_visual_phrases,
+            scene_ranges=active_ranges,
             **visual_kwargs,
         )
         for event in pending:
@@ -272,6 +280,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
             visual_query_used = vis["visual_query_used"]
             visual_query_variants = vis.get("visual_query_variants", [])
             image_results = vis["image_results"]
+            served_ranges = vis.get("visual_ranges", [])
 
     if ctx.report_progress and transcript_embedding_service.audio_events_exist(video_hash, ctx.user_id):
         yield phase("analyzing_audio", "Scanning audio events")
@@ -290,6 +299,8 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
         visual_query_variants=visual_query_variants,
         audio_context=audio_context,
         audio_sources=audio_sources,
+        visual_ranges=served_ranges or active_ranges,
+        scene_frames_attached=bool(served_ranges),
     )
     if not retrieved.all_sources and not has_user_images:
         yield EarlyAnswer(
