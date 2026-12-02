@@ -247,9 +247,7 @@ async def _load_face_presence(
 
 
 # BAAI/bge-small-en-v1.5 caption cosines sit in ~0.50-0.85 while CLIP ViT-B-32
-# image-text cosines sit in ~0.18-0.35. Map caption similarity onto CLIP's range
-# so weak captions (~0.50) don't outrank strong CLIP matches (~0.28), while
-# genuinely strong action captions (~0.75+) can still lead.
+# image-text cosines sit in ~0.18-0.35.
 _CAPTION_CAL_LOW = 0.50
 _CAPTION_CAL_HIGH = 0.85
 _CLIP_CAL_LOW = 0.18
