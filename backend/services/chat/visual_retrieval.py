@@ -257,7 +257,6 @@ _CLIP_CAL_HIGH = 0.36
 
 
 def _calibrated_caption_score(caption_sim: float) -> float:
-    """Map BAAI/bge-small-en-v1.5 caption cosine similarity onto CLIP's score band."""
     if caption_sim <= 0:
         return 0.0
     if caption_sim <= _CAPTION_CAL_LOW:
@@ -267,7 +266,6 @@ def _calibrated_caption_score(caption_sim: float) -> float:
 
 
 def _scene_score(result: dict) -> float:
-    """Calibrated scene-match score putting CLIP and caption similarities on a shared scale."""
     if result.get("source") == "caption":
         caption_sim = result.get("caption_similarity")
         if caption_sim is None:
@@ -284,19 +282,18 @@ def _scene_score(result: dict) -> float:
     return clip_sim
 
 
-def _select_visual_candidates(
+def _select_with_caption_cap(
     candidates: list[dict],
     limit: int,
     score_key: Callable[[dict], float],
+    max_caption_share: float = 0.5,
 ) -> list[dict]:
-    """Pick top `limit` candidates by `score_key` without letting caption-only
-    matches crowd out all CLIP/visual candidates on partially captioned videos."""
     if limit <= 0 or not candidates:
         return []
     ranked = sorted(candidates, key=score_key, reverse=True)
     if len(ranked) <= limit:
         return ranked
-    max_caption_only = max(1, math.ceil(limit / 2))
+    max_caption_only = max(1, math.ceil(limit * max_caption_share))
     selected: list[dict] = []
     deferred_captions: list[dict] = []
     caption_count = 0
@@ -579,7 +576,7 @@ async def _retrieve_visual_context(
 
         if configured_visual_query and image_results:
             before_trim = len(image_results)
-            image_results = _select_visual_candidates(image_results, n_images, _scene_score)
+            image_results = _select_with_caption_cap(image_results, n_images, _scene_score)
             if before_trim != len(image_results):
                 print(
                     "Configured visual query: trimmed scene candidates before "
@@ -757,7 +754,7 @@ async def _retrieve_visual_context(
                 if any("hybrid_score" in result for result in image_results)
                 else _scene_score
             )
-            image_results = _select_visual_candidates(image_results, n_images, score_key)
+            image_results = _select_with_caption_cap(image_results, n_images, score_key)
             image_results, image_paths, visual_context, visual_sources = _format_visual_results(
                 image_results, video_hash
             )

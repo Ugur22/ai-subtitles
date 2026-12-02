@@ -1,4 +1,3 @@
-"""Offline tests for CLIP + caption score calibration and candidate diversity."""
 import asyncio
 
 from services.chat import visual_retrieval
@@ -115,7 +114,7 @@ def test_caption_only_backfills_when_clip_returns_fewer_frames():
         _caption_frame(100.0 + i * 50.0, similarity=0.80 - i * 0.02) for i in range(6)
     ]
 
-    selected = visual_retrieval._select_visual_candidates(
+    selected = visual_retrieval._select_with_caption_cap(
         candidates, 6, visual_retrieval._scene_score
     )
 

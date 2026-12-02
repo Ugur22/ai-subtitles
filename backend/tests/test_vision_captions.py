@@ -424,11 +424,22 @@ def test_a_cancelled_worker_releases_the_frames_it_never_started(caption_setup, 
 
 
 def test_spread_order_covers_timeline_on_early_stop():
-    assert image_module._spread_order([0, 1]) == [0, 1]
-    ordered = image_module._spread_order(list(range(12)))
+    assert image_module._bisect_order([0, 1]) == [0, 1]
+    ordered = image_module._bisect_order(list(range(12)))
     assert len(ordered) == 12 and set(ordered) == set(range(12))
     assert ordered[0] == 0 and ordered[1] == 11
     assert 3 <= ordered[2] <= 8
+
+
+def test_chronological_rows_sorts_out_of_order_urls_before_bisect():
+    rows = [
+        {"id": "t300", "screenshot_url": "https://gcs/alice/300.00.jpg?sig=x"},
+        {"id": "t10", "screenshot_url": "https://gcs/alice/10.00.jpg?sig=x"},
+        {"id": "t150", "screenshot_url": "https://gcs/alice/150.00.jpg?sig=x"},
+        {"id": "t400", "screenshot_url": "https://gcs/alice/400.00.jpg?sig=x"},
+    ]
+    ordered = image_module._bisect_order(image_module._chronological_rows(rows))
+    assert [row["id"] for row in ordered] == ["t10", "t400", "t150", "t300"]
 
 
 def test_caption_run_aborts_early_on_provider_fatal_error_and_releases_remaining(caption_setup, monkeypatch):

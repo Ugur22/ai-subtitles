@@ -52,10 +52,28 @@ def _split_caption_sentences(caption: str) -> List[str]:
     return [p.strip() for p in parts if len(p.strip()) >= 15]
 
 
-def _spread_order(rows: List[Dict]) -> List[Dict]:
-    """Order chronologically-claimed frames from endpoints inward by halving
-    intervals, so an aborted run (timeout, quota error, cancel) still covers
-    the whole timeline instead of leaving an uncaptioned tail."""
+def _row_timestamp(row: Dict) -> Optional[float]:
+    start = row.get("start_time")
+    if start is not None:
+        try:
+            return float(start)
+        except (TypeError, ValueError):
+            pass
+    url = row.get("screenshot_url") or ""
+    stem = os.path.basename(url.split("?", 1)[0]).rsplit(".", 1)[0]
+    try:
+        return float(stem)
+    except ValueError:
+        return None
+
+
+def _chronological_rows(rows: List[Dict]) -> List[Dict]:
+    indexed = [(i, _row_timestamp(row), row) for i, row in enumerate(rows)]
+    indexed.sort(key=lambda item: (item[1] is None, item[1] if item[1] is not None else 0.0, item[0]))
+    return [row for _, _, row in indexed]
+
+
+def _bisect_order(rows: List[Dict]) -> List[Dict]:
     n = len(rows)
     if n <= 2:
         return list(rows)
@@ -941,7 +959,7 @@ class ImageEmbeddingService:
                     if progress_cb:
                         progress_cb(done, len(rows))
 
-        tasks = [asyncio.create_task(caption_one(row)) for row in _spread_order(rows)]
+        tasks = [asyncio.create_task(caption_one(row)) for row in _bisect_order(_chronological_rows(rows))]
         try:
             await asyncio.gather(*tasks)
         finally:
