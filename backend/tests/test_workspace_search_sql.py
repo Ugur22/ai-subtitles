@@ -54,7 +54,7 @@ def test_workspace_search_scopes_chunks_and_jobs_to_the_owner():
     assert "j.user_id = p_user_id" in owned_videos
     assert "j.status = 'completed'" in owned_videos
     assert "p_user_id IS NOT NULL" in owned_videos
-    assert "ORDER BY j.video_hash, j.created_at DESC" in owned_videos
+    assert "ORDER BY j.video_hash, j.created_at DESC NULLS LAST, j.id DESC" in owned_videos
 
     scored = body[body.index("scored AS"):body.index("ranked AS")]
     assert "te.user_id = p_user_id" in scored

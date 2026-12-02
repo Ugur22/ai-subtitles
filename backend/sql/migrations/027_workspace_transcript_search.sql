@@ -55,7 +55,7 @@ AS $$
       AND j.user_id = p_user_id
       AND j.status = 'completed'
       AND j.video_hash IS NOT NULL
-    ORDER BY j.video_hash, j.created_at DESC
+    ORDER BY j.video_hash, j.created_at DESC NULLS LAST, j.id DESC
   ),
   -- Narrow tuples only, so the sort and the window never carry chunk text.
   scored AS MATERIALIZED (

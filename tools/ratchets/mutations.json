@@ -729,6 +729,42 @@
         "test_cron_backfill_skips_keyless_owners_and_bills_each_owner_their_own_key"
       ],
       "why": "a video whose owner has no saved xAI key must be skipped before any frame is claimed"
+    },
+    {
+      "id": "workspace-search-drops-chunk-owner-filter",
+      "file": "backend/sql/migrations/027_workspace_transcript_search.sql",
+      "find": "      AND te.user_id = p_user_id\n      AND te.embedding_model = p_embedding_model\n",
+      "replace": "      AND te.embedding_model = p_embedding_model\n",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_workspace_search_sql.py",
+        "-k",
+        "test_workspace_search_scopes_chunks_and_jobs_to_the_owner"
+      ],
+      "why": "workspace search must rank only the caller's own transcript chunks; another user's chunks with the same video_hash would otherwise reach the caller's chat context"
+    },
+    {
+      "id": "workspace-search-drops-job-owner-filter",
+      "file": "backend/sql/migrations/027_workspace_transcript_search.sql",
+      "find": "      AND j.user_id = p_user_id\n      AND j.status = 'completed'\n      AND j.video_hash IS NOT NULL\n    ORDER BY",
+      "replace": "      AND j.status = 'completed'\n      AND j.video_hash IS NOT NULL\n    ORDER BY",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_workspace_search_sql.py",
+        "-k",
+        "test_workspace_search_scopes_chunks_and_jobs_to_the_owner"
+      ],
+      "why": "the job each workspace hit links to must be the caller's own; without the owner filter a hit could carry another user's job_id and filename"
     }
   ]
 }
