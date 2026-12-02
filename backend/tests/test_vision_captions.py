@@ -421,3 +421,84 @@ def test_a_cancelled_worker_releases_the_frames_it_never_started(caption_setup, 
     stored = [params["image_id"] for name, params in client.calls if name == "store_image_caption"]
     released = [params["image_ids"] for name, params in client.calls if name == "release_caption_frames"]
     assert stored == ["a1"] and released == [["a2"]]
+
+
+def test_spread_order_covers_timeline_on_early_stop():
+    assert image_module._spread_order([0, 1]) == [0, 1]
+    ordered = image_module._spread_order(list(range(12)))
+    assert len(ordered) == 12 and set(ordered) == set(range(12))
+    assert ordered[0] == 0 and ordered[1] == 11
+    assert 3 <= ordered[2] <= 8
+
+
+def test_caption_run_aborts_early_on_provider_fatal_error_and_releases_remaining(caption_setup, monkeypatch):
+    service, client, _, generated = caption_setup
+    import llm_providers
+
+    client.rows = [image("alice", f"a{i}") for i in range(6)]
+    monkeypatch.setattr(image_module.settings, "XAI_CAPTION_CONCURRENCY", 1)
+
+    class QuotaExceededAfterFirst:
+        calls = 0
+
+        def __init__(self):
+            self.caption_abort_reason = None
+
+        def is_available(self):
+            return True
+
+        async def caption_image(self, _path):
+            QuotaExceededAfterFirst.calls += 1
+            if QuotaExceededAfterFirst.calls == 1:
+                return "First frame captioned."
+            self.caption_abort_reason = "HTTP 403"
+            return None
+
+    monkeypatch.setattr(llm_providers, "GrokProvider", QuotaExceededAfterFirst)
+    run = asyncio.run(service.caption_video_images("same-hash", "alice", max_frames=6))
+
+    assert (run.claimed, run.attempted, run.stored) == (6, 2, 1)
+    assert len(generated) == 0
+    stored = [params["image_id"] for name, params in client.calls if name == "store_image_caption"]
+    released = [params["image_ids"] for name, params in client.calls if name == "release_caption_frames"]
+    assert stored == ["a0"]
+    assert released == [["a1", "a2", "a3", "a4"]]
+
+
+def test_grok_caption_image_sets_abort_reason_on_403(monkeypatch, tmp_path):
+    import httpx
+    from PIL import Image
+    import llm_providers
+
+    img = tmp_path / "frame.jpg"
+    Image.new("RGB", (2, 2)).save(img, format="JPEG")
+
+    def make_client(status_code):
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, **kwargs):
+                request = httpx.Request("POST", url)
+                return httpx.Response(status_code, json={"error": "quota"}, request=request)
+
+        return FakeClient
+
+    provider = llm_providers.GrokProvider()
+    provider.api_key = "test-key"
+
+    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", make_client(403))
+    assert asyncio.run(provider.caption_image(str(img))) is None
+    assert provider.caption_abort_reason == "HTTP 403"
+
+    provider_500 = llm_providers.GrokProvider()
+    provider_500.api_key = "test-key"
+    monkeypatch.setattr(llm_providers.httpx, "AsyncClient", make_client(500))
+    assert asyncio.run(provider_500.caption_image(str(img))) is None
+    assert provider_500.caption_abort_reason is None

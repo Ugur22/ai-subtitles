@@ -926,6 +926,7 @@ class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
         self.model = model_override or os.getenv("XAI_MODEL", "grok-beta")
         self.base_url = "https://api.x.ai/v1"
         self.reasoning_effort: Optional[ReasoningEffort] = None
+        self.caption_abort_reason: Optional[str] = None
 
     def _reasoning_parameters(self) -> Dict[str, str]:
         return {"reasoning_effort": self.reasoning_effort} if self.reasoning_effort else {}
@@ -1281,10 +1282,13 @@ class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
                     continue
                 return None
             except httpx.HTTPStatusError as e:
-                if e.response.status_code in (429, 502, 503, 504) and attempt == 0:
+                status = e.response.status_code
+                if status in (429, 502, 503, 504) and attempt == 0:
                     await asyncio.sleep(3)
                     continue
-                print(f"Caption request failed ({e.response.status_code}): {e.response.text[:200]}")
+                if status in (401, 402, 403):
+                    self.caption_abort_reason = f"HTTP {status}"
+                print(f"Caption request failed ({status}): {e.response.text[:200]}")
                 return None
             except Exception as e:
                 print(f"Caption request failed: {e}")

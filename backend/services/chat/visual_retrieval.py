@@ -246,15 +246,74 @@ async def _load_face_presence(
     return face_presence_by_image, presence_timelines
 
 
+# BAAI/bge-small-en-v1.5 caption cosines sit in ~0.50-0.85 while CLIP ViT-B-32
+# image-text cosines sit in ~0.18-0.35. Map caption similarity onto CLIP's range
+# so weak captions (~0.50) don't outrank strong CLIP matches (~0.28), while
+# genuinely strong action captions (~0.75+) can still lead.
+_CAPTION_CAL_LOW = 0.50
+_CAPTION_CAL_HIGH = 0.85
+_CLIP_CAL_LOW = 0.18
+_CLIP_CAL_HIGH = 0.36
+
+
+def _calibrated_caption_score(caption_sim: float) -> float:
+    """Map BAAI/bge-small-en-v1.5 caption cosine similarity onto CLIP's score band."""
+    if caption_sim <= 0:
+        return 0.0
+    if caption_sim <= _CAPTION_CAL_LOW:
+        return _CLIP_CAL_LOW * (caption_sim / _CAPTION_CAL_LOW)
+    fraction = min(1.0, (caption_sim - _CAPTION_CAL_LOW) / (_CAPTION_CAL_HIGH - _CAPTION_CAL_LOW))
+    return _CLIP_CAL_LOW + fraction * (_CLIP_CAL_HIGH - _CLIP_CAL_LOW)
+
+
 def _scene_score(result: dict) -> float:
-    """Best available scene-match signal for a visual candidate. MiniLM caption
-    cosines for real matches run ~0.45-0.8 vs CLIP's flat ~0.2-0.3 band, so
-    max() lets confident caption hits outrank weak CLIP hits without any scale
-    calibration."""
-    sim = result.get('similarity', 0) or 0
-    if sim == 0 and 'distance' in result:
-        sim = max(0, 1 - result['distance'])
-    return max(sim, result.get('caption_similarity') or 0.0)
+    """Calibrated scene-match score putting CLIP and caption similarities on a shared scale."""
+    if result.get("source") == "caption":
+        caption_sim = result.get("caption_similarity")
+        if caption_sim is None:
+            caption_sim = result.get("similarity") or 0.0
+        return _calibrated_caption_score(float(caption_sim or 0.0))
+
+    clip_sim = float(result.get("similarity") or 0.0)
+    if clip_sim == 0.0 and "distance" in result:
+        clip_sim = float(max(0.0, 1.0 - result["distance"]))
+    caption_sim = float(result.get("caption_similarity") or 0.0)
+    if caption_sim > 0.0:
+        scaled_caption = _calibrated_caption_score(caption_sim)
+        return max(clip_sim, scaled_caption) + 0.02 * min(clip_sim, scaled_caption)
+    return clip_sim
+
+
+def _select_visual_candidates(
+    candidates: list[dict],
+    limit: int,
+    score_key: Callable[[dict], float],
+) -> list[dict]:
+    """Pick top `limit` candidates by `score_key` without letting caption-only
+    matches crowd out all CLIP/visual candidates on partially captioned videos."""
+    if limit <= 0 or not candidates:
+        return []
+    ranked = sorted(candidates, key=score_key, reverse=True)
+    if len(ranked) <= limit:
+        return ranked
+    max_caption_only = max(1, math.ceil(limit / 2))
+    selected: list[dict] = []
+    deferred_captions: list[dict] = []
+    caption_count = 0
+    for item in ranked:
+        if item.get("source") == "caption":
+            if caption_count < max_caption_only:
+                selected.append(item)
+                caption_count += 1
+            else:
+                deferred_captions.append(item)
+        else:
+            selected.append(item)
+        if len(selected) == limit:
+            return selected
+    selected.extend(deferred_captions[: limit - len(selected)])
+    selected.sort(key=score_key, reverse=True)
+    return selected
 
 
 async def _images_in_ranges(
@@ -520,8 +579,7 @@ async def _retrieve_visual_context(
 
         if configured_visual_query and image_results:
             before_trim = len(image_results)
-            image_results.sort(key=_scene_score, reverse=True)
-            image_results = image_results[:n_images]
+            image_results = _select_visual_candidates(image_results, n_images, _scene_score)
             if before_trim != len(image_results):
                 print(
                     "Configured visual query: trimmed scene candidates before "
@@ -694,9 +752,12 @@ async def _retrieve_visual_context(
         visual_sources = []
 
         if image_results:
-            if not any("hybrid_score" in result for result in image_results):
-                image_results.sort(key=_scene_score, reverse=True)
-            image_results = image_results[:n_images]
+            score_key = (
+                (lambda x: x.get("hybrid_score", 0))
+                if any("hybrid_score" in result for result in image_results)
+                else _scene_score
+            )
+            image_results = _select_visual_candidates(image_results, n_images, score_key)
             image_results, image_paths, visual_context, visual_sources = _format_visual_results(
                 image_results, video_hash
             )
