@@ -254,6 +254,91 @@ class TranscriptEmbeddingService:
         return formatted_results
 
     # ------------------------------------------------------------------
+    # Workspace (all of one owner's videos)
+    # ------------------------------------------------------------------
+
+    def search_workspace_transcript_chunks(
+        self,
+        query: str,
+        user_id: str,
+        n_results: int = 16,
+        per_video_limit: int = 4,
+        index_config: str = DEFAULT_INDEX_CONFIG,
+    ) -> List[Dict]:
+        """
+        Search the owner's transcript chunks across all of their completed videos.
+
+        Args:
+            query: Search query
+            user_id: Owner ID; must be the authenticated caller. Nothing else selects whose rows are read.
+            n_results: Number of results to return (the RPC caps it at 50)
+            per_video_limit: At most this many hits per video (the RPC caps it at 20)
+            index_config: Named indexing configuration to search within
+
+        Returns:
+            Chunks shaped like search_transcript_chunks, with job_id and filename in the metadata
+        """
+        if not user_id:
+            return []
+
+        client = supabase()
+        query_embedding = self.embedding_model.encode(
+            [prepare_embedding_query(query)],
+            convert_to_numpy=True,
+        ).tolist()[0]
+
+        try:
+            result = client.rpc(
+                'search_workspace_transcript_chunks',
+                {
+                    'p_user_id': user_id,
+                    'query_embedding': query_embedding,
+                    'p_embedding_model': settings.TEXT_EMBEDDING_MODEL,
+                    'match_count': n_results,
+                    'per_video_limit': per_video_limit,
+                    'target_index_config': index_config,
+                }
+            ).execute()
+        except Exception as e:
+            raise RuntimeError(f"Workspace transcript search failed: {e}") from e
+
+        return [
+            {
+                'text': item['chunk_text'],
+                'metadata': {
+                    'video_hash': item['video_hash'],
+                    'job_id': item['job_id'],
+                    'filename': item['filename'],
+                    'start': item['start_time'],
+                    'end': item['end_time'],
+                    'start_time': item['start_timestamp'],
+                    'end_time': item['end_timestamp'],
+                    'speaker': item['speaker'],
+                },
+                'similarity': item['similarity'],
+            }
+            for item in result.data or []
+        ]
+
+    def workspace_index_coverage(self, user_id: str, index_config: str = DEFAULT_INDEX_CONFIG) -> Dict[str, int]:
+        """How many of the owner's completed videos have transcript chunks to search."""
+        if not user_id:
+            return {'completed_videos': 0, 'indexed_videos': 0}
+        result = supabase().rpc(
+            'workspace_transcript_index_coverage',
+            {
+                'p_user_id': user_id,
+                'p_embedding_model': settings.TEXT_EMBEDDING_MODEL,
+                'target_index_config': index_config,
+            }
+        ).execute()
+        row = (result.data or [{}])[0]
+        return {
+            'completed_videos': int(row.get('completed_videos') or 0),
+            'indexed_videos': int(row.get('indexed_videos') or 0),
+        }
+
+    # ------------------------------------------------------------------
     # Audio events
     # ------------------------------------------------------------------
 

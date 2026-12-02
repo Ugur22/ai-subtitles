@@ -765,6 +765,60 @@
         "test_workspace_search_scopes_chunks_and_jobs_to_the_owner"
       ],
       "why": "the job each workspace hit links to must be the caller's own; without the owner filter a hit could carry another user's job_id and filename"
+    },
+    {
+      "id": "workspace-chat-owner-from-session-user",
+      "file": "backend/routers/chat.py",
+      "find": "    user_id = authenticated_user_id(request)\n    _chat_user_id.set(user_id)\n    return user_id\n",
+      "replace": "    user_id = _request_user_id(request)\n    _chat_user_id.set(user_id)\n    return user_id\n",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_workspace_chat_ownership.py",
+        "-k",
+        "test_without_an_authenticated_profile_id_workspace_chat_fails_closed"
+      ],
+      "why": "workspace chat must take the library owner from the authenticated profile id only; request.state.user is not an owner check"
+    },
+    {
+      "id": "workspace-search-without-owner-guard",
+      "file": "backend/services/transcript_embedding_service.py",
+      "find": "            Chunks shaped like search_transcript_chunks, with job_id and filename in the metadata\n        \"\"\"\n        if not user_id:\n            return []\n",
+      "replace": "            Chunks shaped like search_transcript_chunks, with job_id and filename in the metadata\n        \"\"\"\n",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_workspace_chat_ownership.py",
+        "-k",
+        "test_workspace_search_never_queries_without_an_owner"
+      ],
+      "why": "a workspace search without an owner must not embed or query at all, not rely on the SQL's null check alone"
+    },
+    {
+      "id": "workspace-chat-falls-through-to-video-authorization",
+      "file": "backend/routers/chat.py",
+      "find": "        if chat_request.scope == \"workspace\":\n            return await _workspace_chat_json(request, chat_request, _quota_user_id)\n",
+      "replace": "",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_workspace_chat_ownership.py",
+        "-k",
+        "test_json_endpoint_searches_only_the_authenticated_callers_library"
+      ],
+      "why": "a workspace request must never authorize or read the video_hash in its body"
     }
   ]
 }
