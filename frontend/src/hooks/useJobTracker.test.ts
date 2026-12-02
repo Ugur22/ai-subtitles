@@ -82,7 +82,6 @@ describe("useJobTracker.deleteJob", () => {
     });
     expect(cachedIds()).toEqual(["job-kept"]);
 
-    // A reload while the DELETE is still running draws the cached list first.
     unmount();
     vi.mocked(getJobs).mockReturnValue(new Promise(() => {}));
     const reloaded = renderHook(() => useJobTracker());

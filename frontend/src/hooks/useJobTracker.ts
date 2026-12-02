@@ -45,8 +45,7 @@ const readCachedFirstPage = (): Job[] => {
 };
 
 // Drop a job from the cached first page, so a reload during its DELETE request
-// doesn't draw it again until the fresh list arrives. Returns a function that
-// puts it back at the same position, for when the delete fails.
+// doesn't show it. Returns a function that puts it back if the delete fails.
 const dropFromCache = (jobId: string): (() => void) => {
   const noop = () => {};
   try {
@@ -63,7 +62,7 @@ const dropFromCache = (jobId: string): (() => void) => {
         now.splice(Math.min(index, now.length), 0, entry);
         localStorage.setItem(JOBS_CACHE_KEY, JSON.stringify(now));
       } catch {
-        // Unreadable or unavailable storage: the next successful fetch rewrites the cache.
+        // The next successful fetch rewrites the cache.
       }
     };
   } catch {
@@ -274,13 +273,10 @@ export const useJobTracker = () => {
    */
   const deleteJob = useCallback(async (job: Job) => {
     setHiddenIds(prev => new Set(prev).add(job.job_id));
-    // The request can run for a minute; a reload meanwhile starts from the cache.
     const restoreCache = dropFromCache(job.job_id);
     try {
       await deleteJobPermanent(job.job_id, job.access_token);
     } catch (error) {
-      // Put the job back in the cache too, so a reload before the refetch
-      // lands still shows it; the refetch then settles what the server has.
       restoreCache();
       setHiddenIds(prev => {
         const next = new Set(prev);
