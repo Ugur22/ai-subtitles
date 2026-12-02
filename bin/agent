@@ -15,7 +15,9 @@
 #                                            volumes, token and ledger; auto (session only) takes the first free one
 #
 # Config, outside the repo: ~/.config/ai-subs-agent/config with APP_ID=, INSTALLATION_ID= and optionally
-# REPO_DIR= (default ~/projects/ai-subs), SLOTS= (colon-separated pool, default a:b:c) and INBOX_DIRS= (colon-separated, default ~/Desktop:~/Downloads:~/Pictures,
+# REPO_DIR= (default ~/projects/ai-subs), SLOTS= (colon-separated pool, default a:b:c), SKILL_DIRS= (colon-separated,
+# default REPO_DIR/.claude/skills:~/.claude/skills, copied into the session's ~/.claude/skills at every start; later
+# folders win on a name clash) and INBOX_DIRS= (colon-separated, default ~/Desktop:~/Downloads:~/Pictures,
 # mounted read-only at the same paths so dragged-in file paths resolve inside); the App's private key at ~/.config/ai-subs-agent/app.pem (mode 600).
 # The key never enters the container: the host mints 1-hour installation tokens for this repository only,
 # passes them on stdin (never argv, env or disk on the host) and revokes them when they're no longer needed.
@@ -237,9 +239,42 @@ cmd_token_check() { # setup check: mint, confirm the exact scope, revoke; never 
   [ "$code" = 204 ] && echo "agent: token revoked" || die "token revoke returned HTTP $code"
 }
 
+# Skills stay out of git (mostly third-party), so each session gets a fresh copy of the host's: slots can't drift,
+# and an agent's edits to its copy end with the session.
+sync_skills() {
+  local dirs d tar_args=()
+  dirs=$(conf_value SKILL_DIRS || true); dirs=${dirs:-$ROOT/.claude/skills:$HOME/.claude/skills}
+  local IFS=:
+  for d in $dirs; do [ -d "$d" ] && tar_args+=(-C "$d" .); done
+  unset IFS
+  [ ${#tar_args[@]} -gt 0 ] || return 0
+  # tar -h copies what links point to, so a link leaving the skill folders could carry a key into the container.
+  python3 -I -c '
+import os, sys
+dirs = [d for d in sys.argv[1].split(":") if os.path.isdir(d)]
+roots = [os.path.realpath(p) for p in dirs + sys.argv[2:]]
+inside = lambda r: any(r == x or r.startswith(x + os.sep) for x in roots)
+bad, seen = [], set()
+for d in dirs:
+    for top, subdirs, files in os.walk(d, followlinks=True):
+        for n in list(subdirs):
+            r = os.path.realpath(os.path.join(top, n))
+            if not inside(r) or r in seen:
+                subdirs.remove(n)
+            seen.add(r)
+        bad += [os.path.join(top, n) for n in os.listdir(top) if not inside(os.path.realpath(os.path.join(top, n)))]
+sys.exit("links leaving the skill folders: " + ", ".join(sorted(set(bad))[:5]) if bad else 0)' \
+    "$dirs" "$HOME/.agents/skills" "$ROOT/.agents/skills" || die "skills not copied; fix or remove those links"
+  COPYFILE_DISABLE=1 tar --no-xattrs -chf - "${tar_args[@]}" \
+    | docker exec -i -u node "$NAME" sh -c 'd=$HOME/.claude/skills; rm -rf "$d.new" && mkdir -p "$d.new" \
+        && tar --warning=no-unknown-keyword -xf - -C "$d.new" && rm -rf "$d" && mv "$d.new" "$d"' \
+    || die "copying skills into $NAME failed"
+}
+
 cmd_session() {
   conf; require_reviewed
   running || cmd_up
+  sync_skills
   install_token
   local parent=$$
   # Rotates until the session ends; also stops if this shell is gone (terminal closed, SIGKILL).
