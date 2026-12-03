@@ -1,24 +1,3 @@
--- Image vectors per model, beside the CLIP vectors in image_embeddings.
---
--- Chat screenshot search moves from CLIP ViT-B/32 to SigLIP (ADR 0005); the CLIP
--- vectors stay. This migration adds:
---
---   * image_visual_embeddings: one vector per frame and model. It carries the
---     owner and is tied to the owner's frame by (user_id, image_embedding_id), so
---     deleting the frame deletes its vectors. The vector column is untyped (any
---     dimension); every query filters by model, and searches are exact scans, so
---     there is no index on the vectors.
---   * search_video_images_by_model: the owner's frames of one video ranked by
---     cosine similarity under one model, the same exact-scan shape and result
---     columns as 028's search_video_images_exact.
---   * visual_embedding_coverage: how many of the owner's frames of a video have a
---     vector for a model, so chat uses a model only once a video is covered.
---   * videos_missing_visual_embeddings: videos (of any owner) with frames lacking a
---     vector for a model, for the admin backfill, like videos_missing_face_presence.
---
--- Additive and backward compatible: no existing table or function changes, and the
--- code on main never touches these objects.
-
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS public.image_visual_embeddings (

@@ -24,3 +24,18 @@ def live_function(name: str) -> str:
             body_start = sql.index("AS $$", match.start())
             return sql[match.start():sql.index("$$;", body_start + len("AS $$")) + len("$$;")]
     raise AssertionError(f"no migration defines {name}()")
+
+
+def sql_code(sql: str) -> str:
+    """The SQL without `--` comments."""
+    return "\n".join(line.split("--", 1)[0] for line in sql.splitlines())
+
+
+def declared_types(function_sql: str) -> str:
+    """A function's parameter types as its GRANT and DROP statements name them."""
+    params = function_sql[function_sql.index("(") + 1:function_sql.index(")\nRETURNS")]
+    types = []
+    for param in params.split(",\n"):
+        type_name = param.strip().split()[1]
+        types.append(re.sub(r"\(\d+\)$", "", type_name))
+    return ", ".join(types)

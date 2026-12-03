@@ -1,14 +1,10 @@
-"""Migration 029's per-model image vectors against Postgres: two owners, one shared video_hash.
-
-Skipped unless TEST_DATABASE_URL points at a scratch database with pgvector (and psycopg
-is installed). Everything runs in one schema inside a transaction that is rolled back.
-"""
 import os
 import re
 import uuid
 from pathlib import Path
 
 import pytest
+from test_visual_embeddings_sql import SIGNATURES
 
 BACKEND = Path(__file__).resolve().parents[1]
 SHARED = "shared-hash"
@@ -125,7 +121,7 @@ def test_model_dimension_and_exclusions_filter_the_search(db):
     assert _search(conn, alice) == frames
     assert _search(conn, alice, exclude=[frames[0]]) == frames[1:]
     assert _search(conn, alice, model="other-model", dims=4) == [frames[0]]
-    assert _search(conn, alice, dims=4) == []  # a query of another dimension matches nothing
+    assert _search(conn, alice, dims=4) == []
 
 
 def test_coverage_counts_only_the_owners_frames_of_the_video(db):
@@ -161,24 +157,21 @@ def test_discovery_finds_videos_with_missing_vectors_and_deleting_a_frame_cascad
 
 
 def test_a_vector_cannot_attach_to_another_owners_frame(db):
-    psycopg = pytest.importorskip("psycopg")
+    from psycopg import errors
+
     conn = db[0]
     alice, bob = _owner(conn), _owner(conn)
     alice_frame = _frame(conn, alice, 1.0)
     conn.execute("SAVEPOINT attach")
-    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+    with pytest.raises(errors.ForeignKeyViolation):
         _vec(conn, bob, alice_frame, tilt=0.0)
     conn.execute("ROLLBACK TO SAVEPOINT attach")
 
 
 def test_only_service_role_can_execute_and_rollback_drops_everything(db):
     conn, migrate, schema, roles = db
-    for name, signature in (
-        ("search_video_images_by_model", "uuid, text, text, vector, integer, uuid[]"),
-        ("visual_embedding_coverage", "uuid, text, text"),
-        ("videos_missing_visual_embeddings", "text, integer"),
-    ):
-        target = f"{schema}.{name}({signature})"
+    for name, signature in SIGNATURES.items():
+        target = f"{schema}.{name}({signature.lower()})"
         for role in ("anon", "authenticated"):
             assert not conn.execute(
                 "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (roles[role], target)
@@ -187,7 +180,7 @@ def test_only_service_role_can_execute_and_rollback_drops_everything(db):
             "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (roles["service_role"], target)
         ).fetchone()[0]
 
-    migrate("029_visual_embeddings_per_model.sql")  # applying twice is safe
+    migrate("029_visual_embeddings_per_model.sql")
     migrate("029_visual_embeddings_per_model_rollback.sql")
     assert conn.execute("SELECT to_regclass(%s)", (f"{schema}.image_visual_embeddings",)).fetchone()[0] is None
     assert conn.execute("SELECT count(*) FROM schema_migrations WHERE version = '029'").fetchone()[0] == 0

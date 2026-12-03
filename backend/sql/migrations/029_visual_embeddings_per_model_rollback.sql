@@ -1,11 +1,8 @@
--- Rollback for 029_visual_embeddings_per_model.sql: drops the per-model image
--- vectors and their functions. Every stored SigLIP (or other per-model) vector is
--- deleted; the admin backfill regenerates them from the screenshots. CLIP vectors in
--- image_embeddings are untouched.
+-- Rollback for 029_visual_embeddings_per_model.sql. Deletes every stored per-model
+-- vector; the admin backfill regenerates them. CLIP vectors are untouched.
 -- The backend image from before the SigLIP change works with either schema. Once a
--- backend that reads or writes these objects is deployed, set VISUAL_SEARCH_MODEL=clip
--- (or revert and redeploy) before applying this rollback; that backend falls back to
--- CLIP when the functions are missing, but its indexing writes would fail and log.
+-- backend that uses these objects is deployed, set VISUAL_SEARCH_MODEL=clip (or
+-- redeploy the previous image) before applying this rollback.
 
 BEGIN;
 

@@ -8,6 +8,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 -- Drop existing table if it exists
 DROP TABLE IF EXISTS image_visual_embeddings;
+DROP TABLE IF EXISTS image_caption_sentences;
 DROP TABLE IF EXISTS image_embeddings CASCADE;
 
 -- Image embeddings table using pgvector
@@ -410,7 +411,6 @@ GRANT EXECUTE ON FUNCTION public.search_video_images_exact(UUID, TEXT, vector, I
 REVOKE ALL ON FUNCTION public.image_clip_embeddings_by_ids(UUID, TEXT, UUID[]) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.image_clip_embeddings_by_ids(UUID, TEXT, UUID[]) TO service_role;
 
--- Per-model image vectors (SigLIP) and their search, coverage and discovery functions (migration 029).
 CREATE TABLE IF NOT EXISTS public.image_visual_embeddings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES public.user_profiles(id) ON DELETE CASCADE,
