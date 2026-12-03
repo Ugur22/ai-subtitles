@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-03
-- Applies to: `backend/services/chat/visual_retrieval.py`, `backend/services/chat/visual_diagnostics.py`, the screenshot search in `backend/services/image_embedding_service.py`, `backend/sql/migrations/028_visual_search_exact_scan.sql` and the chat-caption migration that follows it (029)
+- Applies to: `backend/services/chat/visual_retrieval.py`, `backend/services/chat/visual_diagnostics.py`, the screenshot search in `backend/services/image_embedding_service.py`, `backend/sql/migrations/028_visual_search_exact_scan.sql` and the chat-caption migration that follows it (the next free number; 029 went to ADR 0005)
 
 ## Context
 A video has 1,400-1,700 indexed screenshots (CLIP ViT-B-32 vectors in `image_embeddings`), and ingest captions at most `CAPTION_MAX_FRAMES` (300) of them (`config.py`, migration 026). Chat questions about specific scenes, silent ones especially, kept getting the same few frames. The code shows why:
@@ -19,7 +19,7 @@ Per-video screenshot retrieval:
 - Fuses CLIP and caption evidence by rank instead of max.
 - Selects frames with maximal marginal relevance over the stored CLIP vectors plus a time penalty.
 - When the selected frames don't support the question, runs a deterministic, bounded evidence loop inside `visual_retrieval.py`, with no LLM call. It tries reformulated variants, neighbouring frames and frames not yet inspected.
-- May caption a few uncaptioned candidates on demand, with the ingest caption provider and prompt and the user's saved key. Chat captions are neutral descriptions, stored and reused like ingest captions, and never the answer to one question. Their budget is separate from the ingest cap: 4 per turn, 200 per video on top of the ingest cap, 300 per user per day (user's decision). It is enforced inside the claim function and counted in an append-only usage table (029).
+- May caption a few uncaptioned candidates on demand, with the ingest caption provider and prompt and the user's saved key. Chat captions are neutral descriptions, stored and reused like ingest captions, and never the answer to one question. Their budget is separate from the ingest cap: 4 per turn, 200 per video on top of the ingest cap, 300 per user per day (user's decision). It is enforced inside the claim function and counted in an append-only usage table (a later migration).
 
 ## Alternatives considered
 - **Global HNSW with the owner filter, or `hnsw.iterative_scan`.** Rejected for the reasons in ADR 0003: recall depends on the video's share of the table, and iterative scan ties us to pgvector 0.8.
@@ -43,7 +43,7 @@ ADR 0002's 12 s loop budget still governs the agent's own lookups.
 Costs: each scan is linear in the video's frame count (~1,700 × 512 floats, milliseconds). Chat captions spend the user's key, and a turn that captions waits for the calls.
 
 ## Consequences and limitations
-- The caption budgets, the claim-by-ids function and the usage table come with 029. Until it ships, chat never captions.
+- The caption budgets, the claim-by-ids function and the usage table come with a later migration (029 went to ADR 0005). Until it ships, chat never captions.
 - **Revisit** when a video exceeds ~5,000 frames or the p95 of an exact scan exceeds 300 ms (the `[visual-diag]` log line records stage timings). Options then: one scan taking an array of query vectors, or a per-video index.
 - Excluding frames already shown needs the client to send them back, which is an additive request field.
 
