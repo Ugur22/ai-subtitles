@@ -128,6 +128,10 @@ class Settings(BaseSettings):
     # Captioning makes only API calls but runs while the worker holds the GPU slot;
     # the CPU-side backfill cron captions the remaining frames afterwards.
     CAPTION_WORKER_MAX_FRAMES: int = 120
+    # Target temporal spacing for cumulative per-video captions. Long videos cap at
+    # CAPTION_MAX_FRAMES (300); shorter videos stop once they reach ~1 frame per
+    # CAPTION_TARGET_INTERVAL_SECONDS (floored at CAPTION_WORKER_MAX_FRAMES).
+    CAPTION_TARGET_INTERVAL_SECONDS: float = 15.0
     CAPTION_MAX_ATTEMPTS: int = 3
     CAPTION_CLAIM_LEASE_SECONDS: int = 600
     CAPTION_BACKFILL_ENABLED: bool = True

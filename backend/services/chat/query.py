@@ -182,7 +182,14 @@ def _resolve_contextual_visual_question(
         r"|she|her|hers|herself|he|him|his|himself|they|their)\b",
         q_lower,
     ))
-    if not has_followup_reference:
+    has_elliptical_followup = (
+        len(q_lower.split()) <= 8
+        and bool(re.match(
+            r"^\s*(?:also|and|or|but|still|even|not even|nor|neither|what about|how about)\b",
+            q_lower,
+        ))
+    )
+    if not has_followup_reference and not has_elliptical_followup:
         return question
 
     recent_user_text = " ".join(
@@ -287,8 +294,18 @@ def _visual_query_variants(
         "me", "about", "whether", "if", "there", "any", "images", "image",
         "screenshots", "screenshot", "picture", "pictures", "of", "in",
         "looks", "looking", "amazing", "beautiful", "hot",
+        "not", "never", "no", "a", "an", "the", "to", "involving",
     }
-    tokens = [tok for tok in cleaned.split() if tok and tok not in stop_words]
+    tokens = []
+    seen_person = False
+    for tok in cleaned.split():
+        if not tok or tok in stop_words:
+            continue
+        if tok == "person":
+            if seen_person:
+                continue
+            seen_person = True
+        tokens.append(tok)
     compact = " ".join(tokens)
 
     intent_phrases: list[str] = []

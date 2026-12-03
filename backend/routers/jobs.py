@@ -1332,6 +1332,9 @@ async def backfill_captions(
                     require_user_key=True,
                     caption_provider=caption_provider,
                 )
+                if run.claimed == 0:
+                    stats["skipped"] += 1
+                    continue
                 stats["captioned_images"] += run.stored
                 stats["processed_videos"] += 1
                 # Claimed frames spent an attempt whether or not the API call succeeded.

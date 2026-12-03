@@ -986,3 +986,66 @@ def test_key_problem_is_written_even_when_the_run_times_out(caption_setup, monke
     ))
 
     assert len(calls) == 1
+
+
+def test_video_caption_cap_scales_with_duration_and_bounds(monkeypatch):
+    monkeypatch.setattr(image_module.settings, "CAPTION_MAX_FRAMES", 300)
+    monkeypatch.setattr(image_module.settings, "CAPTION_WORKER_MAX_FRAMES", 120)
+    monkeypatch.setattr(image_module.settings, "CAPTION_TARGET_INTERVAL_SECONDS", 15.0)
+
+    cap = image_module.ImageEmbeddingService._video_caption_cap
+    assert cap(5 * 60) == 120
+    assert cap(30 * 60) == 120
+    assert cap(60 * 60) == 240
+    assert cap(80 * 60) == 300
+    assert cap(120 * 60) == 300
+    assert cap(None) == 300
+
+
+def test_per_video_cumulative_caption_cap_is_owner_scoped_and_bypassed_by_force(caption_setup, monkeypatch):
+    service, client, _, generated = caption_setup
+    monkeypatch.setattr(image_module.settings, "CAPTION_MAX_FRAMES", 300)
+    monkeypatch.setattr(image_module.settings, "CAPTION_WORKER_MAX_FRAMES", 120)
+    monkeypatch.setattr(image_module.settings, "CAPTION_TARGET_INTERVAL_SECONDS", 15.0)
+
+    counts = {"alice": 300, "bob": 299}
+    monkeypatch.setattr(
+        image_module.ImageEmbeddingService,
+        "_video_image_duration",
+        staticmethod(lambda _c, _u, _vh: 4800.0),
+    )
+    monkeypatch.setattr(
+        image_module.ImageEmbeddingService,
+        "_count_captioned_frames",
+        staticmethod(lambda _c, uid, _vh, _m: counts.get(uid, 0)),
+    )
+
+    # Alice already hit 300: zero frames claimed, zero API calls.
+    alice_run = asyncio.run(service.caption_video_images("same-hash", "alice", max_frames=32))
+    assert (alice_run.claimed, alice_run.attempted, alice_run.stored) == (0, 0, 0)
+    assert generated == []
+    assert not any(name == "claim_caption_frames" for name, _ in client.calls)
+
+    # Bob is at 299 on the same video_hash: clamps batch_limit to 1.
+    bob_run = asyncio.run(service.caption_video_images("same-hash", "bob", max_frames=32))
+    assert (bob_run.claimed, bob_run.attempted, bob_run.stored) == (1, 1, 1)
+    bob_claim = next(p for n, p in client.calls if n == "claim_caption_frames" and p["p_user_id"] == "bob")
+    assert bob_claim["batch_limit"] == 1
+
+    # force=True bypasses the cumulative cap for Alice.
+    client.calls.clear()
+    forced = asyncio.run(service.caption_video_images("same-hash", "alice", max_frames=2, force=True))
+    assert forced.claimed == 2
+    assert any(n == "claim_caption_frames" and p["p_user_id"] == "alice" for n, p in client.calls)
+
+
+def test_cron_backfill_skips_capped_video_without_consuming_batch_slot(backfill):
+    backfill.candidates = [("alice", "capped-video")]
+    backfill.keys = {"alice": "alice-key"}
+    backfill.claimed = 0
+
+    response = backfill.call(batch_size=3)
+
+    assert response.skipped == 1
+    assert response.processed_videos == 0
+    assert response.captioned_images == 0

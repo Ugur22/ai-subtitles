@@ -39,7 +39,18 @@ def _caption_frame(start: float, similarity: float = 0.80) -> dict:
     }
 
 
-def _run_retrieval(monkeypatch, question, clip_frames, caption_frames, speakers=()):
+def _run_retrieval(
+    monkeypatch,
+    question,
+    clip_frames,
+    caption_frames,
+    speakers=(),
+    face_embeddings=None,
+    face_presence=None,
+    restricted_clip_frames=(),
+    restricted_caption_frames=(),
+    captured_caption_queries=None,
+):
     monkeypatch.setattr(visual_retrieval.image_embedding_service, "image_collection_exists", lambda vh, uid: True)
     monkeypatch.setattr(visual_retrieval, "_extract_all_speakers_from_query", lambda q, vh: list(speakers))
     monkeypatch.setattr(
@@ -55,17 +66,47 @@ def _run_retrieval(monkeypatch, question, clip_frames, caption_frames, speakers=
         "search_images",
         lambda *a, **kw: [dict(f) for f in clip_frames],
     )
+
+    def fake_caption_search(vh, query, uid, n_results=6):
+        if captured_caption_queries is not None:
+            captured_caption_queries.append(("global", query))
+        return [dict(f) for f in caption_frames]
+
+    def fake_restricted_clip(vh, query, uid, ids, n_results=5):
+        return [dict(f) for f in restricted_clip_frames]
+
+    def fake_restricted_caption(vh, query, uid, ids, n_results=6):
+        if captured_caption_queries is not None:
+            captured_caption_queries.append(("restricted", query, list(ids)))
+        return [dict(f) for f in restricted_caption_frames]
+
     monkeypatch.setattr(
         visual_retrieval.image_embedding_service,
         "search_images_by_caption",
-        lambda *a, **kw: [dict(f) for f in caption_frames],
+        fake_caption_search,
     )
-    monkeypatch.setattr(visual_retrieval, "_load_speaker_face_embeddings", lambda vh, names: {})
+    monkeypatch.setattr(
+        visual_retrieval.image_embedding_service,
+        "search_images_within",
+        fake_restricted_clip,
+    )
+    monkeypatch.setattr(
+        visual_retrieval.image_embedding_service,
+        "search_images_by_caption_within",
+        fake_restricted_caption,
+    )
+    monkeypatch.setattr(
+        visual_retrieval,
+        "_load_speaker_face_embeddings",
+        lambda vh, names: dict(face_embeddings or {}),
+    )
 
-    async def empty_presence(vh, embs):
+    async def fake_presence(vh, embs):
+        if face_presence is not None:
+            return face_presence
         return {}, {name: [] for name in embs}
 
-    monkeypatch.setattr(visual_retrieval, "_load_face_presence", empty_presence)
+    monkeypatch.setattr(visual_retrieval, "_load_face_presence", fake_presence)
     monkeypatch.setattr(
         visual_retrieval,
         "_face_tag_image_results",
@@ -138,3 +179,202 @@ def test_speaker_hybrid_ranking_preserves_clip_candidates_with_partial_captions(
     assert len(sources) == 6
     assert sum(1 for s in sources if s["source_kind"] == "caption") <= 3
     assert sum(1 for s in sources if s["source_kind"] == "clip" and s["start"] > 3000.0) >= 3
+
+
+def test_caption_action_match_beats_unrelated_high_face_score_talking_head(monkeypatch):
+    talking_heads = [_clip_frame(100.0 + i * 20.0, similarity=0.21) for i in range(6)]
+    action_moderate_face = _caption_frame(500.0, similarity=0.75)
+    action_face_turned_away = _caption_frame(808.0, similarity=0.75)
+
+    presence_by_image = {
+        f"clip-{100 + i * 20}": {"Concetta": 0.88} for i in range(6)
+    }
+    presence_by_image["cap-500"] = {"Concetta": 0.55}
+    # Frame at 808s has no direct face detection (face_score=0.0), but Concetta's
+    # face presence timeline includes a frame 8s earlier at 800s.
+    timelines = {
+        "Concetta": [(100.0 + i * 20.0, 101.0 + i * 20.0) for i in range(6)]
+        + [(500.0, 501.0), (799.0, 800.0)]
+    }
+
+    vis = _run_retrieval(
+        monkeypatch,
+        "is Concetta kissing someone?",
+        talking_heads,
+        [action_moderate_face, action_face_turned_away],
+        speakers=["Concetta"],
+        face_embeddings={"Concetta": [1.0, 0.0]},
+        face_presence=(presence_by_image, timelines),
+    )
+
+    top_starts = [s["start"] for s in vis["visual_sources"][:2]]
+    assert set(top_starts) == {500.0, 808.0}
+    assert vis["visual_sources"][0]["source_kind"] == "caption"
+
+
+def test_person_restricted_caption_search_surfaces_named_person_captions(monkeypatch):
+    clip_frames = [_clip_frame(200.0 + i * 20.0, similarity=0.22) for i in range(6)]
+    other_person_captions = [_caption_frame(100.0 + i * 10.0, similarity=0.80) for i in range(6)]
+    concetta_caption = _caption_frame(950.0, similarity=0.76)
+
+    presence_by_image = {"cap-950": {"Concetta": 0.65}}
+    timelines = {"Concetta": [(950.0, 951.0)]}
+    captured = []
+
+    vis = _run_retrieval(
+        monkeypatch,
+        "is Concetta swimming?",
+        clip_frames,
+        other_person_captions,
+        speakers=["Concetta"],
+        face_embeddings={"Concetta": [1.0, 0.0]},
+        face_presence=(presence_by_image, timelines),
+        restricted_caption_frames=[concetta_caption],
+        captured_caption_queries=captured,
+    )
+
+    assert any(call[0] == "restricted" and "cap-950" in call[2] for call in captured)
+    assert any(s["start"] == 950.0 and s["source_kind"] == "caption" for s in vis["visual_sources"])
+
+
+def test_search_images_by_caption_within_is_owner_scoped(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    import pytest
+    from services import image_embedding_service as image_module
+
+    class Encoder:
+        def encode(self, texts, **_kwargs):
+            return np.array([[1.0, 0.0] for _ in texts])
+
+    rows = [
+        {
+            "id": "a-1",
+            "user_id": "alice",
+            "video_hash": HASH,
+            "segment_id": "seg-1",
+            "start_time": 10.0,
+            "end_time": 12.0,
+            "speaker": "SPEAKER_00",
+            "screenshot_url": f"alice/{HASH}/10.00.jpg",
+            "caption": "Alice frame",
+            "caption_embedding": [1.0, 0.0],
+            "caption_embedding_model": image_module.settings.TEXT_EMBEDDING_MODEL,
+        },
+        {
+            "id": "b-1",
+            "user_id": "bob",
+            "video_hash": HASH,
+            "segment_id": "seg-1",
+            "start_time": 10.0,
+            "end_time": 12.0,
+            "speaker": "SPEAKER_00",
+            "screenshot_url": f"bob/{HASH}/10.00.jpg",
+            "caption": "Bob frame",
+            "caption_embedding": [1.0, 0.0],
+            "caption_embedding_model": image_module.settings.TEXT_EMBEDDING_MODEL,
+        },
+    ]
+
+    class Query:
+        def __init__(self):
+            self.eqs = {}
+            self.ins = {}
+
+        def select(self, *_a, **_kw):
+            return self
+
+        def eq(self, col, val):
+            self.eqs[col] = val
+            return self
+
+        def in_(self, col, vals):
+            self.ins[col] = set(vals)
+            return self
+
+        def execute(self):
+            matched = [
+                dict(r)
+                for r in rows
+                if all(r.get(k) == v for k, v in self.eqs.items())
+                and all(r.get(k) in v for k, v in self.ins.items())
+            ]
+            return SimpleNamespace(data=matched)
+
+    storage = SimpleNamespace(
+        parse_screenshot_key=lambda ref: ref,
+        is_owned_screenshot_key=lambda key, owner, vh, **_kw: key.startswith(f"{owner}/{vh}/"),
+        generate_download_url=lambda key: f"fresh:{key}",
+    )
+
+    monkeypatch.setattr(image_module.settings, "ENABLE_VISION_CAPTIONS", True)
+    monkeypatch.setattr(image_module, "supabase", lambda: SimpleNamespace(table=lambda _n: Query()))
+    monkeypatch.setattr(image_module, "get_media_storage", lambda: storage)
+    monkeypatch.setattr(
+        image_module.ImageEmbeddingService,
+        "caption_embedding_model",
+        property(lambda _: Encoder()),
+    )
+
+    svc = image_module.ImageEmbeddingService()
+    with pytest.raises(ValueError):
+        svc.search_images_by_caption_within(HASH, "action", "", ["a-1"])
+
+    alice_hits = svc.search_images_by_caption_within(HASH, "action", "alice", ["a-1", "b-1"])
+    assert [h["metadata"]["image_embedding_id"] for h in alice_hits] == ["a-1"]
+    assert alice_hits[0]["screenshot_url"] == f"fresh:alice/{HASH}/10.00.jpg"
+    assert alice_hits[0]["caption"] == "Alice frame"
+
+    bob_hits = svc.search_images_by_caption_within(HASH, "action", "bob", ["a-1", "b-1"])
+    assert [h["metadata"]["image_embedding_id"] for h in bob_hits] == ["b-1"]
+    assert bob_hits[0]["screenshot_url"] == f"fresh:bob/{HASH}/10.00.jpg"
+
+
+def test_select_with_caption_cap_deduplicates_nearby_timestamps():
+    candidates = [
+        _clip_frame(100.0, similarity=0.35),
+        _clip_frame(101.0, similarity=0.34),
+        _clip_frame(102.5, similarity=0.33),
+        _clip_frame(200.0, similarity=0.30),
+        _clip_frame(300.0, similarity=0.29),
+        _clip_frame(400.0, similarity=0.28),
+    ]
+    selected = visual_retrieval._select_with_caption_cap(
+        candidates, 4, visual_retrieval._scene_score
+    )
+    starts = [item["metadata"]["start"] for item in selected]
+    assert starts == [100.0, 200.0, 300.0, 400.0]
+
+    # When total candidates <= limit, all are kept cleanly.
+    small = visual_retrieval._select_with_caption_cap(
+        candidates[:3], 6, visual_retrieval._scene_score
+    )
+    assert len(small) == 3
+
+
+def test_visual_query_variants_strips_negations_and_filler_and_feeds_caption_search(monkeypatch):
+    from services.chat.query import _visual_query_variants
+
+    variants = _visual_query_variants(
+        "is she not going to kiss the person involving person?"
+    )
+    assert variants[0] == "she going kiss person"
+    assert "not" not in variants[0].split()
+    assert "involving" not in variants[0].split()
+
+    variants_neg = _visual_query_variants(
+        "does person have no time to never swim in the pool involving person"
+    )
+    assert variants_neg[0] == "person have time swim pool"
+
+    captured = []
+    _run_retrieval(
+        monkeypatch,
+        "is Concetta not kissing the actor in this film?",
+        [_clip_frame(100.0, similarity=0.25)],
+        [_caption_frame(200.0, similarity=0.75)],
+        speakers=["Concetta"],
+        captured_caption_queries=captured,
+    )
+    assert captured and captured[0][0] == "global"
+    assert captured[0][1] == "person kissing actor"
