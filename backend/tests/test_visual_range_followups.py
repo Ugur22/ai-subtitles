@@ -423,6 +423,8 @@ def test_ranking_reads_at_most_200_frames_spread_over_the_ranges(monkeypatch):
     ("Describe what is going on", False),
     ("Who is the person there?", False),
     ("and what happens form the 45 minute mark till 48", False),
+    ("What happens in the scene without dialogue around 3 minutes?", False),
+    ("Is there music in the silent scene there?", False),
 ])
 def test_only_questions_naming_something_to_look_for_are_ranked(question, ranked):
     assert visual_retrieval._has_visual_subject(question) is ranked

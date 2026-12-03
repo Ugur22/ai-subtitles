@@ -276,7 +276,8 @@ _GENERIC_SCENE_WORDS = frozenset(
     "onto out over inside just any some something anything say says said saying talk talks talking "
     "talked speak speaks speaking spoke tell tells told ask asks asked mention mentions mentioned person "
     "people man woman men women guy someone somebody everyone stop stops stopped start starts started "
-    "leave leaves left come comes came go goes went get gets got form".split()
+    "leave leaves left come comes came go goes went get gets got form dialogue dialog without silent "
+    "silence quiet speech sound sounds music noise audio voice voices loud hear heard".split()
 )
 
 
@@ -322,8 +323,10 @@ def _mmr_order(
     if len(head) <= 1 and not picked:
         return ranked
     scores = [score_key(item) for item in head]
-    low, high = min(scores, default=0.0), max(scores, default=0.0)
-    relevance = [(score - low) / (high - low) if high > low else 1.0 for score in scores]
+    # Relative to the best score, not stretched over the pool's range: frames whose scores
+    # differ by 0.01 stay nearly equal, so diversity decides between them.
+    high = max(scores, default=0.0)
+    relevance = [max(0.0, score) / high if high > 0 else 1.0 for score in scores]
     order: list[int] = []
     penalty = [max((_frame_similarity(item, p, vectors) for p in picked), default=0.0) for item in head]
     remaining = list(range(len(head)))
