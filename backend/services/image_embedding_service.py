@@ -1304,6 +1304,29 @@ class ImageEmbeddingService:
             print(f"[ImageEmbedding] Time-range image lookup failed: {error}")
             return []
 
+    def frame_times(self, video_hash: str, user_id: str) -> List[Dict]:
+        """Every indexed frame's id and time span, owner-scoped, in time order."""
+        if not user_id:
+            raise ValueError("user_id is required for frame lookup")
+        client = supabase()
+        frames: List[Dict] = []
+        page = 1000
+        offset = 0
+        while True:
+            rows = (
+                client.table("image_embeddings")
+                .select("id, start_time, end_time")
+                .eq("user_id", user_id)
+                .eq("video_hash", video_hash)
+                .order("start_time", desc=False)
+                .range(offset, offset + page - 1)
+                .execute()
+            ).data or []
+            frames.extend(rows)
+            if len(rows) < page:
+                return frames
+            offset += page
+
     def indexed_image_count(self, video_hash: str, user_id: str) -> int:
         try:
             client = supabase()

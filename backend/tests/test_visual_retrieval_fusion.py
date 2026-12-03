@@ -51,6 +51,7 @@ def _run_retrieval(
     restricted_caption_frames=(),
     captured_caption_queries=None,
     clip_vectors=None,
+    scene_frames=None,
 ):
     monkeypatch.setattr(visual_retrieval.image_embedding_service, "indexed_image_count", lambda vh, uid: 1500)
     monkeypatch.setattr(visual_retrieval, "_extract_all_speakers_from_query", lambda q, vh: list(speakers))
@@ -71,6 +72,23 @@ def _run_retrieval(
         visual_retrieval.image_embedding_service,
         "clip_embeddings_by_ids",
         lambda *a, **kw: dict(clip_vectors or {}),
+    )
+
+    all_frames = [
+        *clip_frames, *caption_frames, *restricted_clip_frames, *restricted_caption_frames,
+        *(scene_frames or ()),
+    ]
+    monkeypatch.setattr(
+        visual_retrieval.image_embedding_service,
+        "frame_times",
+        lambda vh, uid: [
+            {
+                "id": f["metadata"]["image_embedding_id"],
+                "start_time": f["metadata"]["start"],
+                "end_time": f["metadata"]["end"],
+            }
+            for f in all_frames
+        ],
     )
 
     def fake_caption_search(vh, query, uid, n_results=6):
@@ -241,6 +259,117 @@ def test_person_restricted_caption_search_surfaces_named_person_captions(monkeyp
 
     assert any(call[0] == "restricted" and "cap-950" in call[2] for call in captured)
     assert any(s["start"] == 950.0 and s["source_kind"] == "caption" for s in vis["visual_sources"])
+
+
+def test_named_person_act_beats_her_close_ups_and_other_peoples_acts(monkeypatch):
+    # The 2026-12-03 case: "is there a scene where Concetta is having sex?" returned six
+    # close-ups of her face (CLIP ~0.27, face ~0.76) instead of her scene at 3834s,
+    # where her face matches weakly (0.52) and the caption describes the act.
+    close_ups = [_clip_frame(900.0 + i * 12.0, similarity=0.277) for i in range(6)]
+    her_act = _caption_frame(3834.0, similarity=0.667)
+    other_peoples_acts = [_caption_frame(4110.0 + i * 40.0, similarity=0.78) for i in range(4)]
+
+    presence_by_image = {f"clip-{900 + i * 12}": {"Concetta": 0.76} for i in range(6)}
+    presence_by_image["cap-3834"] = {"Concetta": 0.52}
+    timelines = {
+        "Concetta": [(900.0 + i * 12.0, 901.0 + i * 12.0) for i in range(6)] + [(3834.0, 3835.0)]
+    }
+
+    vis = _run_retrieval(
+        monkeypatch,
+        "is there a scene where Concetta is having sex?",
+        close_ups,
+        other_peoples_acts,
+        speakers=["Concetta"],
+        face_embeddings={"Concetta": [1.0, 0.0]},
+        face_presence=(presence_by_image, timelines),
+        restricted_caption_frames=[her_act],
+    )
+
+    starts = [s["start"] for s in vis["visual_sources"]]
+    assert starts[0] == 3834.0
+    assert not any(start >= 4100.0 for start in starts)
+
+
+def test_person_scene_search_includes_frames_where_her_face_is_turned_away(monkeypatch):
+    face_matched = _clip_frame(1000.0, similarity=0.22)
+    turned_away = _caption_frame(1010.0, similarity=0.75)
+    far_away = _clip_frame(2000.0, similarity=0.22)
+    captured = []
+
+    vis = _run_retrieval(
+        monkeypatch,
+        "is Concetta swimming?",
+        [face_matched],
+        [],
+        speakers=["Concetta"],
+        face_embeddings={"Concetta": [1.0, 0.0]},
+        face_presence=({"clip-1000": {"Concetta": 0.7}}, {"Concetta": [(1000.0, 1001.0)]}),
+        restricted_caption_frames=[turned_away],
+        captured_caption_queries=captured,
+        scene_frames=[far_away],
+    )
+
+    searched_ids = next(call[2] for call in captured if call[0] == "restricted")
+    assert "cap-1010" in searched_ids
+    assert "clip-2000" not in searched_ids
+    assert vis["visual_sources"][0]["start"] == 1010.0
+
+
+def test_person_scene_spans_pad_and_merge_face_matches():
+    spans = visual_retrieval._person_scene_spans({
+        "A": [(100.0, 101.0), (120.0, 121.0)],
+        "B": [(500.0, 502.0)],
+    })
+    assert spans == [(85.0, 136.0), (485.0, 517.0)]
+
+
+def test_frame_times_is_owner_scoped_and_pages(monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    from services import image_embedding_service as image_module
+
+    rows = [
+        {"id": f"a-{i}", "user_id": "alice", "video_hash": HASH, "start_time": float(i), "end_time": i + 1.0}
+        for i in range(1500)
+    ] + [{"id": "b-1", "user_id": "bob", "video_hash": HASH, "start_time": 5.0, "end_time": 6.0}]
+
+    class Query:
+        def __init__(self):
+            self.eqs = {}
+            self.bounds = (0, len(rows))
+
+        def select(self, *_a, **_kw):
+            return self
+
+        def eq(self, col, val):
+            self.eqs[col] = val
+            return self
+
+        def order(self, *_a, **_kw):
+            return self
+
+        def range(self, start, end):
+            self.bounds = (start, end + 1)
+            return self
+
+        def execute(self):
+            matched = [
+                {k: r[k] for k in ("id", "start_time", "end_time")}
+                for r in rows
+                if all(r.get(k) == v for k, v in self.eqs.items())
+            ]
+            return SimpleNamespace(data=matched[self.bounds[0]:self.bounds[1]])
+
+    monkeypatch.setattr(image_module, "supabase", lambda: SimpleNamespace(table=lambda _n: Query()))
+    svc = image_module.ImageEmbeddingService()
+
+    with pytest.raises(ValueError):
+        svc.frame_times(HASH, "")
+    alice = svc.frame_times(HASH, "alice")
+    assert len(alice) == 1500
+    assert all(frame["id"].startswith("a-") for frame in alice)
+    assert [frame["id"] for frame in svc.frame_times(HASH, "bob")] == ["b-1"]
 
 
 def test_search_images_by_caption_within_is_owner_scoped(monkeypatch):

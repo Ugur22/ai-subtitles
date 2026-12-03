@@ -289,6 +289,29 @@ def _clip_pool_size(eligible_frames: Optional[int], n_images: int) -> int:
     return max(n_images * 4, min(120, max(32, (eligible_frames or 0) // 25)))
 
 
+def _person_scene_spans(timelines: dict[str, list[tuple[float, float]]]) -> list[tuple[float, float]]:
+    """Where the named people are on screen: their face-matched frames, padded and merged.
+
+    The padding keeps the frames of the same scene where the face is turned away or
+    too small to match, which is often the moment the question is about.
+    """
+    pad = _FACE_PRESENCE_PROXIMITY_SECONDS
+    padded = sorted(
+        (start - pad, end + pad) for spans in timelines.values() for start, end in spans
+    )
+    merged: list[tuple[float, float]] = []
+    for start, end in padded:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _within_spans(start: float, end: float, spans: list[tuple[float, float]]) -> bool:
+    return any(start <= span_end and end >= span_start for span_start, span_end in spans)
+
+
 def _frame_start(result: dict) -> float:
     return float((result.get("metadata") or {}).get("start") or 0.0)
 
@@ -824,6 +847,7 @@ async def _retrieve_visual_context_impl(
         # appears. A global CLIP top-K is dominated by other people's frames, so
         # "person + action" queries would otherwise never reach her real scenes.
         preloaded_presence = None
+        person_scoped = False
         if speaker_names and images_indexed:
             presence_face_embeddings = _load_speaker_face_embeddings(video_hash, speaker_names)
             if presence_face_embeddings:
@@ -833,6 +857,25 @@ async def _retrieve_visual_context_impl(
                     await _load_face_presence(video_hash, presence_face_embeddings),
                 )
                 present_ids = sorted(preloaded_presence[1][0])
+                person_spans = _person_scene_spans(preloaded_presence[1][1])
+                scene_ids = present_ids
+                if person_spans:
+                    try:
+                        frames = await _run_in_executor(
+                            image_embedding_service.frame_times, video_hash, user_id
+                        )
+                        in_scene = {
+                            str(frame["id"])
+                            for frame in frames
+                            if _within_spans(
+                                float(frame.get("start_time") or 0.0),
+                                float(frame.get("end_time") or 0.0),
+                                person_spans,
+                            )
+                        }
+                        scene_ids = sorted(set(present_ids) | in_scene)
+                    except Exception as e:
+                        print(f"  Person scene frame lookup failed (using face-matched frames): {e}")
                 restricted_added = 0
                 for query_variant in query_variants:
                     variant_results = await _run_in_executor(
@@ -840,25 +883,26 @@ async def _retrieve_visual_context_impl(
                         video_hash,
                         query_variant,
                         user_id,
-                        present_ids,
-                        n_results=max(n_images, 4),
+                        scene_ids,
+                        n_results=pool_size,
                     )
                     restricted_added += _merge_clip_candidates(
                         variant_results, query_variant, seen_image_paths, image_results, diag, "person_clip"
                     )
                 print(
                     f"Person-restricted scene search: {len(present_ids)} frames with "
-                    f"{', '.join(speaker_names)}, {restricted_added} new candidates added"
+                    f"{', '.join(speaker_names)} in {len(person_spans)} scenes "
+                    f"({len(scene_ids)} frames), {restricted_added} new candidates added"
                 )
-                if present_ids:
+                if scene_ids:
                     from config import settings
                     restricted_captions = await _run_in_executor(
                         image_embedding_service.search_images_by_caption_within,
                         video_hash,
                         caption_query,
                         user_id,
-                        present_ids,
-                        n_results=max(n_images, 6),
+                        scene_ids,
+                        n_results=caption_limit,
                     )
                     restricted_cap_added = _merge_caption_candidates(
                         restricted_captions, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY,
@@ -869,6 +913,20 @@ async def _retrieve_visual_context_impl(
                             f"Person-restricted caption search: {len(restricted_captions)} matches, "
                             f"{restricted_cap_added} new candidates added"
                         )
+                # Person first: the act is searched only inside the scenes where the
+                # named person is on screen, so frames of anyone else can't win.
+                in_person_scenes = [
+                    result for result in image_results
+                    if _within_spans(
+                        float(result["metadata"].get("start") or 0.0),
+                        float(result["metadata"].get("end") or 0.0),
+                        person_spans,
+                    )
+                ]
+                if in_person_scenes:
+                    diag.exclude("outside_person_scenes", len(image_results) - len(in_person_scenes))
+                    image_results = in_person_scenes
+                    person_scoped = True
                 diag.timed("person", stage_started)
         person_frames_found = bool(preloaded_presence and preloaded_presence[1][0])
 
@@ -1070,7 +1128,11 @@ async def _retrieve_visual_context_impl(
                     norm_scene = _normalized_scene_score(result)
                     identity = _identity_score(result, face_tags_available, has_face_presence)
 
-                    if face_tags_available and configured_visual_query:
+                    if person_scoped:
+                        # Every candidate is already in the person's scenes, so identity
+                        # only breaks ties; weighting it more ranks close-ups over the act.
+                        result['hybrid_score'] = 0.95 * norm_scene + 0.05 * identity
+                    elif face_tags_available and configured_visual_query:
                         result['hybrid_score'] = 0.90 * norm_scene + 0.10 * identity
                     elif face_tags_available:
                         result['hybrid_score'] = 0.70 * norm_scene + 0.30 * identity
@@ -1079,7 +1141,9 @@ async def _retrieve_visual_context_impl(
 
                 image_results.sort(key=lambda x: x.get('hybrid_score', 0), reverse=True)
 
-                if face_tags_available and configured_visual_query:
+                if person_scoped:
+                    ranking_mode = "person scenes: 95% scene + 5% identity"
+                elif face_tags_available and configured_visual_query:
                     ranking_mode = "90% scene + 10% identity"
                 elif face_tags_available:
                     ranking_mode = "70% scene + 30% identity"
