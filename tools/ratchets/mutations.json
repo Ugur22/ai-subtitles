@@ -873,6 +873,42 @@
         "test_a_key_re_saved_after_the_failure_keeps_its_fresh_status"
       ],
       "why": "a caption run that failed before the owner re-saved or re-tested their key must not flag the fresh key invalid"
+    },
+    {
+      "id": "visual-search-drops-frame-owner-filter",
+      "file": "backend/sql/migrations/028_visual_search_exact_scan.sql",
+      "find": "      AND ie.user_id = p_user_id\n      AND ie.video_hash = target_video_hash\n      AND NOT EXISTS",
+      "replace": "      AND ie.video_hash = target_video_hash\n      AND NOT EXISTS",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_visual_search_sql.py",
+        "-k",
+        "test_exact_search_scopes_frames_to_the_owner_and_video"
+      ],
+      "why": "the exact screenshot search must rank only the caller's own frames; another user's frames with the same video_hash would otherwise take the caller's result slots"
+    },
+    {
+      "id": "visual-embedding-lookup-drops-owner-filter",
+      "file": "backend/sql/migrations/028_visual_search_exact_scan.sql",
+      "find": "    AND ie.user_id = p_user_id\n    AND ie.video_hash = target_video_hash\n    AND ie.id = ANY",
+      "replace": "    AND ie.video_hash = target_video_hash\n    AND ie.id = ANY",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_visual_search_sql.py",
+        "-k",
+        "test_embedding_lookup_is_owner_scoped_and_capped"
+      ],
+      "why": "frame ids passed to the CLIP vector lookup can come from a request; without the owner filter they could return another user's vectors"
     }
   ]
 }
