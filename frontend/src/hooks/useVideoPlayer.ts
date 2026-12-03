@@ -3,7 +3,7 @@
  * Handles playback, volume, seeking, and keyboard shortcuts
  */
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { isEditableTarget } from "../utils/dom";
 
 interface UseVideoPlayerOptions {
@@ -19,6 +19,9 @@ export const useVideoPlayer = (options: UseVideoPlayerOptions = {}) => {
   // Use a stable callback ref to avoid re-renders when the video element mounts
   const setVideoRef = useCallback((element: HTMLVideoElement | null) => {
     videoRefInternal.current = element;
+    setCurrentTime(element?.currentTime ?? 0);
+    setIsPlaying(element ? !element.paused : false);
+    setIsVideoSeeking(element?.seeking ?? false);
     // Only update state if the element actually changed
     setVideoRefState((prev) => {
       if (prev !== element) {
@@ -137,17 +140,9 @@ export const useVideoPlayer = (options: UseVideoPlayerOptions = {}) => {
     }
   }, []);
 
-  const handleVolumeChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const newVolume = parseFloat(e.target.value);
-      setVolume(newVolume);
-      const video = videoRefInternal.current;
-      if (video) {
-        video.volume = newVolume;
-      }
-    },
-    []
-  );
+  useLayoutEffect(() => {
+    if (videoRef) videoRef.volume = volume;
+  }, [videoRef, volume]);
 
   const seek = useCallback(
     (seconds: number) => {
@@ -181,7 +176,7 @@ export const useVideoPlayer = (options: UseVideoPlayerOptions = {}) => {
     volume,
     isVideoSeeking,
     handlePlayPause,
-    handleVolumeChange,
+    setVolume,
     seek,
     play,
     pause,

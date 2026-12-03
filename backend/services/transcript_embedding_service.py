@@ -8,6 +8,7 @@ import httpx
 from typing import List, Dict, Optional
 from sentence_transformers import SentenceTransformer
 from config import settings
+from services.db_retry import with_db_retry
 from services.supabase_service import supabase
 
 # bge-small-en-v1.5 is retrieval-tuned and expects this instruction prefix on
@@ -124,11 +125,12 @@ class TranscriptEmbeddingService:
         client = supabase()
 
         if not force_reindex:
-            existing = client.table('transcript_embeddings_v2').select(
+            query = client.table('transcript_embeddings_v2').select(
                 'id', count='exact'
             ).eq('user_id', user_id).eq('video_hash', video_hash).eq('embedding_model', settings.TEXT_EMBEDDING_MODEL).eq(
                 'index_config', index_config
-            ).limit(1).execute()
+            ).limit(1)
+            existing = with_db_retry(query.execute, label="read_transcript_index")
             if existing.data:
                 count = existing.count or len(existing.data)
                 print(

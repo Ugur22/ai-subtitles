@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -126,6 +127,22 @@ def test_api_job_read_is_not_retried(monkeypatch):
     with pytest.raises(httpx.RemoteProtocolError):
         JobQueueService.get_job("job-a")
     assert client.calls == ["table:jobs"]
+
+
+def test_viewer_job_read_recovers_and_reports_a_persistent_disconnect(monkeypatch):
+    from fastapi import HTTPException
+    from routers import jobs
+
+    row = {"user_id": "owner"}
+    read = Flaky([DISCONNECT], row)
+    monkeypatch.setattr(jobs, "require_job_access", lambda *_: read())
+    assert asyncio.run(jobs._read_accessible_job("job-a", None, "owner")) == row
+    assert read.calls == 2
+
+    read.errors = [DISCONNECT] * 3
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(jobs._read_accessible_job("job-a", None, "owner"))
+    assert exc.value.status_code == 503
 
 
 def test_worker_retries_its_job_reads():

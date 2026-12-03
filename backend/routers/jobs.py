@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from config import settings
 from whisper_models import DEFAULT_WHISPER_MODEL_CHOICE, WHISPER_MODEL_CHOICES
 from middleware.auth import require_auth, require_admin, optional_auth
+from services.db_retry import CONNECTION_DROPS, with_db_retry
 from services.media_storage import get_media_storage
 
 logger = logging.getLogger(__name__)
@@ -275,6 +276,15 @@ def require_job_access(job_id: str, token: Optional[str], user_id: Optional[str]
     raise not_found
 
 
+async def _read_accessible_job(job_id: str, token: Optional[str], user_id: Optional[str]) -> dict:
+    try:
+        return await _run_in_executor(
+            with_db_retry, lambda: require_job_access(job_id, token, user_id), label="read_job"
+        )
+    except CONNECTION_DROPS as error:
+        raise HTTPException(status_code=503, detail="Job storage temporarily unavailable") from error
+
+
 def require_job_owner(job_id: str, user_id: str) -> dict:
     """Return an owned job; share tokens are deliberately read-only."""
     from services.job_queue_service import JobQueueService
@@ -448,7 +458,7 @@ async def get_job_status(
     user_id = request.state.user["id"]
 
     # Verify access via ownership OR token
-    job = require_job_access(job_id, token, user_id)
+    job = await _read_accessible_job(job_id, token, user_id)
 
     try:
         result_json = job.get('result_json')
@@ -1563,7 +1573,7 @@ async def get_job_video_url(
     user = getattr(request.state, "user", None)
     user_id = user["id"] if user else None
 
-    job = require_job_access(job_id, token, user_id)
+    job = await _read_accessible_job(job_id, token, user_id)
 
     if job.get("status") != "completed":
         raise HTTPException(
@@ -1614,7 +1624,7 @@ async def get_job_screenshot_url(
     user = getattr(request.state, "user", None)
     user_id = user["id"] if user else None
 
-    job = require_job_access(job_id, token, user_id)
+    job = await _read_accessible_job(job_id, token, user_id)
 
     storage = get_media_storage()
     object_key = storage.parse_screenshot_key(gcs_path)

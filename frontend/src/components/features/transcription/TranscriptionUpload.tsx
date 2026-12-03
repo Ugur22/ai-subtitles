@@ -345,7 +345,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
     setFilteredSpeaker(null);
   }, [resetJobSubmit, setVideoUrl]);
 
-  const { handleViewTranscript, handleVideoError, closeJob, navigateToJob, currentJobId, currentAccessToken } = useOpenJob({
+  const { handleViewTranscript, handleVideoError, closeJob, navigateToJob, currentJobId, currentAccessToken, videoUnavailable } = useOpenJob({
     jobs: jobTracker.jobs,
     isFresh: jobTracker.isFresh,
     transcription,
@@ -437,6 +437,8 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
                 className="watch-layout flex-grow flex flex-col overflow-hidden gap-4 w-full"
               >
                 <VideoPlayerPanel
+                  key={currentJobId ?? transcription.video_hash}
+                  videoUnavailable={videoUnavailable}
                   transcription={transcription}
                   videoUrl={videoUrl}
                   videoPlayer={videoPlayerHook}
@@ -486,6 +488,7 @@ export const TranscriptionUpload: React.FC<TranscriptionUploadProps> = ({
                             speakers={speakers}
                           />
                           <TranscriptSegmentList
+                            key={currentJobId ?? transcription.video_hash}
                             segments={displayedSegments}
                             activeSegmentId={activeSegmentId}
                             showTranslation={showTranslation}

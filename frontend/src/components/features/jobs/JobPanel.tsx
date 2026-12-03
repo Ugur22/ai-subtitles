@@ -3,7 +3,7 @@
  * Features: Active jobs, Completed jobs, Failed jobs, Pagination, Offline warning
  */
 
-import { useCallback } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import type { JobTracker } from "../../../hooks/useJobTracker";
 import { useJobStorage } from "../../../hooks/useJobStorage";
 import { JobList } from "./JobList";
@@ -44,6 +44,19 @@ export const JobPanel: React.FC<JobPanelProps> = ({
     });
   }, [deleteJob]);
 
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (isOpen) {
+      const focused = document.activeElement;
+      opener.current = focused instanceof HTMLElement ? focused : null;
+      closeButton.current?.focus();
+    } else {
+      opener.current?.focus();
+      opener.current = null;
+    }
+  }, [isOpen]);
+
   const activeJobs = jobs.filter(j => isActiveJobStatus(j.status));
   const completedJobs = jobs.filter(j => j.status === "completed");
   const failedJobs = jobs.filter(j => j.status === "failed");
@@ -81,7 +94,6 @@ export const JobPanel: React.FC<JobPanelProps> = ({
           transform: isOpen ? 'translateX(0)' : 'translateX(100%)',
         }}
         inert={!isOpen}
-        aria-hidden={!isOpen}
         onKeyDown={handleKeyDown}
         role="dialog"
         aria-modal="true"
@@ -100,6 +112,7 @@ export const JobPanel: React.FC<JobPanelProps> = ({
             )}
           </div>
           <button
+            ref={closeButton}
             onClick={onClose}
             className="btn-ghost"
             style={{ padding: '6px', borderRadius: '6px' }}

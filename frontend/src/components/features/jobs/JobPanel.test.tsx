@@ -60,6 +60,24 @@ describe("JobPanel", () => {
     expect(screen.getByText("talk.mp4")).toBeTruthy();
   });
 
+  it("returns keyboard focus to the library trigger when the panel closes", () => {
+    const tracker = makeTracker(vi.fn());
+    const client = new QueryClient();
+    const view = (isOpen: boolean) => (
+      <QueryClientProvider client={client}>
+        <button>Open library</button>
+        <JobPanel isOpen={isOpen} onClose={vi.fn()} tracker={tracker} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(false));
+    const trigger = screen.getByRole("button", { name: "Open library" });
+    trigger.focus();
+    rerender(view(true));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close panel" }));
+    rerender(view(false));
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it("confirms a delete at once, without waiting for the server", () => {
     // The request can take a minute for a long video; it never settles here.
     const deleteJob = vi.fn(() => new Promise<void>(() => {}));

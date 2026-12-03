@@ -10,6 +10,7 @@ import type { TranscriptSegment } from "./segments";
 interface VideoPlayerPanelProps {
   transcription: TranscriptionResponse;
   videoUrl: string | null;
+  videoUnavailable: boolean;
   videoPlayer: ReturnType<typeof useVideoPlayer>;
   subtitles: ReturnType<typeof useSubtitles>;
   displayedSegments: TranscriptSegment[];
@@ -25,6 +26,7 @@ interface VideoPlayerPanelProps {
 export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
   transcription,
   videoUrl,
+  videoUnavailable,
   videoPlayer,
   subtitles,
   displayedSegments,
@@ -42,7 +44,7 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
     isPlaying,
     volume,
     handlePlayPause,
-    handleVolumeChange,
+    setVolume,
     seek,
   } = videoPlayer;
   const { showSubtitles, subtitleTrackUrl, translatedSubtitleUrl } = subtitles;
@@ -91,12 +93,12 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
           style={{ minHeight: '320px', aspectRatio: '16 / 9' }}
         >
           <span className="text-sm" style={{ color: 'rgba(255,255,255,0.5)' }}>
-            Loading video…
+            {videoUnavailable ? "Video unavailable" : "Loading video…"}
           </span>
         </div>
         )}
       </div>
-      {videoRef && (
+      {videoUrl && videoRef && (
         <>
           <div className="bg-gradient-to-t from-black/70 via-black/20 to-transparent pt-4">
           <div className="flex items-center px-4 py-2 gap-4">
@@ -130,11 +132,7 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
             <div className="flex items-center space-x-2">
               <button
                 type="button"
-                onClick={() => {
-                  if (videoRef) {
-                    videoRef.volume = volume === 0 ? 1 : 0;
-                  }
-                }}
+                onClick={() => setVolume(volume === 0 ? 1 : 0)}
                 aria-label={volume === 0 ? "Unmute" : "Mute"}
                 className="group flex items-center justify-center w-8 h-8 rounded-full transition-[background-color,transform] duration-150 hover:bg-white/10 active:bg-white/20 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
               >
@@ -168,7 +166,7 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
                 max="1"
                 step="0.05"
                 value={volume}
-                onChange={handleVolumeChange}
+                onChange={(event) => setVolume(event.currentTarget.valueAsNumber)}
                 aria-label="Volume"
                 className="player-volume-slider rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                 style={{ width: '80px', ['--vol' as string]: volume } as React.CSSProperties}

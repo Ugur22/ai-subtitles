@@ -73,11 +73,13 @@ describe("useOpenJob", () => {
     expect(getJobVideoUrl).not.toHaveBeenCalled();
 
     await act(() => hook.current.handleVideoError());
+    expect(options.setVideoUrl).toHaveBeenLastCalledWith("https://storage.example/fresh.mp4");
     await act(() => hook.current.handleVideoError());
 
     expect(getJobVideoUrl).toHaveBeenCalledTimes(1);
     expect(getJobVideoUrl).toHaveBeenCalledWith("job-1", "token-1");
-    expect(options.setVideoUrl).toHaveBeenLastCalledWith("https://storage.example/fresh.mp4");
+    expect(options.setVideoUrl).toHaveBeenLastCalledWith(null);
+    expect(hook.current.videoUnavailable).toBe(true);
     expect(getJob).not.toHaveBeenCalled();
   });
 
@@ -115,6 +117,44 @@ describe("useOpenJob", () => {
       expect(options.setTranscription).toHaveBeenLastCalledWith(jobY.result_json);
       expect(options.setVideoUrl).toHaveBeenLastCalledWith(jobY.video_url);
       expect(hook.current.location.search).toBe("?job=job-2");
+    });
+
+    it.each(["resolve", "reject"])("ignores an earlier video's late URL %s", async (outcome) => {
+      let finish!: () => void;
+      vi.mocked(getJobVideoUrl).mockImplementationOnce(() => new Promise((resolve, reject) => {
+        finish = () => outcome === "resolve"
+          ? resolve({ download_url: "stale.mp4", expires_in: 3600 })
+          : reject(new Error("disconnected"));
+      }));
+      const { options, result: hook } = renderOpenJob("/?job=job-1", [job]);
+      await waitFor(() => expect(hook.current.currentJobId).toBe(job.job_id));
+
+      act(() => { void hook.current.handleViewTranscript({ ...jobY, video_url: null }); });
+      expect(options.setVideoUrl).toHaveBeenLastCalledWith(null);
+      await act(() => hook.current.handleViewTranscript(job));
+      await act(async () => finish());
+
+      expect(options.setVideoUrl).toHaveBeenLastCalledWith(job.video_url);
+      expect(hook.current.videoUnavailable).toBe(false);
+    });
+
+    it.each([true, false])("uses the last citation while a job loads (listed=%s)", async (listed) => {
+      let finish!: (value: Job) => void;
+      vi.mocked(getJob).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      const seek = vi.fn();
+      const video = document.body.appendChild(document.createElement("video"));
+      const jobs = listed ? [job, { ...jobY, result_json: null }] : [job];
+      const { result: hook } = renderOpenJob("/?job=job-1", jobs, { isFresh: true, videoElement: video, seek });
+      act(() => hook.current.navigateToJob(jobY.job_id, 10));
+      await waitFor(() => expect(getJob).toHaveBeenCalledTimes(1));
+      act(() => hook.current.navigateToJob(jobY.job_id, 42));
+      await act(async () => finish(jobY));
+      act(() => { video.dispatchEvent(new Event("loadedmetadata")); });
+      expect(hook.current.currentJobId).toBe(jobY.job_id);
+      expect(hook.current.location.search).toBe("?job=job-2");
+      expect(seek).toHaveBeenCalledWith(42);
+      expect(getJob).toHaveBeenCalledTimes(1);
+      video.remove();
     });
 
     it("fetches a job that is not in the loaded list without a token", async () => {
@@ -167,7 +207,7 @@ describe("useOpenJob", () => {
     });
 
     it("seeks to t once the video's metadata is loaded and removes t from the URL", async () => {
-      const video = document.createElement("video");
+      const video = document.body.appendChild(document.createElement("video"));
       const seek = vi.fn();
       const { hook } = (() => {
         const r = renderOpenJob("/?job=job-1&t=90", [job], { videoElement: video, seek });
@@ -185,7 +225,7 @@ describe("useOpenJob", () => {
 
     it.each(["abc", "-5", "", "Infinity"])("ignores an invalid t (%j)", async (raw) => {
       expect(parseSeekParam(raw)).toBeNull();
-      const video = document.createElement("video");
+      const video = document.body.appendChild(document.createElement("video"));
       const seek = vi.fn();
       const { result: hook } = renderOpenJob(`/?job=job-1&t=${raw}`, [job], { videoElement: video, seek });
       await waitFor(() => expect(hook.current.currentJobId).toBe("job-1"));
