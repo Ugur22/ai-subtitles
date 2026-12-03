@@ -51,7 +51,7 @@ def _run_retrieval(
     restricted_caption_frames=(),
     captured_caption_queries=None,
 ):
-    monkeypatch.setattr(visual_retrieval.image_embedding_service, "image_collection_exists", lambda vh, uid: True)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "indexed_image_count", lambda vh, uid: 1500)
     monkeypatch.setattr(visual_retrieval, "_extract_all_speakers_from_query", lambda q, vh: list(speakers))
     monkeypatch.setattr(
         visual_retrieval,
@@ -378,3 +378,26 @@ def test_visual_query_variants_strips_negations_and_filler_and_feeds_caption_sea
     )
     assert captured and captured[0][0] == "global"
     assert captured[0][1] == "person kissing actor"
+
+
+def test_visual_diagnostics_count_each_strategy_and_log_no_frame_identifiers(monkeypatch, capsys):
+    clip = [_clip_frame(3200.0 + i * 150.0, similarity=0.27) for i in range(6)]
+    captions = [_caption_frame(100.0 + i * 100.0, similarity=0.80) for i in range(6)]
+
+    vis = _run_retrieval(monkeypatch, "what happens in the film?", clip, captions)
+
+    diag = vis["visual_diagnostics"]
+    variants = len(vis["visual_query_variants"])
+    assert diag.eligible_frames == 1500
+    assert diag.strategies["clip"] == {"returned": 6 * variants, "added": 6, "calls": variants}
+    assert diag.strategies["caption"] == {"returned": 6, "added": 6, "calls": 1}
+    assert diag.excluded.get("duplicate", 0) == 6 * (variants - 1)
+    assert diag.pool["size"] == 12 and diag.pool["with_caption"] == 6
+    assert diag.excluded["not_selected"] == 6
+    assert len(diag.selected) == 6 and len(diag.selected_ids) == 6
+    assert diag.temporal["clusters"] == 6
+
+    logged = [line for line in capsys.readouterr().out.splitlines() if line.startswith("[visual-diag] ")]
+    assert len(logged) == 1
+    for identifier in ("signed", "clip-", "cap-", "seg-", "Action at", HASH, USER_A):
+        assert identifier not in logged[0]

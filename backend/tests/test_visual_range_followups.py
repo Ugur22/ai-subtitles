@@ -111,7 +111,7 @@ def _frame(user_id, video_hash, start):
 
 def _run_visual(monkeypatch, question, scene_ranges, n_images=6):
     range_calls, clip_calls, caption_calls = [], [], []
-    monkeypatch.setattr(visual_retrieval.image_embedding_service, "image_collection_exists", lambda vh, uid: True)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "indexed_image_count", lambda vh, uid: 1500)
     monkeypatch.setattr(visual_retrieval, "_extract_all_speakers_from_query", lambda q, vh: [])
     monkeypatch.setattr(visual_retrieval, "get_transcription_from_any_source", lambda vh: None)
     monkeypatch.setattr(visual_retrieval, "_owner_scoped_screenshot_url", lambda ref, vh: ref)

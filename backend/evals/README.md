@@ -25,6 +25,36 @@ python scripts/build_retrieval_index.py --allow-remote --video-hash <hash> --use
 
 Alternate chunk sizes are `chunk_size_2`, `chunk_size_3` (the default) and `chunk_size_5`. Each configuration is independent. See the script's `--help` for rebuild options.
 
+## Visual retrieval
+
+`evaluate_visual_retrieval.py` runs the chat's screenshot retrieval (`_retrieve_visual_context`) for each case and reports how well the selected frames match. It is read-only: it never captions frames or calls an LLM. It loads the CLIP model and reads the owner's frames, so run it on a dataset you control.
+
+```bash
+python evals/evaluate_visual_retrieval.py --allow-remote --cases <your_visual_cases.json> --out before.json
+```
+
+Keep the cases file outside the repository, or review it before committing it: it names a real owner and video. Each case has:
+
+- `name`, `video_hash`, `user_id`, `question`.
+- `category`: one of `silent_scene`, `visual_action`, `uncaptioned`, `captioned`, `similar_scenes`, `named_character`, `follow_up` or `insufficient_evidence`.
+- `expected_windows`: a list of `[start, end]` seconds where the answer is visible. Give one window per matching scene, so cases with several similar scenes measure how many are found. The list is empty only for `insufficient_evidence` cases, whose hit is reported as `n/a`.
+- Optional: `tolerance_seconds` (default 5), `n_images` (default 6), `conversation_history` and `prior_visual_ranges` for follow-ups, `paraphrase_group` (cases asking the same thing in different words) and `must_differ_from` (the name of an earlier case whose frames this one should not repeat, such as "show me another time she does that").
+
+The summary reports:
+
+| Metric | Meaning |
+|---|---|
+| `hit_rate` | Share of cases where a selected frame falls in an expected window. |
+| `mean_window_recall` | Share of the expected windows that were found, averaged over cases. |
+| `mean_distinct_moments` | Distinct moments among the selected frames; frames within 15 s count once. |
+| `paraphrase_overlap_mean` | Jaccard overlap of the selected frames between paraphrases. Lower means less repetition. |
+| `follow_up_repeated_frames_mean` | Frames shared with the `must_differ_from` case. |
+| `captioned_share_selected`, `captioned_share_pool`, `captioned_share_video` | The captioned share of the selected frames, of the candidate pool and of the whole video. A selected share well above the video's share shows a caption bias. |
+| `latency_ms_p50`, `latency_ms_p95` | Retrieval latency. |
+| `vision_calls` | External vision calls made during retrieval. |
+
+Every chat request also logs one `[visual-diag]` JSON line with the same counts: eligible frames, candidates per strategy, exclusions by reason, the scores of the selected frames, their spread in time and the stage timings. The line holds no frame ids, URLs or captions.
+
 ## Candidate generation
 
 ```bash

@@ -1315,14 +1315,16 @@ class ImageEmbeddingService:
         Returns:
             True if images are indexed, False otherwise
         """
+        return self.indexed_image_count(video_hash, user_id) > 0
+
+    def indexed_image_count(self, video_hash: str, user_id: str) -> int:
+        """Number of the owner's indexed frames for the video, without fetching the rows."""
         try:
             client = supabase()
             result = client.table('image_embeddings').select(
                 'id', count='exact'
             ).eq('user_id', user_id).eq('video_hash', video_hash).limit(1).execute()
-
-            count = result.count if result.count else 0
-            return count > 0
+            return int(result.count or 0)
         except Exception as e:
             raise RuntimeError(f"Image embedding availability check failed: {e}") from e
 
