@@ -70,3 +70,11 @@ def test_summary_measures_repeats_across_paraphrases_and_follow_ups():
     assert summary["captioned_share_selected"] == 3 / 6
     assert summary["captioned_share_pool"] == 6 / 12
     assert percentile([5.0, 1.0, 3.0], 50) == 3.0
+
+
+def test_a_diagnostics_failure_never_raises_into_retrieval():
+    diag = VisualDiagnostics()
+    diag.record_selection([{"metadata": {"start": "not-a-number"}}])
+    diag.caption_merge("caption", [{"similarity": "bad"}], 0, 0.3)
+    assert diag.incomplete == "caption_merge: ValueError"
+    assert diag.log_dict()["incomplete"] == "caption_merge: ValueError"

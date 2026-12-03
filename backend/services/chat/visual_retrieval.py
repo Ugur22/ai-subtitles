@@ -334,15 +334,6 @@ def _merge_caption_candidates(
     return caption_added
 
 
-def _record_caption_merge(
-    diag: VisualDiagnostics, strategy: str, caption_results: list[dict], added: int, min_similarity: float
-) -> None:
-    below = sum(1 for r in caption_results if float(r.get("similarity") or 0.0) < min_similarity)
-    diag.strategy(strategy, len(caption_results), added)
-    diag.exclude("caption_below_min_similarity", below)
-    diag.exclude("caption_already_in_pool", len(caption_results) - below - added)
-
-
 def _select_with_caption_cap(
     candidates: list[dict],
     limit: int,
@@ -618,7 +609,7 @@ async def _retrieve_visual_context_impl(
                 caption_results, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY
             )
             diag.timed("caption", stage_started)
-            _record_caption_merge(diag, "caption", caption_results, caption_added, settings.CAPTION_MIN_SIMILARITY)
+            diag.caption_merge("caption", caption_results, caption_added, settings.CAPTION_MIN_SIMILARITY)
             if caption_results:
                 print(
                     f"Caption search: {len(caption_results)} matches, "
@@ -682,8 +673,8 @@ async def _retrieve_visual_context_impl(
                     restricted_cap_added = _merge_caption_candidates(
                         restricted_captions, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY
                     )
-                    _record_caption_merge(
-                        diag, "person_caption", restricted_captions, restricted_cap_added,
+                    diag.caption_merge(
+                        "person_caption", restricted_captions, restricted_cap_added,
                         settings.CAPTION_MIN_SIMILARITY,
                     )
                     if restricted_captions:

@@ -5,6 +5,7 @@ and returned to in-process callers (the visual retrieval eval). The log line hol
 scores and timings only: no frame ids, URLs or captions. Frame ids stay on the object for
 the eval, which needs them to measure repeats; nothing in the chat API returns them.
 """
+import functools
 import json
 import time
 from dataclasses import dataclass, field
@@ -25,6 +26,18 @@ def _frame_id(result: dict) -> Optional[str]:
 
 def _round(value) -> Optional[float]:
     return round(float(value), 4) if isinstance(value, (int, float)) else None
+
+
+def _never_raises(method):
+    """Diagnostics must never change retrieval: a failure only marks the record incomplete."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except Exception as error:
+            self.incomplete = f"{method.__name__}: {type(error).__name__}"
+            return None
+    return wrapper
 
 
 def time_clusters(starts: list[float], gap: float = CLUSTER_GAP_SECONDS) -> int:
@@ -61,24 +74,29 @@ class VisualDiagnostics:
     selected: list = field(default_factory=list)
     temporal: dict = field(default_factory=dict)
     error: Optional[str] = None
+    incomplete: Optional[str] = None
     pool_ids: list = field(default_factory=list)
     selected_ids: list = field(default_factory=list)
     _started: float = field(default_factory=time.monotonic)
 
+    @_never_raises
     def strategy(self, name: str, returned: int, added: int) -> None:
         entry = self.strategies.setdefault(name, {"returned": 0, "added": 0, "calls": 0})
         entry["returned"] += returned
         entry["added"] += added
         entry["calls"] += 1
 
+    @_never_raises
     def exclude(self, reason: str, count: int) -> None:
         if count > 0:
             self.excluded[reason] = self.excluded.get(reason, 0) + count
 
+    @_never_raises
     def timed(self, stage: str, started: float) -> None:
         elapsed = (time.monotonic() - started) * 1000.0
         self.timings_ms[stage] = round(self.timings_ms.get(stage, 0.0) + elapsed, 1)
 
+    @_never_raises
     def record_pool(self, candidates: list[dict]) -> None:
         by_source: dict[str, int] = {}
         for result in candidates:
@@ -91,6 +109,7 @@ class VisualDiagnostics:
         }
         self.pool_ids = [i for i in (_frame_id(r) for r in candidates) if i]
 
+    @_never_raises
     def record_selection(self, selected: list[dict]) -> None:
         self.selected = [
             {
@@ -106,6 +125,13 @@ class VisualDiagnostics:
         self.selected_ids = [i for i in (_frame_id(r) for r in selected) if i]
         self.temporal = temporal_spread([_start(r) for r in selected])
 
+    @_never_raises
+    def caption_merge(self, strategy: str, caption_results: list[dict], added: int, min_similarity: float) -> None:
+        below = sum(1 for r in caption_results if float(r.get("similarity") or 0.0) < min_similarity)
+        self.strategy(strategy, len(caption_results), added)
+        self.exclude("caption_below_min_similarity", below)
+        self.exclude("caption_already_in_pool", len(caption_results) - below - added)
+
     def log_dict(self) -> dict:
         return {
             "eligible_frames": self.eligible_frames,
@@ -119,7 +145,9 @@ class VisualDiagnostics:
             "temporal": self.temporal,
             "timings_ms": {**self.timings_ms, "total": round((time.monotonic() - self._started) * 1000.0, 1)},
             "error": self.error,
+            "incomplete": self.incomplete,
         }
 
+    @_never_raises
     def log(self) -> None:
         print(f"[visual-diag] {json.dumps(self.log_dict(), sort_keys=True)}")

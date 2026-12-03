@@ -219,6 +219,10 @@ def test_visual_retrieval_uses_time_range_instead_of_clip(monkeypatch):
     assert vis["visual_sources"][0]["evidence_label"] == "Time range"
     assert "Silent scene at 45:14" in vis["visual_context"]
     assert "Silent scene at 47:06" in vis["visual_context"]
+    diag = vis["visual_diagnostics"]
+    assert diag.path == "time_range"
+    assert diag.strategies["time_range"]["returned"] == 2
+    assert len(diag.selected) == 2 and diag.temporal["clusters"] == 2
 
 
 class _Planner:

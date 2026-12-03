@@ -401,3 +401,23 @@ def test_visual_diagnostics_count_each_strategy_and_log_no_frame_identifiers(mon
     assert len(logged) == 1
     for identifier in ("signed", "clip-", "cap-", "seg-", "Action at", HASH, USER_A):
         assert identifier not in logged[0]
+
+
+def test_visual_diagnostics_record_a_search_failure_and_still_log(monkeypatch, capsys):
+    def failing_search(*args, **kwargs):
+        raise RuntimeError("search down")
+
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "indexed_image_count", lambda vh, uid: 1500)
+    _run_retrieval(monkeypatch, "who swims?", [], [])
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "search_images", failing_search)
+    tok_u = _chat_user_id.set(USER_A)
+    tok_h = _hash_resources_allowed.set(True)
+    try:
+        vis = asyncio.run(visual_retrieval._retrieve_visual_context(HASH, "who swims?", n_images=6))
+    finally:
+        _chat_user_id.reset(tok_u)
+        _hash_resources_allowed.reset(tok_h)
+
+    assert vis["image_paths"] == []
+    assert vis["visual_diagnostics"].error == "RuntimeError"
+    assert '"error": "RuntimeError"' in capsys.readouterr().out
