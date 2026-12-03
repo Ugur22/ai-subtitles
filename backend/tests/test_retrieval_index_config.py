@@ -1,6 +1,7 @@
 from copy import deepcopy
 from types import SimpleNamespace
 
+import httpx
 import numpy as np
 import pytest
 
@@ -107,6 +108,26 @@ def test_indexes_are_isolated_by_owner_model_and_chunk_configuration(indexed, mo
     assert not service.transcript_chunks_exist('video', 'owner')
     assert encoder.texts[-1].endswith(': question')
     assert all(not text.startswith('Represent this sentence') for text in encoder.texts[:-1])
+
+
+def test_opening_an_indexed_video_recovers_from_a_dropped_lookup(indexed, monkeypatch):
+    service, store, encoder = indexed
+    segments = _segments(3)
+    service.index_transcript_chunks('video', segments, 'owner')
+    execute = store.execute
+    calls = []
+
+    def interrupted_read():
+        calls.append(None)
+        if len(calls) == 1:
+            raise httpx.RemoteProtocolError("Server disconnected")
+        return execute()
+
+    monkeypatch.setattr(store, 'execute', interrupted_read)
+    monkeypatch.setattr('services.db_retry.time.sleep', lambda _: None)
+    assert service.index_transcript_chunks('video', segments, 'owner') == 1
+    assert len(calls) == 2
+    assert len(encoder.texts) == 1
 
 
 def test_shorter_rebuild_replaces_only_the_selected_index_and_removes_tail(indexed):

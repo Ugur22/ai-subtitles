@@ -10,6 +10,7 @@ import type { TranscriptSegment } from "./segments";
 interface VideoPlayerPanelProps {
   transcription: TranscriptionResponse;
   videoUrl: string | null;
+  videoUnavailable: boolean;
   videoPlayer: ReturnType<typeof useVideoPlayer>;
   subtitles: ReturnType<typeof useSubtitles>;
   displayedSegments: TranscriptSegment[];
@@ -25,6 +26,7 @@ interface VideoPlayerPanelProps {
 export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
   transcription,
   videoUrl,
+  videoUnavailable,
   videoPlayer,
   subtitles,
   displayedSegments,
@@ -91,12 +93,12 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
           style={{ minHeight: '320px', aspectRatio: '16 / 9' }}
         >
           <span className="text-sm" style={{ color: 'rgba(255,255,255,0.5)' }}>
-            Loading video…
+            {videoUnavailable ? "Video unavailable" : "Loading video…"}
           </span>
         </div>
         )}
       </div>
-      {videoRef && (
+      {videoUrl && videoRef && (
         <>
           <div className="bg-gradient-to-t from-black/70 via-black/20 to-transparent pt-4">
           <div className="flex items-center px-4 py-2 gap-4">

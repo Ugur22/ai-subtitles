@@ -117,6 +117,25 @@ describe("useOpenJob", () => {
       expect(hook.current.location.search).toBe("?job=job-2");
     });
 
+    it.each(["resolve", "reject"])("ignores an earlier video's late URL %s", async (outcome) => {
+      let finish!: () => void;
+      vi.mocked(getJobVideoUrl).mockImplementationOnce(() => new Promise((resolve, reject) => {
+        finish = () => outcome === "resolve"
+          ? resolve({ download_url: "stale.mp4", expires_in: 3600 })
+          : reject(new Error("disconnected"));
+      }));
+      const { options, result: hook } = renderOpenJob("/?job=job-1", [job]);
+      await waitFor(() => expect(hook.current.currentJobId).toBe(job.job_id));
+
+      act(() => { void hook.current.handleViewTranscript({ ...jobY, video_url: null }); });
+      expect(options.setVideoUrl).toHaveBeenLastCalledWith(null);
+      await act(() => hook.current.handleViewTranscript(job));
+      await act(async () => finish());
+
+      expect(options.setVideoUrl).toHaveBeenLastCalledWith(job.video_url);
+      expect(hook.current.videoUnavailable).toBe(false);
+    });
+
     it("fetches a job that is not in the loaded list without a token", async () => {
       vi.mocked(getJob).mockResolvedValue({ ...jobY, access_token: undefined } as unknown as Job);
       const { options, result: hook } = renderOpenJob("/?job=job-2&t=30", [], { isFresh: true });
@@ -167,7 +186,7 @@ describe("useOpenJob", () => {
     });
 
     it("seeks to t once the video's metadata is loaded and removes t from the URL", async () => {
-      const video = document.createElement("video");
+      const video = document.body.appendChild(document.createElement("video"));
       const seek = vi.fn();
       const { hook } = (() => {
         const r = renderOpenJob("/?job=job-1&t=90", [job], { videoElement: video, seek });
@@ -185,7 +204,7 @@ describe("useOpenJob", () => {
 
     it.each(["abc", "-5", "", "Infinity"])("ignores an invalid t (%j)", async (raw) => {
       expect(parseSeekParam(raw)).toBeNull();
-      const video = document.createElement("video");
+      const video = document.body.appendChild(document.createElement("video"));
       const seek = vi.fn();
       const { result: hook } = renderOpenJob(`/?job=job-1&t=${raw}`, [job], { videoElement: video, seek });
       await waitFor(() => expect(hook.current.currentJobId).toBe("job-1"));

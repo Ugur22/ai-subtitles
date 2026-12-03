@@ -19,6 +19,10 @@ export const useVideoPlayer = (options: UseVideoPlayerOptions = {}) => {
   // Use a stable callback ref to avoid re-renders when the video element mounts
   const setVideoRef = useCallback((element: HTMLVideoElement | null) => {
     videoRefInternal.current = element;
+    setCurrentTime(element?.currentTime ?? 0);
+    setIsPlaying(element ? !element.paused : false);
+    setIsVideoSeeking(element?.seeking ?? false);
+    if (element) setVolume(element.volume);
     // Only update state if the element actually changed
     setVideoRefState((prev) => {
       if (prev !== element) {

@@ -206,7 +206,7 @@ export const submitJob = async (params: JobSubmitParams): Promise<JobSubmitRespo
  * Get the status and details of a specific job
  * Requires the access token for authentication
  */
-export const getJob = async (jobId: string, token: string): Promise<Job> => {
+export const getJob = async (jobId: string, token?: string): Promise<Job> => {
   const response = await api.get<Job>(`/api/jobs/${jobId}`, {
     params: { token },
   });
