@@ -693,20 +693,32 @@ class ImageEmbeddingService:
         Used to find scene matches among frames where a named person appears;
         a global top-K would be dominated by other people's frames.
         """
+        return self.search_images_within_many(
+            video_hash, [query], user_id, image_embedding_ids, n_results
+        )[0]
+
+    def search_images_within_many(
+        self,
+        video_hash: str,
+        queries: List[str],
+        user_id: str,
+        image_embedding_ids: List[str],
+        n_results: int = 5,
+    ) -> List[List[Dict]]:
+        """`search_images_within` for several queries, reading the frames' vectors once."""
         import json
         import numpy as np
 
-        if not image_embedding_ids:
-            return []
+        if not image_embedding_ids or not queries:
+            return [[] for _ in queries]
         client = supabase()
-        query_vec = np.asarray(
-            self.clip_model.encode([query], convert_to_numpy=True)[0], dtype=np.float32
-        )
-        query_norm = np.linalg.norm(query_vec)
-        if query_norm == 0:
-            return []
+        query_vecs = np.asarray(
+            self.clip_model.encode(list(queries), convert_to_numpy=True), dtype=np.float32
+        ).reshape(len(queries), -1)
+        query_norms = np.linalg.norm(query_vecs, axis=1)
 
-        scored = []
+        rows_kept = []
+        vectors = []
         ids = list(dict.fromkeys(image_embedding_ids))
         for i in range(0, len(ids), 100):
             rows = client.table('image_embeddings').select(
@@ -725,17 +737,28 @@ class ImageEmbeddingService:
                 norm = np.linalg.norm(vec)
                 if norm == 0:
                     continue
-                row['similarity'] = float(vec @ query_vec / (norm * query_norm))
-                scored.append(row)
+                rows_kept.append(row)
+                vectors.append(vec / norm)
 
-        scored.sort(key=lambda r: r['similarity'], reverse=True)
-        results = self._format_search_results(scored[:n_results], user_id, video_hash, sign_urls=False)
-        print(
-            f"[ImageEmbedding] Found {len(results)} results among {len(ids)} "
-            f"restricted frames for query: {query}"
-        )
+        results: List[List[Dict]] = []
+        for query, query_vec, query_norm in zip(queries, query_vecs, query_norms):
+            if query_norm == 0 or not vectors:
+                results.append([])
+                continue
+            similarities = np.stack(vectors) @ (query_vec / query_norm)
+            scored = [
+                {**row, 'similarity': float(similarity)}
+                for row, similarity in zip(rows_kept, similarities)
+            ]
+            scored.sort(key=lambda r: r['similarity'], reverse=True)
+            results.append(
+                self._format_search_results(scored[:n_results], user_id, video_hash, sign_urls=False)
+            )
+            print(
+                f"[ImageEmbedding] Found {len(results[-1])} results among {len(ids)} "
+                f"restricted frames for query: {query}"
+            )
         return results
-
 
     def search_images_exact(
         self,
@@ -1305,7 +1328,6 @@ class ImageEmbeddingService:
             return []
 
     def frame_times(self, video_hash: str, user_id: str) -> List[Dict]:
-        """Every indexed frame's id and time span, owner-scoped, in time order."""
         if not user_id:
             raise ValueError("user_id is required for frame lookup")
         client = supabase()
@@ -1318,7 +1340,7 @@ class ImageEmbeddingService:
                 .select("id, start_time, end_time")
                 .eq("user_id", user_id)
                 .eq("video_hash", video_hash)
-                .order("start_time", desc=False)
+                .order("id")
                 .range(offset, offset + page - 1)
                 .execute()
             ).data or []

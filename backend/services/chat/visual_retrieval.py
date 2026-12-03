@@ -271,6 +271,8 @@ _CAPTION_CAL_HIGH = 0.78
 _CLIP_CAL_LOW = 0.18
 _CLIP_CAL_HIGH = 0.36
 _FACE_PRESENCE_PROXIMITY_SECONDS = 15.0
+_PERSON_SCENE_PAD_SECONDS = 15.0
+_PERSON_SCOPED_SCENE_WEIGHT = 0.95
 _MIN_FRAME_SPACING_SECONDS = 4.0
 # Maximal marginal relevance: how much a frame's similarity to the frames already picked
 # counts against its relevance. Frames closer in time than about this many seconds, or
@@ -289,18 +291,9 @@ def _clip_pool_size(eligible_frames: Optional[int], n_images: int) -> int:
     return max(n_images * 4, min(120, max(32, (eligible_frames or 0) // 25)))
 
 
-def _person_scene_spans(timelines: dict[str, list[tuple[float, float]]]) -> list[tuple[float, float]]:
-    """Where the named people are on screen: their face-matched frames, padded and merged.
-
-    The padding keeps the frames of the same scene where the face is turned away or
-    too small to match, which is often the moment the question is about.
-    """
-    pad = _FACE_PRESENCE_PROXIMITY_SECONDS
-    padded = sorted(
-        (start - pad, end + pad) for spans in timelines.values() for start, end in spans
-    )
+def _merge_spans(spans) -> list[tuple[float, float]]:
     merged: list[tuple[float, float]] = []
-    for start, end in padded:
+    for start, end in sorted(spans):
         if merged and start <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(merged[-1][1], end))
         else:
@@ -308,8 +301,38 @@ def _person_scene_spans(timelines: dict[str, list[tuple[float, float]]]) -> list
     return merged
 
 
+def _person_scene_spans(timelines: dict[str, list[tuple[float, float]]]) -> list[tuple[float, float]]:
+    pad = _PERSON_SCENE_PAD_SECONDS
+    return _merge_spans(
+        (start - pad, end + pad) for spans in timelines.values() for start, end in spans
+    )
+
+
 def _within_spans(start: float, end: float, spans: list[tuple[float, float]]) -> bool:
     return any(start <= span_end and end >= span_start for span_start, span_end in spans)
+
+
+async def _person_scene_frames(
+    video_hash: str, user_id: str, speaker_names: list[str]
+) -> tuple[Optional[tuple], list[str]]:
+    face_embeddings = _load_speaker_face_embeddings(video_hash, speaker_names)
+    if not face_embeddings:
+        return None, []
+    presence = await _load_face_presence(video_hash, face_embeddings)
+    face_matched_ids = sorted(presence[0])
+    spans = _person_scene_spans(presence[1])
+    if not spans:
+        return (face_embeddings, presence), face_matched_ids
+    try:
+        frames = await _run_in_executor(image_embedding_service.frame_times, video_hash, user_id)
+    except Exception as e:
+        print(f"  Person scene frame lookup failed (using face-matched frames): {e}")
+        return (face_embeddings, presence), face_matched_ids
+    return (face_embeddings, presence), sorted(
+        str(frame["id"])
+        for frame in frames
+        if _within_spans(float(frame.get("start_time") or 0.0), float(frame.get("end_time") or 0.0), spans)
+    )
 
 
 def _frame_start(result: dict) -> float:
@@ -338,13 +361,7 @@ def _scene_ranges_around(frames: list[dict]) -> list[tuple[float, float]]:
             round(max(0.0, start - _FOLLOWUP_SCENE_PADDING_SECONDS), 2),
             round(end + _FOLLOWUP_SCENE_PADDING_SECONDS, 2),
         ))
-    merged: list[tuple[float, float]] = []
-    for start, end in sorted(windows):
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
-    return [r for r in merged if r[1] - r[0] <= MAX_VISUAL_RANGE_SECONDS]
+    return [r for r in _merge_spans(windows) if r[1] - r[0] <= MAX_VISUAL_RANGE_SECONDS]
 
 
 def _relevance_relative_to_best(scores: list[float]) -> list[float]:
@@ -740,6 +757,8 @@ async def _retrieve_visual_context_impl(
         user_visual_terms = user_visual_terms or set()
         user_visual_phrases = user_visual_phrases or []
         configured_visual_query = _query_matches_user_visual_terms(visual_query, user_visual_terms)
+        preloaded_presence = None
+        person_scoped = False
         if images_indexed:
             print(f"Visual analysis requested, searching for {n_images} relevant images...")
 
@@ -789,145 +808,93 @@ async def _retrieve_visual_context_impl(
                 user_visual_phrases=user_visual_phrases,
             )[:6]
             pool_size = _clip_pool_size(diag.eligible_frames, n_images)
-            stage_started = time.monotonic()
-            for query_variant in query_variants:
-                variant_results = await _run_in_executor(
-                    image_embedding_service.search_images_exact,
-                    video_hash,
-                    query_variant,
-                    user_id,
-                    n_results=pool_size,
-                )
-                _merge_clip_candidates(
-                    variant_results, query_variant, seen_image_paths, image_results, diag, "clip"
-                )
-            diag.timed("clip", stage_started)
-
-            if len(query_variants) > 1:
-                print(
-                    f"Visual multi-query search: {len(query_variants)} variants, "
-                    f"{len(image_results)} unique CLIP candidates"
-                )
-
-            if len(image_results) > pool_size:
-                image_results.sort(key=_scene_score, reverse=True)
-                diag.exclude("clip_pool_trim", len(image_results) - pool_size)
-                image_results = image_results[:pool_size]
-
-            # Third candidate source: vision-caption semantic search. Captions
-            # capture actions CLIP can't encode.
             from config import settings
             caption_query = query_variants[0] if query_variants else visual_query
             caption_limit = max(n_images * 4, 24)
-            stage_started = time.monotonic()
-            caption_results = await _run_in_executor(
-                image_embedding_service.search_images_by_caption,
-                video_hash,
-                caption_query,
-                user_id,
-                caption_limit,
-            )
-            caption_added = _merge_caption_candidates(
-                caption_results, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY,
-                diag, "caption",
-            )
-            diag.timed("caption", stage_started)
-            if caption_results:
-                print(
-                    f"Caption search: {len(caption_results)} matches, "
-                    f"{caption_added} new candidates added"
+
+            if speaker_names:
+                stage_started = time.monotonic()
+                preloaded_presence, scene_ids = await _person_scene_frames(
+                    video_hash, user_id, speaker_names
                 )
+                if scene_ids:
+                    clip_hits, caption_hits = await asyncio.gather(
+                        _run_in_executor(
+                            image_embedding_service.search_images_within_many,
+                            video_hash, query_variants, user_id, scene_ids, pool_size,
+                        ),
+                        _run_in_executor(
+                            image_embedding_service.search_images_by_caption_within,
+                            video_hash, caption_query, user_id, scene_ids, caption_limit,
+                        ),
+                    )
+                    for query_variant, variant_results in zip(query_variants, clip_hits):
+                        _merge_clip_candidates(
+                            variant_results, query_variant, seen_image_paths, image_results, diag, "person_clip"
+                        )
+                    _merge_caption_candidates(
+                        caption_hits, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY,
+                        diag, "person_caption",
+                    )
+                    person_scoped = bool(image_results)
+                    print(
+                        f"Person-scoped scene search: {len(scene_ids)} frames in the scenes of "
+                        f"{', '.join(speaker_names)}, {len(image_results)} candidates"
+                    )
+                diag.timed("person", stage_started)
+
+            if not person_scoped:
+                stage_started = time.monotonic()
+                for query_variant in query_variants:
+                    variant_results = await _run_in_executor(
+                        image_embedding_service.search_images_exact,
+                        video_hash,
+                        query_variant,
+                        user_id,
+                        n_results=pool_size,
+                    )
+                    _merge_clip_candidates(
+                        variant_results, query_variant, seen_image_paths, image_results, diag, "clip"
+                    )
+                diag.timed("clip", stage_started)
+
+                if len(query_variants) > 1:
+                    print(
+                        f"Visual multi-query search: {len(query_variants)} variants, "
+                        f"{len(image_results)} unique CLIP candidates"
+                    )
+
+                if len(image_results) > pool_size:
+                    image_results.sort(key=_scene_score, reverse=True)
+                    diag.exclude("clip_pool_trim", len(image_results) - pool_size)
+                    image_results = image_results[:pool_size]
+
+                # Third candidate source: vision-caption semantic search. Captions
+                # capture actions CLIP can't encode.
+                stage_started = time.monotonic()
+                caption_results = await _run_in_executor(
+                    image_embedding_service.search_images_by_caption,
+                    video_hash,
+                    caption_query,
+                    user_id,
+                    caption_limit,
+                )
+                caption_added = _merge_caption_candidates(
+                    caption_results, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY,
+                    diag, "caption",
+                )
+                diag.timed("caption", stage_started)
+                if caption_results:
+                    print(
+                        f"Caption search: {len(caption_results)} matches, "
+                        f"{caption_added} new candidates added"
+                    )
         else:
             print(
                 f"Images not indexed for video {video_hash}. "
                 "Checking face tags before falling back to text-only analysis."
             )
 
-        # Scene candidates restricted to frames where the named person actually
-        # appears. A global CLIP top-K is dominated by other people's frames, so
-        # "person + action" queries would otherwise never reach her real scenes.
-        preloaded_presence = None
-        person_scoped = False
-        if speaker_names and images_indexed:
-            presence_face_embeddings = _load_speaker_face_embeddings(video_hash, speaker_names)
-            if presence_face_embeddings:
-                stage_started = time.monotonic()
-                preloaded_presence = (
-                    presence_face_embeddings,
-                    await _load_face_presence(video_hash, presence_face_embeddings),
-                )
-                present_ids = sorted(preloaded_presence[1][0])
-                person_spans = _person_scene_spans(preloaded_presence[1][1])
-                scene_ids = present_ids
-                if person_spans:
-                    try:
-                        frames = await _run_in_executor(
-                            image_embedding_service.frame_times, video_hash, user_id
-                        )
-                        in_scene = {
-                            str(frame["id"])
-                            for frame in frames
-                            if _within_spans(
-                                float(frame.get("start_time") or 0.0),
-                                float(frame.get("end_time") or 0.0),
-                                person_spans,
-                            )
-                        }
-                        scene_ids = sorted(set(present_ids) | in_scene)
-                    except Exception as e:
-                        print(f"  Person scene frame lookup failed (using face-matched frames): {e}")
-                restricted_added = 0
-                for query_variant in query_variants:
-                    variant_results = await _run_in_executor(
-                        image_embedding_service.search_images_within,
-                        video_hash,
-                        query_variant,
-                        user_id,
-                        scene_ids,
-                        n_results=pool_size,
-                    )
-                    restricted_added += _merge_clip_candidates(
-                        variant_results, query_variant, seen_image_paths, image_results, diag, "person_clip"
-                    )
-                print(
-                    f"Person-restricted scene search: {len(present_ids)} frames with "
-                    f"{', '.join(speaker_names)} in {len(person_spans)} scenes "
-                    f"({len(scene_ids)} frames), {restricted_added} new candidates added"
-                )
-                if scene_ids:
-                    from config import settings
-                    restricted_captions = await _run_in_executor(
-                        image_embedding_service.search_images_by_caption_within,
-                        video_hash,
-                        caption_query,
-                        user_id,
-                        scene_ids,
-                        n_results=caption_limit,
-                    )
-                    restricted_cap_added = _merge_caption_candidates(
-                        restricted_captions, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY,
-                        diag, "person_caption",
-                    )
-                    if restricted_captions:
-                        print(
-                            f"Person-restricted caption search: {len(restricted_captions)} matches, "
-                            f"{restricted_cap_added} new candidates added"
-                        )
-                # Person first: the act is searched only inside the scenes where the
-                # named person is on screen, so frames of anyone else can't win.
-                in_person_scenes = [
-                    result for result in image_results
-                    if _within_spans(
-                        float(result["metadata"].get("start") or 0.0),
-                        float(result["metadata"].get("end") or 0.0),
-                        person_spans,
-                    )
-                ]
-                if in_person_scenes:
-                    diag.exclude("outside_person_scenes", len(image_results) - len(in_person_scenes))
-                    image_results = in_person_scenes
-                    person_scoped = True
-                diag.timed("person", stage_started)
         person_frames_found = bool(preloaded_presence and preloaded_presence[1][0])
 
         face_tag_results = []
@@ -1124,31 +1091,21 @@ async def _retrieve_visual_context_impl(
 
                 # Hybrid ranking: temporal is on-screen face presence (or proximity)
                 # when the face-presence index exists, otherwise speaker voice overlap.
+                if person_scoped:
+                    scene_weight, identity_label = _PERSON_SCOPED_SCENE_WEIGHT, "identity in person scenes"
+                elif face_tags_available and configured_visual_query:
+                    scene_weight, identity_label = 0.90, "identity"
+                elif face_tags_available:
+                    scene_weight, identity_label = 0.70, "identity"
+                else:
+                    scene_weight, identity_label = 0.80, "temporal"
                 for result in image_results:
                     norm_scene = _normalized_scene_score(result)
                     identity = _identity_score(result, face_tags_available, has_face_presence)
-
-                    if person_scoped:
-                        # Every candidate is already in the person's scenes, so identity
-                        # only breaks ties; weighting it more ranks close-ups over the act.
-                        result['hybrid_score'] = 0.95 * norm_scene + 0.05 * identity
-                    elif face_tags_available and configured_visual_query:
-                        result['hybrid_score'] = 0.90 * norm_scene + 0.10 * identity
-                    elif face_tags_available:
-                        result['hybrid_score'] = 0.70 * norm_scene + 0.30 * identity
-                    else:
-                        result['hybrid_score'] = 0.80 * norm_scene + 0.20 * identity
+                    result['hybrid_score'] = scene_weight * norm_scene + (1 - scene_weight) * identity
 
                 image_results.sort(key=lambda x: x.get('hybrid_score', 0), reverse=True)
-
-                if person_scoped:
-                    ranking_mode = "person scenes: 95% scene + 5% identity"
-                elif face_tags_available and configured_visual_query:
-                    ranking_mode = "90% scene + 10% identity"
-                elif face_tags_available:
-                    ranking_mode = "70% scene + 30% identity"
-                else:
-                    ranking_mode = "80% scene + 20% temporal"
+                ranking_mode = f"{scene_weight:.0%} scene + {1 - scene_weight:.0%} {identity_label}"
                 print(f"Scored {len(image_results)} visual results with hybrid ranking ({ranking_mode})")
                 from config import settings
                 if settings.CHAT_DEBUG_LOGS:
