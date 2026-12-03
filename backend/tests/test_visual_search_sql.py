@@ -4,10 +4,9 @@ The behaviour (two owners sharing a video_hash, exclusions, caps, rollback) is t
 against Postgres in test_visual_search_postgres.py, which is skipped without
 TEST_DATABASE_URL; these checks run in make check.
 """
-import re
 from pathlib import Path
 
-from sql_migrations import live_function
+from sql_migrations import declared_types as _declared_types, live_function, sql_code as _code
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "sql" / "migrations"
 FORWARD = (MIGRATIONS / "028_visual_search_exact_scan.sql").read_text(encoding="utf-8")
@@ -18,18 +17,6 @@ SIGNATURES = {
     "image_clip_embeddings_by_ids": "UUID, TEXT, UUID[]",
 }
 
-
-def _code(sql: str) -> str:
-    return "\n".join(line.split("--", 1)[0] for line in sql.splitlines())
-
-
-def _declared_types(function_sql: str) -> str:
-    params = function_sql[function_sql.index("(") + 1:function_sql.index(")\nRETURNS")]
-    types = []
-    for param in params.split(",\n"):
-        type_name = param.strip().split()[1]
-        types.append(re.sub(r"\(\d+\)$", "", type_name))
-    return ", ".join(types)
 
 
 def test_signatures_match_in_definition_grants_and_rollback():
