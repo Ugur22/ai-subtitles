@@ -60,3 +60,11 @@ def test_selection_summary_handles_only_absent_cases():
     summary = summarize_selection([{"hits": None, "moments": 6}], 6)
     assert summary["precision_at_k"] is None and summary["recall_at_k"] is None
     assert summary["mean_moments"] == 6
+
+
+def test_score_percentiles_over_all_frames():
+    from evals.compare_visual_models import score_percentiles
+
+    pct = score_percentiles([i / 100 for i in range(100)])
+    assert pct == {"p50": 0.5, "p90": 0.9, "p99": 0.99, "max": 0.99}
+    assert score_percentiles([]) == {}

@@ -51,6 +51,18 @@ def rank_metrics(
     }
 
 
+def score_percentiles(scores: List[float]) -> Dict[str, float]:
+    """Where a model's scores for one question sit over all frames: the scale calibration needs."""
+    ordered = sorted(scores)
+    if not ordered:
+        return {}
+
+    def at(pct: float) -> float:
+        return round(ordered[min(len(ordered) - 1, int(pct / 100.0 * len(ordered)))], 4)
+
+    return {"p50": at(50), "p90": at(90), "p99": at(99), "max": round(ordered[-1], 4)}
+
+
 def summarize(per_case: List[Dict[str, Any]], top_k: int) -> Dict[str, Any]:
     present = [c for c in per_case if c["hits_at_k"] is not None]
     absent = [c for c in per_case if c["hits_at_k"] is None]
@@ -273,7 +285,10 @@ def main() -> int:
         for case, text_vector in zip(cases, text_vectors):
             scores = (image_vectors @ text_vector).tolist()
             metrics = rank_metrics(scores, starts, case["expected_windows"], args.top_k, args.tolerance_seconds)
-            per_case.append({"name": case["name"], "category": case["category"], **metrics})
+            per_case.append({
+                "name": case["name"], "category": case["category"], **metrics,
+                "percentiles": score_percentiles(scores),
+            })
             for lam in args.mmr_lambdas:
                 selection[str(lam)].append({"name": case["name"], **selection_metrics(
                     scores, starts, ids, image_vectors, case["expected_windows"], args.top_k,
@@ -294,6 +309,9 @@ def main() -> int:
                 f"top={case['top_score']} top_starts={case['top_starts']}"
             )
         print("  summary: " + json.dumps(result["summary"], sort_keys=True))
+        for case in result["cases"]:
+            pct = case["percentiles"]
+            print(f"  scores {case['name']:<24} p50={pct['p50']} p90={pct['p90']} p99={pct['p99']} max={pct['max']}")
         for lam, sel in result["selection"].items():
             hits = " ".join(f"{c['name'].split()[0]}={c['hits']}" for c in sel["cases"] if c["hits"] is not None)
             print(
