@@ -336,3 +336,75 @@ $$;
 
 REVOKE ALL ON FUNCTION public.release_caption_frames(UUID, TEXT, UUID[], TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.release_caption_frames(UUID, TEXT, UUID[], TIMESTAMPTZ) TO service_role;
+
+-- Exact per-video screenshot search and the by-ids CLIP vector lookup (migration 028).
+CREATE OR REPLACE FUNCTION public.search_video_images_exact(
+  p_user_id UUID,
+  target_video_hash TEXT,
+  query_embedding vector(512),
+  match_count INTEGER DEFAULT 60,
+  exclude_ids UUID[] DEFAULT '{}'
+)
+RETURNS TABLE (
+  id UUID,
+  video_hash TEXT,
+  segment_id TEXT,
+  start_time DOUBLE PRECISION,
+  end_time DOUBLE PRECISION,
+  speaker TEXT,
+  screenshot_url TEXT,
+  caption TEXT,
+  similarity DOUBLE PRECISION
+)
+LANGUAGE sql STABLE
+SET search_path = public
+AS $$
+  WITH excluded AS (
+    SELECT e.id
+    FROM unnest(COALESCE(exclude_ids, '{}'::UUID[])) WITH ORDINALITY AS e(id, position)
+    WHERE e.position <= 200
+  ),
+  -- Narrow tuples only, and no ORDER BY + LIMIT here, so this is an exact scan.
+  scored AS MATERIALIZED (
+    SELECT ie.id, ie.embedding <=> query_embedding AS distance
+    FROM image_embeddings AS ie
+    WHERE p_user_id IS NOT NULL
+      AND ie.user_id = p_user_id
+      AND ie.video_hash = target_video_hash
+      AND NOT EXISTS (SELECT 1 FROM excluded AS x WHERE x.id = ie.id)
+  ),
+  top_hits AS (
+    SELECT s.id, s.distance
+    FROM scored AS s
+    ORDER BY s.distance, s.id
+    LIMIT LEAST(GREATEST(COALESCE(match_count, 60), 0), 200)
+  )
+  SELECT ie.id, ie.video_hash, ie.segment_id, ie.start_time, ie.end_time,
+         ie.speaker, ie.screenshot_url, ie.caption, 1 - th.distance AS similarity
+  FROM top_hits AS th
+  JOIN image_embeddings AS ie
+    ON ie.id = th.id AND ie.user_id = p_user_id AND ie.video_hash = target_video_hash
+  ORDER BY th.distance, th.id;
+$$;
+
+CREATE OR REPLACE FUNCTION public.image_clip_embeddings_by_ids(
+  p_user_id UUID,
+  target_video_hash TEXT,
+  image_ids UUID[]
+)
+RETURNS TABLE (id UUID, embedding vector)
+LANGUAGE sql STABLE
+SET search_path = public
+AS $$
+  SELECT ie.id, ie.embedding
+  FROM image_embeddings AS ie
+  WHERE p_user_id IS NOT NULL
+    AND ie.user_id = p_user_id
+    AND ie.video_hash = target_video_hash
+    AND ie.id = ANY ((COALESCE(image_ids, '{}'::UUID[]))[1:64]);
+$$;
+
+REVOKE ALL ON FUNCTION public.search_video_images_exact(UUID, TEXT, vector, INTEGER, UUID[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.search_video_images_exact(UUID, TEXT, vector, INTEGER, UUID[]) TO service_role;
+REVOKE ALL ON FUNCTION public.image_clip_embeddings_by_ids(UUID, TEXT, UUID[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.image_clip_embeddings_by_ids(UUID, TEXT, UUID[]) TO service_role;
