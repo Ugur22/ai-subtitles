@@ -7,6 +7,7 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 
 -- Drop existing table if it exists
+DROP TABLE IF EXISTS image_visual_embeddings;
 DROP TABLE IF EXISTS image_embeddings CASCADE;
 
 -- Image embeddings table using pgvector
