@@ -204,6 +204,9 @@ def test_storing_needs_an_owner_and_writes_in_batches_of_50(monkeypatch):
         service.store_visual_embeddings("", "v1", {"f0": [0.1] * 768}, "siglip")
     with pytest.raises(ValueError):
         service.store_visual_embeddings(None, "v1", {"f0": [0.1] * 768}, "siglip")
+    with pytest.raises(ValueError):
+        service.store_visual_embeddings("alice", "", {"f0": [0.1] * 768}, "siglip")
+    assert db.upserts == []
 
     assert service.store_visual_embeddings("alice", "v1", {f"f{i}": [0.1] * 768 for i in range(120)}, "siglip") == 120
     assert [len(records) for _table, records, _conflict in db.upserts] == [50, 50, 20]

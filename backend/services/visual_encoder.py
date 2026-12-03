@@ -105,7 +105,8 @@ def encode_images(paths: List[str], batch_size: int = 16):
 
 
 def release_image_model() -> None:
-    """Free the image model, and its GPU memory on the worker."""
+    """Free the image model, and its GPU memory on the worker. Call it after encoding finishes:
+    an encode still running keeps the model alive, and one started meanwhile loads it again."""
     global _image
     with _lock:
         if _image is None:
