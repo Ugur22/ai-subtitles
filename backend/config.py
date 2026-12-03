@@ -117,6 +117,12 @@ class Settings(BaseSettings):
     # CLIP Visual Search Configuration
     ENABLE_VISUAL_SEARCH: bool = True
     CLIP_MODEL: str = "clip-ViT-B-32"
+    # SigLIP screenshot search (ADR 0005). Search stays on CLIP until VISUAL_SEARCH_MODEL is set to
+    # VISUAL_EMBEDDING_MODEL; any other value means CLIP. Indexing is a separate switch.
+    VISUAL_EMBEDDING_MODEL: str = "google/siglip-base-patch16-224"
+    VISUAL_SEARCH_MODEL: str = "clip"
+    VISUAL_EMBEDDING_INDEXING: bool = True
+    VISUAL_EMBEDDING_COVERAGE_MIN: float = 0.95
 
     TEXT_EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
     ENABLE_VISION_CAPTIONS: bool = True

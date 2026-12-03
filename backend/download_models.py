@@ -22,6 +22,8 @@ WHISPER_MODEL_REPOS = tuple(WHISPER_MODEL_CHOICES.values())
 # Active chat embedding model + offline MiniLM comparison/rollback (both 384-dim)
 SENTENCE_TRANSFORMER_REPOS = ("BAAI/bge-small-en-v1.5", "sentence-transformers/all-MiniLM-L6-v2")
 CLIP_REPO = "sentence-transformers/clip-ViT-B-32"
+# Chat screenshot search (config.VISUAL_EMBEDDING_MODEL), 768-dim
+SIGLIP_REPO = "google/siglip-base-patch16-224"
 
 # Common language models (source -> English), ~300MB each
 LANGUAGES = [
@@ -90,6 +92,12 @@ def fetch_sentence_transformers():
         print(f"  OK: {repo_id}")
 
 
+def fetch_siglip():
+    _banner(f"Fetching SigLIP {SIGLIP_REPO}...")
+    _transformers_snapshot(SIGLIP_REPO)
+    print(f"  OK: {SIGLIP_REPO}")
+
+
 def fetch_translation_models():
     _banner("Fetching translation models...")
     for lang in LANGUAGES:
@@ -126,6 +134,7 @@ def fetch_insightface():
 def main():
     fetch_whisper()
     fetch_sentence_transformers()
+    fetch_siglip()
     fetch_panns()
     fetch_translation_models()
     fetch_insightface()

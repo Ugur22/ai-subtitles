@@ -173,6 +173,8 @@ class ImageEmbeddingService:
         batch_num: int,
         total_batches: int,
         max_retries: int = 3,
+        table: str = 'image_embeddings',
+        on_conflict: str = 'user_id,video_hash,segment_id',
     ) -> None:
         # Supabase sits behind Cloudflare which closes idle sockets after ~60s, so a pooled
         # connection can be dead by the next batch. The retry opens a fresh connection; never
@@ -181,9 +183,7 @@ class ImageEmbeddingService:
         last_err: Optional[Exception] = None
         for attempt in range(max_retries):
             try:
-                client.table('image_embeddings').upsert(
-                    records, on_conflict='user_id,video_hash,segment_id'
-                ).execute()
+                client.table(table).upsert(records, on_conflict=on_conflict).execute()
                 print(
                     f"[ImageEmbedding] Inserted batch {batch_num}/{total_batches} "
                     f"({len(records)} rows)"
@@ -600,7 +600,10 @@ class ImageEmbeddingService:
             batch = records[i:i + insert_batch_size]
             batch_num = i // insert_batch_size + 1
             try:
-                self._upsert_with_retry(client, batch, batch_num, total_batches)
+                self._upsert_with_retry(
+                    client, batch, batch_num, total_batches,
+                    table='image_embeddings', on_conflict='user_id,video_hash,segment_id',
+                )
                 indexed_count += len(batch)
             except Exception as e:
                 # Upsert is idempotent, so a permanently-failed batch doesn't poison later
@@ -759,6 +762,58 @@ class ImageEmbeddingService:
                 f"restricted frames for query: {query}"
             )
         return results
+
+    def store_visual_embeddings(
+        self, user_id: str, video_hash: str, vectors: Dict[str, List[float]], model: str
+    ) -> int:
+        """Store per-model vectors for the owner's frames of this video. Ids that are not the
+        owner's frames of this video are dropped, so every row's video_hash is its frame's."""
+        if not user_id or not video_hash:
+            raise ValueError("user_id and video_hash are required to store visual embeddings")
+        ids = [str(i) for i in vectors if i]
+        if not ids:
+            return 0
+        client = supabase()
+        owned = set()
+        for i in range(0, len(ids), 100):
+            rows = client.table('image_embeddings').select('id').eq('user_id', user_id).eq(
+                'video_hash', video_hash
+            ).in_('id', ids[i:i + 100]).execute().data or []
+            owned.update(str(row['id']) for row in rows)
+        records = [
+            {
+                'user_id': user_id,
+                'video_hash': video_hash,
+                'image_embedding_id': image_id,
+                'embedding_model': model,
+                'embedding': [float(v) for v in vectors[image_id]],
+            }
+            for image_id in ids if image_id in owned
+        ]
+        batch_size = 50
+        total_batches = (len(records) + batch_size - 1) // batch_size
+        for i in range(0, len(records), batch_size):
+            self._upsert_with_retry(
+                client, records[i:i + batch_size], i // batch_size + 1, total_batches,
+                table='image_visual_embeddings', on_conflict='image_embedding_id,embedding_model',
+            )
+        return len(records)
+
+    def visual_embedding_coverage(self, video_hash: str, user_id: str, model: str) -> Optional[tuple]:
+        """(frames, frames with a vector for the model) of the owner's video; None when unknown."""
+        if not user_id:
+            return None
+        try:
+            rows = supabase().rpc("visual_embedding_coverage", {
+                "p_user_id": user_id,
+                "target_video_hash": video_hash,
+                "target_model": model,
+            }).execute().data or []
+        except Exception as error:
+            print(f"[ImageEmbedding] Visual embedding coverage unavailable: {type(error).__name__}")
+            return None
+        row = rows[0] if rows else {}
+        return int(row.get("frames") or 0), int(row.get("embedded") or 0)
 
     def search_images_exact(
         self,
