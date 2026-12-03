@@ -1,0 +1,32 @@
+from evals.compare_visual_models import rank_metrics, summarize
+
+
+def test_rank_metrics_counts_hits_in_the_top_k_and_the_first_hit_rank():
+    starts = [10.0, 100.0, 200.0, 300.0, 400.0]
+    scores = [0.9, 0.8, 0.7, 0.6, 0.5]
+    metrics = rank_metrics(scores, starts, [[195.0, 205.0], [395.0, 405.0]], top_k=3, tolerance=0.0)
+    assert metrics["top_starts"] == [10.0, 100.0, 200.0]
+    assert metrics["hits_at_k"] == 1
+    assert metrics["first_hit_rank"] == 3
+    assert metrics["windows_found"] == 1
+    assert metrics["top_score"] == 0.9
+
+
+def test_rank_metrics_for_an_absent_case_reports_only_scores():
+    metrics = rank_metrics([0.2, 0.3], [1.0, 2.0], [], top_k=6, tolerance=10.0)
+    assert metrics["hits_at_k"] is None and metrics["first_hit_rank"] is None
+    assert metrics["top_score"] == 0.3 and metrics["top_starts"] == [2.0, 1.0]
+
+
+def test_summary_reports_precision_recall_and_whether_top_scores_separate():
+    cases = [
+        {"hits_at_k": 2, "first_hit_rank": 1, "top_score": 0.30},
+        {"hits_at_k": 0, "first_hit_rank": 9, "top_score": 0.27},
+        {"hits_at_k": None, "first_hit_rank": None, "top_score": 0.25},
+    ]
+    summary = summarize(cases, top_k=6)
+    assert summary["precision_at_k"] == (2 / 6 + 0) / 2
+    assert summary["recall_at_k"] == 0.5
+    assert summary["mean_reciprocal_rank"] == (1 + 1 / 9) / 2
+    assert summary["lowest_present_top"] == 0.27 and summary["highest_absent_top"] == 0.25
+    assert summary["top_score_separates"] is True
