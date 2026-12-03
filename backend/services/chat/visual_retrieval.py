@@ -306,19 +306,47 @@ def _identity_score(result: dict, face_tags_available: bool, has_face_presence: 
     return min(result.get("overlap_score", 0), 3) / 3
 
 
+def _merge_clip_candidates(
+    variant_results: list[dict],
+    query_variant: str,
+    seen_image_paths: set[str],
+    image_results: list[dict],
+    diag: VisualDiagnostics,
+    strategy: str,
+) -> int:
+    added = 0
+    for result in variant_results:
+        key = _image_result_key(result)
+        if key in seen_image_paths:
+            continue
+        seen_image_paths.add(key)
+        result["visual_query_variant"] = query_variant
+        image_results.append(result)
+        added += 1
+    diag.strategy(strategy, len(variant_results), added)
+    diag.exclude("duplicate", len(variant_results) - added)
+    return added
+
+
 def _merge_caption_candidates(
     caption_results: list[dict],
     seen_image_paths: set[str],
     image_results: list[dict],
     min_similarity: float,
+    diag: VisualDiagnostics,
+    strategy: str,
 ) -> int:
     caption_added = 0
+    below = 0
+    merged = 0
     for result in caption_results:
         sim = float(result.get("similarity") or 0.0)
         if sim < min_similarity:
+            below += 1
             continue
         key = _image_result_key(result)
         if key in seen_image_paths:
+            merged += 1
             for existing in image_results:
                 if _image_result_key(existing) == key:
                     existing_cap = float(existing.get("caption_similarity") or 0.0)
@@ -331,6 +359,9 @@ def _merge_caption_candidates(
         result["caption_similarity"] = sim
         image_results.append(result)
         caption_added += 1
+    diag.strategy(strategy, len(caption_results), caption_added)
+    diag.exclude("caption_below_min_similarity", below)
+    diag.exclude("caption_already_in_pool", merged)
     return caption_added
 
 
@@ -425,7 +456,6 @@ async def _retrieve_visual_context(
     phase_cb: Optional[Callable[[str, str], Awaitable[None]]] = None,
     scene_ranges: Optional[list[tuple[float, float]]] = None,
 ) -> dict:
-    """See _retrieve_visual_context_impl. Adds visual_diagnostics and logs it once."""
     diag = VisualDiagnostics()
     result = await _retrieve_visual_context_impl(
         video_hash,
@@ -451,7 +481,8 @@ async def _retrieve_visual_context_impl(
     user_visual_phrases: Optional[list[str]] = None,
     phase_cb: Optional[Callable[[str, str], Awaitable[None]]] = None,
     scene_ranges: Optional[list[tuple[float, float]]] = None,
-    diag: Optional[VisualDiagnostics] = None,
+    *,
+    diag: VisualDiagnostics,
 ) -> dict:
     """
     Search image embeddings, apply temporal + face re-ranking, and return visual context.
@@ -473,7 +504,6 @@ async def _retrieve_visual_context_impl(
     user_id = _chat_user_id.get()
     if not user_id:
         return {"images_indexed": False}
-    diag = diag or VisualDiagnostics()
     diag.eligible_frames = image_embedding_service.indexed_image_count(video_hash, user_id)
     images_indexed = diag.eligible_frames > 0
 
@@ -566,18 +596,9 @@ async def _retrieve_visual_context_impl(
                     n_results=per_variant_results,
                     speaker_filter=None,
                 )
-
-                added = 0
-                for result in variant_results:
-                    key = _image_result_key(result)
-                    if key in seen_image_paths:
-                        continue
-                    seen_image_paths.add(key)
-                    result["visual_query_variant"] = query_variant
-                    image_results.append(result)
-                    added += 1
-                diag.strategy("clip", len(variant_results), added)
-                diag.exclude("duplicate", len(variant_results) - added)
+                _merge_clip_candidates(
+                    variant_results, query_variant, seen_image_paths, image_results, diag, "clip"
+                )
             diag.timed("clip", stage_started)
 
             if len(query_variants) > 1:
@@ -606,10 +627,10 @@ async def _retrieve_visual_context_impl(
                 caption_limit,
             )
             caption_added = _merge_caption_candidates(
-                caption_results, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY
+                caption_results, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY,
+                diag, "caption",
             )
             diag.timed("caption", stage_started)
-            diag.caption_merge("caption", caption_results, caption_added, settings.CAPTION_MIN_SIMILARITY)
             if caption_results:
                 print(
                     f"Caption search: {len(caption_results)} matches, "
@@ -644,18 +665,9 @@ async def _retrieve_visual_context_impl(
                         present_ids,
                         n_results=max(n_images, 4),
                     )
-                    added = 0
-                    for result in variant_results:
-                        key = _image_result_key(result)
-                        if key in seen_image_paths:
-                            continue
-                        seen_image_paths.add(key)
-                        result["visual_query_variant"] = query_variant
-                        image_results.append(result)
-                        added += 1
-                    restricted_added += added
-                    diag.strategy("person_clip", len(variant_results), added)
-                    diag.exclude("duplicate", len(variant_results) - added)
+                    restricted_added += _merge_clip_candidates(
+                        variant_results, query_variant, seen_image_paths, image_results, diag, "person_clip"
+                    )
                 print(
                     f"Person-restricted scene search: {len(present_ids)} frames with "
                     f"{', '.join(speaker_names)}, {restricted_added} new candidates added"
@@ -671,11 +683,8 @@ async def _retrieve_visual_context_impl(
                         n_results=max(n_images, 6),
                     )
                     restricted_cap_added = _merge_caption_candidates(
-                        restricted_captions, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY
-                    )
-                    diag.caption_merge(
-                        "person_caption", restricted_captions, restricted_cap_added,
-                        settings.CAPTION_MIN_SIMILARITY,
+                        restricted_captions, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY,
+                        diag, "person_caption",
                     )
                     if restricted_captions:
                         print(
@@ -694,10 +703,9 @@ async def _retrieve_visual_context_impl(
                 speaker_names,
                 n_images,
             )
-            face_tags_used = bool(face_tag_results) and not (configured_visual_query and image_results)
-            diag.strategy("face_tag", len(face_tag_results), len(face_tag_results) if face_tags_used else 0)
             if face_tag_results:
                 if configured_visual_query and image_results:
+                    diag.strategy("face_tag", len(face_tag_results), 0)
                     print(
                         "Face-tag candidates available, but using them for identity "
                         "scoring only because the query matches configured visual search terms."
@@ -717,6 +725,7 @@ async def _retrieve_visual_context_impl(
                                 continue
                             seen_paths.add(key)
                             deduped.append(result)
+                    diag.strategy("face_tag", len(face_tag_results), len(deduped) - len(image_results))
                     image_results = deduped
 
         face_tags_available = False

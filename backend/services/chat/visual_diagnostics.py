@@ -1,17 +1,9 @@
-"""Per-request diagnostics for screenshot retrieval.
-
-Collected while `_retrieve_visual_context` runs, logged as one `[visual-diag]` JSON line
-and returned to in-process callers (the visual retrieval eval). The log line holds counts,
-scores and timings only: no frame ids, URLs or captions. Frame ids stay on the object for
-the eval, which needs them to measure repeats; nothing in the chat API returns them.
-"""
 import functools
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Optional
 
-# Selected frames closer together than this count as one moment of the video.
 CLUSTER_GAP_SECONDS = 15.0
 
 
@@ -29,7 +21,6 @@ def _round(value) -> Optional[float]:
 
 
 def _never_raises(method):
-    """Diagnostics must never change retrieval: a failure only marks the record incomplete."""
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
         try:
@@ -41,7 +32,6 @@ def _never_raises(method):
 
 
 def time_clusters(starts: list[float], gap: float = CLUSTER_GAP_SECONDS) -> int:
-    """How many distinct moments the starts cover: neighbours within `gap` seconds merge."""
     clusters = 0
     previous = None
     for start in sorted(starts):
@@ -65,8 +55,6 @@ def temporal_spread(starts: list[float]) -> dict:
 class VisualDiagnostics:
     eligible_frames: Optional[int] = None
     path: str = "search"
-    rounds: int = 1
-    vision_calls: int = 0
     strategies: dict = field(default_factory=dict)
     excluded: dict = field(default_factory=dict)
     timings_ms: dict = field(default_factory=dict)
@@ -125,28 +113,13 @@ class VisualDiagnostics:
         self.selected_ids = [i for i in (_frame_id(r) for r in selected) if i]
         self.temporal = temporal_spread([_start(r) for r in selected])
 
-    @_never_raises
-    def caption_merge(self, strategy: str, caption_results: list[dict], added: int, min_similarity: float) -> None:
-        below = sum(1 for r in caption_results if float(r.get("similarity") or 0.0) < min_similarity)
-        self.strategy(strategy, len(caption_results), added)
-        self.exclude("caption_below_min_similarity", below)
-        self.exclude("caption_already_in_pool", len(caption_results) - below - added)
-
     def log_dict(self) -> dict:
-        return {
-            "eligible_frames": self.eligible_frames,
-            "path": self.path,
-            "rounds": self.rounds,
-            "vision_calls": self.vision_calls,
-            "strategies": self.strategies,
-            "pool": self.pool,
-            "excluded": self.excluded,
-            "selected": self.selected,
-            "temporal": self.temporal,
-            "timings_ms": {**self.timings_ms, "total": round((time.monotonic() - self._started) * 1000.0, 1)},
-            "error": self.error,
-            "incomplete": self.incomplete,
+        logged = {
+            name: value for name, value in asdict(self).items()
+            if not name.startswith("_") and not name.endswith("_ids")
         }
+        logged["timings_ms"]["total"] = round((time.monotonic() - self._started) * 1000.0, 1)
+        return logged
 
     @_never_raises
     def log(self) -> None:

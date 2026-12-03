@@ -53,7 +53,7 @@ def test_summary_measures_repeats_across_paraphrases_and_follow_ups():
         base = {
             "name": name, "category": "visual_action", "hit": hit, "window_recall": 1.0 if hit else 0.0,
             "selected_ids": ids, "distinct_moments": len(ids), "captioned_selected": 1,
-            "captioned_pool": 2, "pool_size": 4, "latency_ms": 100.0, "diagnostics": {"vision_calls": 0},
+            "captioned_pool": 2, "pool_size": 4, "latency_ms": 100.0, "diagnostics": {},
             "paraphrase_group": None, "must_differ_from": None,
         }
         base.update(extra)
@@ -75,6 +75,5 @@ def test_summary_measures_repeats_across_paraphrases_and_follow_ups():
 def test_a_diagnostics_failure_never_raises_into_retrieval():
     diag = VisualDiagnostics()
     diag.record_selection([{"metadata": {"start": "not-a-number"}}])
-    diag.caption_merge("caption", [{"similarity": "bad"}], 0, 0.3)
-    assert diag.incomplete == "caption_merge: ValueError"
-    assert diag.log_dict()["incomplete"] == "caption_merge: ValueError"
+    assert diag.incomplete == "record_selection: ValueError"
+    assert diag.log_dict()["incomplete"] == "record_selection: ValueError"

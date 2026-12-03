@@ -59,7 +59,6 @@ def _is_window(value: Any) -> bool:
 
 
 def validate_case(case: Any) -> List[str]:
-    """Problems with the case; an empty list means it is valid."""
     if not isinstance(case, dict):
         return [f"case must be a JSON object, got {type(case).__name__}"]
     problems: List[str] = []
@@ -80,16 +79,15 @@ def validate_case(case: Any) -> List[str]:
             problems.append("expected_windows must be a list of [start, end] seconds")
         elif not windows and case.get("category") != "insufficient_evidence":
             problems.append("expected_windows may only be empty for insufficient_evidence cases")
-    for field in ("prior_visual_ranges",):
-        if field in case and not (isinstance(case[field], list) and all(_is_window(w) for w in case[field])):
-            problems.append(f"{field} must be a list of [start, end] seconds")
+    ranges = case.get("prior_visual_ranges", [])
+    if not (isinstance(ranges, list) and all(_is_window(w) for w in ranges)):
+        problems.append("prior_visual_ranges must be a list of [start, end] seconds")
     if "conversation_history" in case and not isinstance(case["conversation_history"], list):
         problems.append("conversation_history must be a list of {role, content} messages")
     return problems
 
 
 def window_hits(starts: List[float], windows: List[List[float]], tolerance: float) -> List[bool]:
-    """For each expected window, whether any selected frame starts inside it (± tolerance)."""
     return [any(start - tolerance <= s <= end + tolerance for s in starts) for start, end in windows]
 
 
@@ -109,7 +107,6 @@ def percentile(values: List[float], pct: float) -> Optional[float]:
 
 
 def captioned_frame_ids(user_id: str, video_hash: str) -> set:
-    """Ids of the owner's frames for this video that have a stored caption."""
     from services.supabase_service import supabase
 
     ids: set = set()
@@ -156,13 +153,13 @@ async def _retrieve(case: Dict[str, Any]) -> Dict[str, Any]:
 def score_case(
     case: Dict[str, Any], vis: Dict[str, Any], latency_ms: float, captioned_ids: set
 ) -> Dict[str, Any]:
-    diag = vis.get("visual_diagnostics")
+    diag = vis["visual_diagnostics"]
     starts = [float(s.get("start") or 0.0) for s in vis.get("visual_sources") or []]
-    selected_ids = list(getattr(diag, "selected_ids", []) or [])
-    pool_ids = list(getattr(diag, "pool_ids", []) or [])
+    selected_ids = diag.selected_ids
+    pool_ids = diag.pool_ids
     windows = case["expected_windows"]
     hits = window_hits(starts, windows, float(case.get("tolerance_seconds", DEFAULT_TOLERANCE_SECONDS)))
-    log = diag.log_dict() if diag is not None else {}
+    log = diag.log_dict()
     return {
         "name": case["name"],
         "category": case["category"],
@@ -223,13 +220,13 @@ def summarize(results: List[Dict[str, Any]], captioned_share_by_video: Dict[str,
         "captioned_share_video": captioned_share_by_video,
         "latency_ms_p50": percentile(latencies, 50),
         "latency_ms_p95": percentile(latencies, 95),
-        "vision_calls": sum((r["diagnostics"] or {}).get("vision_calls", 0) for r in results),
         "by_category": by_category,
     }
 
 
 async def run(cases: List[Dict[str, Any]]) -> Dict[str, Any]:
     captioned: Dict[tuple, set] = {}
+    share_by_video: Dict[str, Optional[float]] = {}
     results = []
     for case in cases:
         key = (case["user_id"], case["video_hash"])
@@ -238,15 +235,8 @@ async def run(cases: List[Dict[str, Any]]) -> Dict[str, Any]:
         started = time.monotonic()
         vis = await _retrieve(case)
         results.append(score_case(case, vis, (time.monotonic() - started) * 1000.0, captioned[key]))
-
-    share_by_video = {}
-    for (user_id, video_hash), ids in captioned.items():
-        eligible = next(
-            (r["diagnostics"].get("eligible_frames") for r, c in zip(results, cases)
-             if c["video_hash"] == video_hash and c["user_id"] == user_id and r["diagnostics"]),
-            None,
-        )
-        share_by_video[video_hash[:12]] = (len(ids) / eligible) if eligible else None
+        eligible = vis["visual_diagnostics"].eligible_frames
+        share_by_video[case["video_hash"][:12]] = (len(captioned[key]) / eligible) if eligible else None
     return {"summary": summarize(results, share_by_video), "results": results}
 
 

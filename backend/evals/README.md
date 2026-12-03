@@ -51,7 +51,6 @@ The summary reports:
 | `follow_up_repeated_frames_mean` | Frames shared with the `must_differ_from` case. |
 | `captioned_share_selected`, `captioned_share_pool`, `captioned_share_video` | The captioned share of the selected frames, of the candidate pool and of the whole video. A selected share well above the video's share shows a caption bias. |
 | `latency_ms_p50`, `latency_ms_p95` | Retrieval latency. |
-| `vision_calls` | External vision calls made during retrieval. |
 
 Every chat request also logs one `[visual-diag]` JSON line with the same counts: eligible frames, candidates per strategy, exclusions by reason, the scores of the selected frames, their spread in time and the stage timings. The line holds no frame ids, URLs or captions.
 
