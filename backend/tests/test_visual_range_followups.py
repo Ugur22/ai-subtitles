@@ -431,11 +431,11 @@ def test_only_questions_naming_something_to_look_for_are_ranked(question, ranked
     assert visual_retrieval._has_visual_subject(question) is ranked
 
 
-def test_scene_ranges_around_pad_clamp_and_merge_the_best_frames():
+def test_scene_range_is_the_best_frames_scene_padded_and_clamped():
     frames = [_frame(USER_A, HASH, start) for start in (5.0, 20.0, 900.0)]  # score order; each frame lasts 5 s
-    assert visual_retrieval._scene_ranges_around(frames) == [(0.0, 40.0)]
+    assert visual_retrieval._scene_ranges_around(frames) == [(0.0, 25.0)]
     frames = [_frame(USER_A, HASH, start) for start in (900.0, 100.0, 20.0)]
-    assert visual_retrieval._scene_ranges_around(frames) == [(85.0, 120.0), (885.0, 920.0)]
+    assert visual_retrieval._scene_ranges_around(frames) == [(885.0, 920.0)]
     assert visual_retrieval._scene_ranges_around([]) == []
 
 
@@ -451,3 +451,21 @@ def test_search_answer_ranges_reach_the_next_turn_but_not_this_turns_planner(mon
     assert "ACTIVE SCENE" not in planner.seen_messages[0][1]["content"]
     assert result.visual_ranges == []
     assert result.next_turn_ranges == [(135.0, 170.0)]
+
+
+def test_a_followup_that_names_nothing_searches_for_the_conversations_subject(monkeypatch):
+    from services.chat import query
+
+    monkeypatch.setattr(query, "_load_face_tag_names", lambda vh: [])
+    history = [
+        {"role": "user", "content": "Show me people in red jumpsuits with stacks of money."},
+        {"role": "assistant", "content": "At [00:06:13] ..."},
+        {"role": "user", "content": "What is in the background there?"},
+        {"role": "assistant", "content": "Behind them ..."},
+    ]
+    resolved = query._resolve_contextual_visual_question("Show me another time that happens.", history, None, None, HASH)
+    assert resolved == "Show me another time that happens. Show me people in red jumpsuits with stacks of money."
+    # A follow-up that names its own subject keeps it.
+    assert query._resolve_contextual_visual_question(
+        "What is in the background there?", history, None, None, HASH
+    ) == "What is in the background there?"

@@ -1,7 +1,6 @@
 """Screenshot retrieval: CLIP search, face-tag frames and scene scoring."""
 import asyncio
 import math
-import re
 import time
 from typing import Awaitable, Callable, Optional
 from models.chat import MAX_VISUAL_RANGE_SECONDS
@@ -9,6 +8,7 @@ from services.image_embedding_service import image_embedding_service
 from services.chat.context import _chat_user_id, _hash_resources_allowed, _run_in_executor, get_transcription_from_any_source
 from services.chat.visual_diagnostics import VisualDiagnostics
 from services.chat.query import (
+    _has_visual_subject,
     _clean_query_for_retrieval,
     _extract_all_speakers_from_query,
     _extract_time_range,
@@ -46,8 +46,8 @@ def _format_visual_results(
         speaker_display = ', '.join(img_result.get('likely_speakers', [])) or metadata.get('speaker') or 'unknown'
         caption_note = f", Caption: {img_result['caption']}" if img_result.get('caption') else ''
         visual_parts.append(
-            f"Screenshot {i+1} - Timestamp: {metadata['start']:.2f}s - {metadata['end']:.2f}s, "
-            f"Speaker: {speaker_display}{caption_note}"
+            f"Screenshot {i+1} - Timestamp: {metadata['start']:.2f}s - {metadata['end']:.2f}s"
+            f"{_people_note(img_result)}{caption_note}"
         )
 
         visual_sources.append({
@@ -81,6 +81,21 @@ def _format_visual_results(
         })
 
     return owned_image_results, image_paths, "\n".join(visual_parts), visual_sources
+
+
+_NON_PERSON_SPEAKERS = frozenset({"", "unknown", "visual", "ambient", "silent", "none"})
+
+
+def _people_note(result: dict) -> str:
+    """Who a face match puts on screen, and whose voice is heard: the transcript's speaker is
+    often off-screen, so it must not read as the person in the image."""
+    notes = []
+    if float(result.get("face_score") or 0.0) >= 0.5 and result.get("likely_speakers"):
+        notes.append(f"On screen (face match): {', '.join(result['likely_speakers'])}")
+    voice = str((result.get("metadata") or {}).get("speaker") or "")
+    if voice.lower() not in _NON_PERSON_SPEAKERS:
+        notes.append(f"Voice at this moment (may be off-screen): {voice}")
+    return "".join(f", {note}" for note in notes)
 
 
 def _image_result_key(result: dict) -> str:
@@ -267,37 +282,11 @@ _MMR_VISUAL_FLOOR = 0.6
 _FACE_DETECTION_LIMIT = 12
 _RANGE_RANK_CANDIDATES = 40
 _RANGE_RANK_MAX_FRAMES = 200
-_FOLLOWUP_SCENE_FRAMES = 2
+_FOLLOWUP_SCENE_FRAMES = 1
 _FOLLOWUP_SCENE_PADDING_SECONDS = 15.0
-_GENERIC_SCENE_WORDS = frozenset(
-    "the and what whats happens happen happened happening going there then that this these those scene "
-    "moment shot frame frames here show describe who where when how why doing does did after before "
-    "between from till until minutes minute min mins seconds second secs sec hour hours mark around "
-    "about exactly video movie film clip part time point can you tell see look looks next later earlier "
-    "again also still now with for his her their they she him them its are was were has have had into "
-    "onto out over inside just any some something anything say says said saying talk talks talking "
-    "talked speak speaks speaking spoke tell tells told ask asks asked mention mentions mentioned person "
-    "people man woman men women guy someone somebody everyone stop stops stopped start starts started "
-    "leave leaves left come comes came go goes went get gets got form dialogue dialog without silent "
-    "silence quiet speech sound sounds music noise audio voice voices loud hear heard".split()
-)
-
-
 def _clip_pool_size(eligible_frames: Optional[int], n_images: int) -> int:
     """CLIP candidates per query variant: about 4% of the video's frames, within 32-120."""
     return max(n_images * 4, min(120, max(32, (eligible_frames or 0) // 25)))
-
-
-_BROAD_SCENE_QUESTION = re.compile(
-    r"\bwhat(?:'s|s| is| was| has)?\s+(?:happen\w*|going on)\b|\bdescribe\b|\bsummar\w*", re.IGNORECASE
-)
-
-
-def _has_visual_subject(query: str) -> bool:
-    """Whether the question names something to look for, rather than asking what happens."""
-    remainder = _BROAD_SCENE_QUESTION.sub(" ", _clean_query_for_retrieval(query or ""))
-    tokens = re.findall(r"[a-z]+", remainder.lower())
-    return any(len(token) > 2 and token not in _GENERIC_SCENE_WORDS for token in tokens)
 
 
 def _frame_start(result: dict) -> float:

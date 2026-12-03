@@ -157,6 +157,51 @@ def _query_matches_user_visual_terms(query: str, user_terms: set[str]) -> bool:
     return any(term in cleaned or term in words for term in user_terms)
 
 
+_GENERIC_SCENE_WORDS = frozenset(
+    "the and what whats happens happen happened happening going there then that this these those scene "
+    "moment shot frame frames here show describe who where when how why doing does did after before "
+    "between from till until minutes minute min mins seconds second secs sec hour hours mark around "
+    "about exactly video movie film clip part time point can you tell see look looks next later earlier "
+    "again also still now with for his her their they she him them its are was were has have had into "
+    "onto out over inside just any some something anything say says said saying talk talks talking "
+    "talked speak speaks speaking spoke tell tells told ask asks asked mention mentions mentioned person "
+    "people man woman men women guy someone somebody everyone stop stops stopped start starts started "
+    "leave leaves left come comes came go goes went get gets got form dialogue dialog without silent "
+    "another other else more different one ones "
+    "silence quiet speech sound sounds music noise audio voice voices loud hear heard".split()
+)
+
+
+_BROAD_SCENE_QUESTION = re.compile(
+    r"\bwhat(?:'s|s| is| was| has)?\s+(?:happen\w*|going on)\b|\bdescribe\b|\bsummar\w*", re.IGNORECASE
+)
+
+
+def _has_visual_subject(query: str) -> bool:
+    """Whether the question names something to look for, rather than asking what happens."""
+    remainder = _BROAD_SCENE_QUESTION.sub(" ", _clean_query_for_retrieval(query or ""))
+    tokens = re.findall(r"[a-z]+", remainder.lower())
+    return any(len(token) > 2 and token not in _GENERIC_SCENE_WORDS for token in tokens)
+
+
+_FOLLOWUP_REFERENCE = re.compile(
+    r"\b(doing it|that|this|there|those|them|same scene|while doing"
+    r"|she|her|hers|herself|he|him|his|himself|they|their)\b",
+    re.IGNORECASE,
+)
+
+
+def _latest_standalone_question(conversation_history: Optional[list]) -> Optional[str]:
+    """The most recent user question that names something to look for and doesn't itself refer back."""
+    for message in reversed(conversation_history or []):
+        if message.get("role") != "user":
+            continue
+        text = str(message.get("content") or "").strip()
+        if text and not _FOLLOWUP_REFERENCE.search(text) and _has_visual_subject(text):
+            return text
+    return None
+
+
 def _resolve_contextual_visual_question(
     question: str,
     conversation_history: Optional[list],
@@ -177,11 +222,7 @@ def _resolve_contextual_visual_question(
 
     q = question or ""
     q_lower = q.lower()
-    has_followup_reference = bool(re.search(
-        r"\b(doing it|that|this|there|those|them|same scene|while doing"
-        r"|she|her|hers|herself|he|him|his|himself|they|their)\b",
-        q_lower,
-    ))
+    has_followup_reference = bool(_FOLLOWUP_REFERENCE.search(q_lower))
     has_elliptical_followup = (
         len(q_lower.split()) <= 8
         and bool(re.match(
@@ -217,6 +258,13 @@ def _resolve_contextual_visual_question(
                 latest_pos, latest_name = matches[-1].start(), name_lower
         if latest_name:
             additions.append(f"involving {latest_name}")
+
+    # "Show me another time that happens" names nothing to look for: search for what the
+    # conversation was about, not for those words.
+    if not _has_visual_subject(q):
+        subject = _latest_standalone_question(conversation_history)
+        if subject:
+            additions.append(subject)
 
     if not additions:
         return question

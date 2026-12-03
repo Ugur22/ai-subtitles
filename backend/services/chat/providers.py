@@ -263,7 +263,8 @@ async def _generate_visual_observations_with_fallback(
                     "You inspect video screenshots and return concise factual observations. "
                     "Describe visible people, actions, setting, and anything relevant to the user's question. "
                     "Use the supplied screenshot/timestamp labels when referring to images. "
-                    "Do not infer identities unless the metadata names a speaker/person."
+                    "Name a person only when the metadata says 'On screen (face match)'; 'Voice at this moment' is who is "
+                    "talking, often off-screen, not who is in the image."
                 ),
             },
             {

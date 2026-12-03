@@ -545,4 +545,24 @@ def test_search_answer_returns_the_best_frames_scenes_for_a_followup(monkeypatch
     vis = _run_retrieval(monkeypatch, "who swims?", clip, [])
 
     assert "visual_ranges" not in vis
-    assert vis["followup_ranges"] == [(3185.0, 3216.0), (3335.0, 3366.0)]
+    assert vis["followup_ranges"] == [(3185.0, 3216.0)]
+
+
+def test_screenshot_lines_separate_who_is_on_screen_from_whose_voice_is_heard(monkeypatch):
+    monkeypatch.setattr(visual_retrieval, "_owner_scoped_screenshot_url", lambda ref, vh: ref)
+    voice_only = _clip_frame(100.0)
+    voice_only["metadata"]["speaker"] = "Berlin"
+    face_match = _clip_frame(200.0)
+    face_match.update(face_score=0.8, likely_speakers=["Tokyo"])
+    face_match["metadata"]["speaker"] = "SPEAKER_01"
+    silent = _clip_frame(300.0)
+    silent["metadata"]["speaker"] = "VISUAL"
+
+    lines = [visual_retrieval._people_note(f) for f in (voice_only, face_match, silent)]
+
+    assert lines[0] == ", Voice at this moment (may be off-screen): Berlin"
+    assert lines[1] == ", On screen (face match): Tokyo, Voice at this moment (may be off-screen): SPEAKER_01"
+    assert lines[2] == ""
+    context = visual_retrieval._format_visual_results([voice_only], HASH)[2]
+    assert context.startswith("Screenshot 1 - Timestamp: 100.00s - 101.00s, Voice at this moment")
+    assert "Speaker:" not in context
