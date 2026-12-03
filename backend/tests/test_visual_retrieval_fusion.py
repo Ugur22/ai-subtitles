@@ -433,8 +433,9 @@ def test_visual_diagnostics_record_a_search_failure_and_still_log(monkeypatch, c
 def test_mmr_picks_distinct_moments_over_near_duplicate_frames_of_one_shot():
     import numpy as np
 
-    # A long static shot: frames a minute apart that look the same, which only the vectors reveal.
-    shot = [_clip_frame(100.0 + i * 60.0, similarity=0.30 - i * 0.001) for i in range(6)]
+    static_shot_frames_a_minute_apart = [
+        _clip_frame(100.0 + i * 60.0, similarity=0.30 - i * 0.001) for i in range(6)
+    ]
     others = [_clip_frame(1000.0 + i * 500.0, similarity=0.27) for i in range(6)]
     same_shot = np.array([1.0, 0.0, 0.0])
     vectors = {f"clip-{100 + i * 60}": same_shot for i in range(6)}
@@ -444,7 +445,7 @@ def test_mmr_picks_distinct_moments_over_near_duplicate_frames_of_one_shot():
         vectors[f"clip-{1000 + i * 500}"] = other
 
     selected = visual_retrieval._select_with_caption_cap(
-        shot + others, 6, visual_retrieval._scene_score, vectors=vectors
+        static_shot_frames_a_minute_apart + others, 6, visual_retrieval._scene_score, vectors=vectors
     )
 
     scores = [visual_retrieval._scene_score(item) for item in selected]
@@ -452,9 +453,10 @@ def test_mmr_picks_distinct_moments_over_near_duplicate_frames_of_one_shot():
     starts = sorted(item["metadata"]["start"] for item in selected)
     assert starts[0] == 100.0  # the best frame of the shot stays
     assert sum(1 for s in starts if s < 1000.0) <= 2
-    # By time alone, frames a minute apart look distinct, so the shot keeps more of them.
-    plain = visual_retrieval._select_with_caption_cap(shot + others, 6, visual_retrieval._scene_score)
-    assert sum(1 for item in plain if item["metadata"]["start"] < 1000.0) > 2
+    selected_by_time_only = visual_retrieval._select_with_caption_cap(
+        static_shot_frames_a_minute_apart + others, 6, visual_retrieval._scene_score
+    )
+    assert sum(1 for item in selected_by_time_only if item["metadata"]["start"] < 1000.0) > 2
 
 
 def test_mmr_keeps_score_order_for_unrelated_frames():

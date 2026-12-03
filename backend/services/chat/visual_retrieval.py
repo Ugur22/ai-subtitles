@@ -313,6 +313,11 @@ def _frame_similarity(a: dict, b: dict, vectors: dict) -> float:
     return max(temporal, visual)
 
 
+def _relevance_relative_to_best(scores: list[float]) -> list[float]:
+    high = max(scores, default=0.0)
+    return [max(0.0, score) / high if high > 0 else 1.0 for score in scores]
+
+
 def _mmr_order(
     candidates: list[dict], score_key: Callable[[dict], float], vectors: dict, picked: tuple = ()
 ) -> list[dict]:
@@ -323,10 +328,7 @@ def _mmr_order(
     if len(head) <= 1 and not picked:
         return ranked
     scores = [score_key(item) for item in head]
-    # Relative to the best score, not stretched over the pool's range: frames whose scores
-    # differ by 0.01 stay nearly equal, so diversity decides between them.
-    high = max(scores, default=0.0)
-    relevance = [max(0.0, score) / high if high > 0 else 1.0 for score in scores]
+    relevance = _relevance_relative_to_best(scores)
     order: list[int] = []
     penalty = [max((_frame_similarity(item, p, vectors) for p in picked), default=0.0) for item in head]
     remaining = list(range(len(head)))
