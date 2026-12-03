@@ -433,27 +433,30 @@ def test_visual_diagnostics_record_a_search_failure_and_still_log(monkeypatch, c
 def test_mmr_picks_distinct_moments_over_near_duplicate_frames_of_one_shot():
     import numpy as np
 
-    shot = [_clip_frame(100.0 + i * 10.0, similarity=0.30 - i * 0.001) for i in range(6)]
+    static_shot_frames_a_minute_apart = [
+        _clip_frame(100.0 + i * 60.0, similarity=0.30 - i * 0.001) for i in range(6)
+    ]
     others = [_clip_frame(1000.0 + i * 500.0, similarity=0.27) for i in range(6)]
     same_shot = np.array([1.0, 0.0, 0.0])
-    vectors = {f"clip-{100 + i * 10}": same_shot for i in range(6)}
+    vectors = {f"clip-{100 + i * 60}": same_shot for i in range(6)}
     for i in range(6):
         other = np.zeros(3)
         other[1], other[2] = np.cos(i), np.sin(i)
         vectors[f"clip-{1000 + i * 500}"] = other
 
     selected = visual_retrieval._select_with_caption_cap(
-        shot + others, 6, visual_retrieval._scene_score, vectors=vectors
+        static_shot_frames_a_minute_apart + others, 6, visual_retrieval._scene_score, vectors=vectors
     )
 
     scores = [visual_retrieval._scene_score(item) for item in selected]
     assert scores == sorted(scores, reverse=True)
     starts = sorted(item["metadata"]["start"] for item in selected)
     assert starts[0] == 100.0  # the best frame of the shot stays
-    assert sum(1 for s in starts if s < 200.0) <= 2
-    # Without vectors the 4 s gap alone keeps the whole shot (frames are 10 s apart).
-    plain = visual_retrieval._select_with_caption_cap(shot + others, 6, visual_retrieval._scene_score)
-    assert sum(1 for item in plain if item["metadata"]["start"] < 200.0) > 2
+    assert sum(1 for s in starts if s < 1000.0) <= 2
+    selected_by_time_only = visual_retrieval._select_with_caption_cap(
+        static_shot_frames_a_minute_apart + others, 6, visual_retrieval._scene_score
+    )
+    assert sum(1 for item in selected_by_time_only if item["metadata"]["start"] < 1000.0) > 2
 
 
 def test_mmr_keeps_score_order_for_unrelated_frames():
@@ -524,3 +527,13 @@ def test_exact_search_returns_owner_checked_keys_without_signing(monkeypatch):
     assert [r["screenshot_url"] for r in results] == [f"{USER_A}/{HASH}/10.00.jpg"]
     assert results[0]["caption"] == "A frame"
     assert signed == []
+
+
+def test_mmr_spreads_frames_whose_scores_are_nearly_equal():
+    frames = [_clip_frame(165.0 + i * 10.0, similarity=0.240 - i * 0.001) for i in range(8)]
+
+    selected = visual_retrieval._select_with_caption_cap(frames, 4, visual_retrieval._scene_score)
+
+    starts = sorted(item["metadata"]["start"] for item in selected)
+    assert starts[0] == 165.0
+    assert starts[-1] - starts[0] >= 50.0
