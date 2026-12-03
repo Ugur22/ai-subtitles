@@ -638,10 +638,11 @@ class ImageEmbeddingService:
         return indexed_count
 
     def _format_search_results(
-        self, items: List[Dict], user_id: str, video_hash: str
+        self, items: List[Dict], user_id: str, video_hash: str, sign_urls: bool = True
     ) -> List[Dict]:
-        """Shape raw image_embeddings rows into search results with fresh,
-        ownership-checked screenshot URLs."""
+        """Shape raw image_embeddings rows into search results with ownership-checked
+        screenshot references: fresh signed URLs, or the bare object keys when the caller
+        signs only the frames it finally keeps (each signature is an IAM signBlob call)."""
         formatted_results = []
         for item in items:
             formatted_results.append({
@@ -665,6 +666,10 @@ class ImageEmbeddingService:
                 object_key, user_id, video_hash, allow_legacy=False
             ):
                 print("[ImageEmbedding] Ignoring unrecognized screenshot reference")
+                continue
+            if not sign_urls:
+                image_result['screenshot_url'] = object_key
+                refreshed_results.append(image_result)
                 continue
             try:
                 image_result['screenshot_url'] = storage.generate_download_url(object_key)
@@ -724,7 +729,7 @@ class ImageEmbeddingService:
                 scored.append(row)
 
         scored.sort(key=lambda r: r['similarity'], reverse=True)
-        results = self._format_search_results(scored[:n_results], user_id, video_hash)
+        results = self._format_search_results(scored[:n_results], user_id, video_hash, sign_urls=False)
         print(
             f"[ImageEmbedding] Found {len(results)} results among {len(ids)} "
             f"restricted frames for query: {query}"
@@ -732,62 +737,56 @@ class ImageEmbeddingService:
         return results
 
 
-    def search_images(
+    def search_images_exact(
         self,
         video_hash: str,
         query: str,
         user_id: str,
-        n_results: int = 5,
-        speaker_filter: Optional[str] = None
+        n_results: int = 60,
+        exclude_ids: Optional[List[str]] = None,
     ) -> List[Dict]:
-        """
-        Search for relevant images using text query via CLIP embeddings
-
-        Args:
-            video_hash: Unique hash of the video
-            query: Text search query
-            user_id: Owner ID for tenant isolation
-            n_results: Number of results to return
-            speaker_filter: Optional speaker name/label to filter results by
-
-        Returns:
-            List of relevant image segments with metadata and screenshot URLs
-        """
-        client = supabase()
-
-        # Generate query embedding using CLIP text encoder
-        print(f"[ImageEmbedding] Encoding text query with CLIP: {query}")
-        query_embedding = self.clip_model.encode(
-            [query],
-            convert_to_numpy=True
-        ).tolist()[0]
-
-        # Use the Supabase RPC function for similarity search
+        """CLIP search over every frame of the owner's video (migration 028), with captions."""
+        if not user_id:
+            raise ValueError("user_id is required for screenshot search")
+        query_embedding = self.clip_model.encode([query], convert_to_numpy=True).tolist()[0]
         try:
-            result = client.rpc(
-                'search_images_by_embedding',
-                {
-                    'query_embedding': query_embedding,
-                    'p_user_id': user_id,
-                    'target_video_hash': video_hash,
-                    'match_count': n_results,
-                    'speaker_filter': speaker_filter
-                }
-            ).execute()
-
-            if not result.data:
-                print(f"[ImageEmbedding] No results found for query: {query}")
-                return []
-
-            formatted_results = self._format_search_results(
-                result.data, user_id, video_hash
-            )
-
-            print(f"[ImageEmbedding] Found {len(formatted_results)} results for query: {query}")
-            return formatted_results
-
+            rows = supabase().rpc("search_video_images_exact", {
+                "p_user_id": user_id,
+                "target_video_hash": video_hash,
+                "query_embedding": query_embedding,
+                "match_count": n_results,
+                "exclude_ids": list(exclude_ids or []),
+            }).execute().data or []
         except Exception as e:
-            raise RuntimeError(f"Image embedding search failed: {e}") from e
+            raise RuntimeError(f"Exact image search failed: {e}") from e
+        captions = {row["id"]: row.get("caption") for row in rows}
+        results = self._format_search_results(rows, user_id, video_hash, sign_urls=False)
+        for item in results:
+            item["caption"] = captions.get(item["metadata"]["image_embedding_id"])
+        return results
+
+    def clip_embeddings_by_ids(
+        self, video_hash: str, user_id: str, image_ids: List[str]
+    ) -> Dict[str, List[float]]:
+        """The stored CLIP vectors of at most 64 of the owner's frames of this video."""
+        from services.chat.visual_refs import _parse_vector
+
+        if not user_id:
+            raise ValueError("user_id is required for screenshot vectors")
+        ids = list(dict.fromkeys(i for i in image_ids if i))[:64]
+        if not ids:
+            return {}
+        rows = supabase().rpc("image_clip_embeddings_by_ids", {
+            "p_user_id": user_id,
+            "target_video_hash": video_hash,
+            "image_ids": ids,
+        }).execute().data or []
+        vectors = {}
+        for row in rows:
+            vector = _parse_vector(row.get("embedding"))
+            if vector:
+                vectors[str(row["id"])] = vector
+        return vectors
 
     @property
     def caption_embedding_model(self) -> SentenceTransformer:
@@ -1143,7 +1142,7 @@ class ImageEmbeddingService:
                 "match_count": n_results,
             }).execute()
             rows = result.data or []
-            formatted = self._format_search_results(rows, user_id, video_hash)
+            formatted = self._format_search_results(rows, user_id, video_hash, sign_urls=False)
             captions = {row["id"]: row.get("caption") for row in rows}
             for item in formatted:
                 item["caption"] = captions.get(item["metadata"]["image_embedding_id"])
@@ -1213,7 +1212,7 @@ class ImageEmbeddingService:
 
             scored.sort(key=lambda r: r["similarity"], reverse=True)
             top = scored[:n_results]
-            formatted = self._format_search_results(top, user_id, video_hash)
+            formatted = self._format_search_results(top, user_id, video_hash, sign_urls=False)
             captions = {row["id"]: row.get("caption") for row in top}
             for item in formatted:
                 item["caption"] = captions.get(item["metadata"]["image_embedding_id"])

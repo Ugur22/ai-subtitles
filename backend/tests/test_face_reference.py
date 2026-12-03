@@ -117,4 +117,4 @@ def test_restricted_scene_search_filters_owner_video_and_frame_ids(monkeypatch):
 
     assert [item["metadata"]["image_embedding_id"] for item in results] == ["best", "weaker"]
     assert results[0]["similarity"] > results[1]["similarity"]
-    assert all(item["screenshot_url"].startswith("fresh:owner/") for item in results)
+    assert all(item["screenshot_url"].startswith("owner/") for item in results)

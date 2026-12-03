@@ -127,12 +127,12 @@ def test_caption_generation_is_bounded_and_owner_scoped(caption_setup):
     assert all(params["p_user_id"] == "alice" for _, params in client.calls)
 
 
-def test_caption_search_passes_owner_model_and_returns_fresh_owned_urls(caption_setup):
+def test_caption_search_passes_owner_model_and_returns_owned_keys(caption_setup):
     service, client, encoder, _ = caption_setup
     results = service.search_images_by_caption("same-hash", "swimming", "alice")
 
     assert {item["metadata"]["image_embedding_id"] for item in results} == {"a1", "a2"}
-    assert all(item["screenshot_url"].startswith("fresh:alice/") for item in results)
+    assert all(item["screenshot_url"].startswith("alice/") for item in results)
     name, params = client.calls[-1]
     assert name == "search_images_by_caption_sentences"
     assert params["p_user_id"] == "alice"

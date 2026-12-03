@@ -1,6 +1,7 @@
 """Screenshot retrieval: CLIP search, face-tag frames and scene scoring."""
 import asyncio
 import math
+import re
 import time
 from typing import Awaitable, Callable, Optional
 from models.chat import MAX_VISUAL_RANGE_SECONDS
@@ -85,8 +86,8 @@ def _format_visual_results(
 def _image_result_key(result: dict) -> str:
     url = result.get('screenshot_url') or result.get('screenshot_path', '')
     try:
-        from services.gcs_service import gcs_service
-        return gcs_service.extract_gcs_path_from_signed_url(url) or url.split("?", 1)[0]
+        from services.media_storage import get_media_storage
+        return get_media_storage().parse_screenshot_key(url) or url.split("?", 1)[0]
     except Exception:
         return url.split("?", 1)[0]
 
@@ -256,6 +257,107 @@ _CLIP_CAL_LOW = 0.18
 _CLIP_CAL_HIGH = 0.36
 _FACE_PRESENCE_PROXIMITY_SECONDS = 15.0
 _MIN_FRAME_SPACING_SECONDS = 4.0
+# Maximal marginal relevance: how much a frame's similarity to the frames already picked
+# counts against its relevance. Frames closer in time than about this many seconds, or
+# whose CLIP image vectors are this close, count as the same moment.
+_MMR_LAMBDA = 0.5
+_MMR_CANDIDATES = 40
+_MMR_TEMPORAL_SECONDS = 20.0
+_MMR_VISUAL_FLOOR = 0.6
+_FACE_DETECTION_LIMIT = 12
+_RANGE_RANK_CANDIDATES = 40
+_RANGE_RANK_MAX_FRAMES = 200
+_GENERIC_SCENE_WORDS = frozenset(
+    "the and what whats happens happen happened happening going there then that this these those scene "
+    "moment shot frame frames here show describe who where when how why doing does did after before "
+    "between from till until minutes minute min mins seconds second secs sec hour hours mark around "
+    "about exactly video movie film clip part time point can you tell see look looks next later earlier "
+    "again also still now with for his her their they she him them its are was were has have had into "
+    "onto out over inside just any some something anything say says said saying talk talks talking "
+    "talked speak speaks speaking spoke tell tells told ask asks asked mention mentions mentioned person "
+    "people man woman men women guy someone somebody everyone stop stops stopped start starts started "
+    "leave leaves left come comes came go goes went get gets got form".split()
+)
+
+
+def _clip_pool_size(eligible_frames: Optional[int], n_images: int) -> int:
+    """CLIP candidates per query variant: about 4% of the video's frames, within 32-120."""
+    return max(n_images * 4, min(120, max(32, (eligible_frames or 0) // 25)))
+
+
+_BROAD_SCENE_QUESTION = re.compile(
+    r"\bwhat(?:'s|s| is| was| has)?\s+(?:happen\w*|going on)\b|\bdescribe\b|\bsummar\w*", re.IGNORECASE
+)
+
+
+def _has_visual_subject(query: str) -> bool:
+    """Whether the question names something to look for, rather than asking what happens."""
+    remainder = _BROAD_SCENE_QUESTION.sub(" ", _clean_query_for_retrieval(query or ""))
+    tokens = re.findall(r"[a-z]+", remainder.lower())
+    return any(len(token) > 2 and token not in _GENERIC_SCENE_WORDS for token in tokens)
+
+
+def _frame_start(result: dict) -> float:
+    return float((result.get("metadata") or {}).get("start") or 0.0)
+
+
+def _frame_similarity(a: dict, b: dict, vectors: dict) -> float:
+    temporal = math.exp(-abs(_frame_start(a) - _frame_start(b)) / _MMR_TEMPORAL_SECONDS)
+    va = vectors.get(str((a.get("metadata") or {}).get("image_embedding_id")))
+    vb = vectors.get(str((b.get("metadata") or {}).get("image_embedding_id")))
+    if va is None or vb is None:
+        return temporal
+    # Frames of one video share a CLIP cosine of about 0.5-0.6 even when unrelated.
+    visual = max(0.0, (float(va @ vb) - _MMR_VISUAL_FLOOR) / (1.0 - _MMR_VISUAL_FLOOR))
+    return max(temporal, visual)
+
+
+def _mmr_order(
+    candidates: list[dict], score_key: Callable[[dict], float], vectors: dict, picked: tuple = ()
+) -> list[dict]:
+    """Candidates in maximal-marginal-relevance order; ties keep score order. `picked` are
+    frames already chosen, whose similarity counts against the candidates from the start."""
+    ranked = sorted(candidates, key=score_key, reverse=True)
+    head, tail = ranked[:_MMR_CANDIDATES], ranked[_MMR_CANDIDATES:]
+    if len(head) <= 1 and not picked:
+        return ranked
+    scores = [score_key(item) for item in head]
+    low, high = min(scores, default=0.0), max(scores, default=0.0)
+    relevance = [(score - low) / (high - low) if high > low else 1.0 for score in scores]
+    order: list[int] = []
+    penalty = [max((_frame_similarity(item, p, vectors) for p in picked), default=0.0) for item in head]
+    remaining = list(range(len(head)))
+    while remaining:
+        best = max(remaining, key=lambda i: _MMR_LAMBDA * relevance[i] - (1 - _MMR_LAMBDA) * penalty[i])
+        remaining.remove(best)
+        order.append(best)
+        for i in remaining:
+            penalty[i] = max(penalty[i], _frame_similarity(head[i], head[best], vectors))
+    return [head[i] for i in order] + tail
+
+
+async def _clip_vectors(
+    video_hash: str, user_id: str, candidates: list[dict], score_key: Callable[[dict], float]
+) -> dict:
+    """Unit CLIP vectors of the top MMR candidates; empty when the lookup fails."""
+    import numpy as np
+
+    top = sorted(candidates, key=score_key, reverse=True)[:_MMR_CANDIDATES]
+    ids = [str(i) for i in ((r.get("metadata") or {}).get("image_embedding_id") for r in top) if i]
+    if len(ids) < 2:
+        return {}
+    try:
+        raw = await _run_in_executor(image_embedding_service.clip_embeddings_by_ids, video_hash, user_id, ids)
+    except Exception as e:
+        print(f"CLIP vector lookup failed, selecting by time only: {type(e).__name__}")
+        return {}
+    vectors = {}
+    for image_id, values in raw.items():
+        vector = np.asarray(values, dtype=np.float32)
+        norm = float(np.linalg.norm(vector))
+        if norm > 0:
+            vectors[image_id] = vector / norm
+    return vectors
 
 
 def _calibrated_caption_score(caption_sim: float) -> float:
@@ -371,12 +473,13 @@ def _select_with_caption_cap(
     score_key: Callable[[dict], float],
     max_caption_share: float = 0.5,
     min_gap_seconds: float = _MIN_FRAME_SPACING_SECONDS,
+    vectors: Optional[dict] = None,
 ) -> list[dict]:
     if limit <= 0 or not candidates:
         return []
-    ranked = sorted(candidates, key=score_key, reverse=True)
-    if len(ranked) <= limit:
-        return ranked
+    if len(candidates) <= limit:
+        return sorted(candidates, key=score_key, reverse=True)
+    ranked = _mmr_order(candidates, score_key, vectors or {})
     max_caption_only = max(1, math.ceil(limit * max_caption_share))
     selected: list[dict] = []
     selected_starts: list[float] = []
@@ -399,7 +502,7 @@ def _select_with_caption_cap(
             selected.append(item)
             selected_starts.append(start)
         if len(selected) == limit:
-            return selected
+            break
 
     deferred_nearby_captions: list[dict] = []
     for item in deferred_nearby:
@@ -423,6 +526,63 @@ def _select_with_caption_cap(
         selected.append(item)
     selected.sort(key=score_key, reverse=True)
     return selected
+
+
+async def _ranked_images_in_ranges(
+    video_hash: str, user_id: str, ranges: list[tuple[float, float]], n_images: int, query: str
+) -> list:
+    """The range frames that best match the query, diverse, signed and in time order."""
+    batches = await asyncio.gather(*(
+        _run_in_executor(
+            image_embedding_service.get_images_in_range,
+            video_hash, user_id, start, end, limit=None, sign_urls=False,
+        )
+        for start, end in ranges
+    ))
+    rows = sorted(
+        (row for batch in batches for row in batch if row.get("id")),
+        key=lambda row: float(row.get("start_time") or 0.0),
+    )
+    captions: dict[str, Optional[str]] = {}
+    for row in image_embedding_service._evenly_sample(rows, _RANGE_RANK_MAX_FRAMES):
+        captions.setdefault(str(row["id"]), row.get("caption"))
+    if not captions:
+        return []
+    ranked = await _run_in_executor(
+        image_embedding_service.search_images_within,
+        video_hash, query, user_id, list(captions), n_results=len(captions),
+    )
+    for frame in ranked:
+        frame["caption"] = captions.get(str(frame["metadata"].get("image_embedding_id")))
+        frame["source"] = "time_range"
+    # Every requested range keeps its best frame; the rest are filled by relevance and diversity.
+    picked: list[dict] = []
+    for start, end in ranges:
+        best = next((f for f in ranked if start <= _frame_start(f) <= end and f not in picked), None)
+        if best is not None and len(picked) < n_images:
+            picked.append(best)
+    rest = [f for f in ranked if f not in picked][:_RANGE_RANK_CANDIDATES]
+    vectors = await _clip_vectors(video_hash, user_id, picked + rest, _scene_score)
+    filled = _mmr_order(rest, _scene_score, vectors, picked=tuple(picked))[: n_images - len(picked)]
+    return sorted(picked + filled, key=_frame_start)
+
+
+async def _frames_for_ranges(
+    video_hash: str, user_id: str, ranges: list[tuple[float, float]], n_images: int, query: str
+) -> tuple[list, bool]:
+    """Frames for a time range or active scene, and whether they were ranked by the query.
+
+    Ranked when the query names something to look for; otherwise, or when ranking fails,
+    spread evenly across the ranges."""
+    if _has_visual_subject(query):
+        try:
+            ranked = await _ranked_images_in_ranges(video_hash, user_id, ranges, n_images, query)
+        except Exception as e:
+            print(f"Ranking frames in the range failed, spreading them evenly: {type(e).__name__}")
+            ranked = []
+        if ranked:
+            return ranked, True
+    return await _images_in_ranges(video_hash, user_id, ranges, n_images), False
 
 
 async def _images_in_ranges(
@@ -512,11 +672,9 @@ async def _retrieve_visual_context_impl(
         speaker_names = _extract_all_speakers_from_query(question, video_hash)
         transcription = None
         segments = []
-        total_segments = 0
         transcription = get_transcription_from_any_source(video_hash)
         if transcription:
             segments = transcription.get('transcription', {}).get('segments', [])
-            total_segments = len(segments)
 
         # CLIP doesn't know specific people by name; replace names with generic "person"/"people"
         visual_query = _clean_query_for_retrieval(question)
@@ -551,9 +709,13 @@ async def _retrieve_visual_context_impl(
             ranges = [requested_range] if requested_range is not None else list(scene_ranges or [])
             if ranges:
                 stage_started = time.monotonic()
-                range_results = await _images_in_ranges(video_hash, user_id, ranges, n_images)
+                range_results, ranked = await _frames_for_ranges(
+                    video_hash, user_id, ranges, n_images, visual_query
+                )
                 diag.timed("time_range", stage_started)
-                diag.strategy("time_range", len(range_results), len(range_results))
+                diag.strategy(
+                    "time_range_ranked" if ranked else "time_range", len(range_results), len(range_results)
+                )
                 if range_results:
                     owned_results, image_paths, visual_context, visual_sources = _format_visual_results(
                         range_results[:n_images], video_hash
@@ -585,16 +747,15 @@ async def _retrieve_visual_context_impl(
                 user_visual_terms=user_visual_terms,
                 user_visual_phrases=user_visual_phrases,
             )[:6]
-            per_variant_results = max(n_images, 4)
+            pool_size = _clip_pool_size(diag.eligible_frames, n_images)
             stage_started = time.monotonic()
             for query_variant in query_variants:
                 variant_results = await _run_in_executor(
-                    image_embedding_service.search_images,
+                    image_embedding_service.search_images_exact,
                     video_hash,
                     query_variant,
                     user_id,
-                    n_results=per_variant_results,
-                    speaker_filter=None,
+                    n_results=pool_size,
                 )
                 _merge_clip_candidates(
                     variant_results, query_variant, seen_image_paths, image_results, diag, "clip"
@@ -607,17 +768,16 @@ async def _retrieve_visual_context_impl(
                     f"{len(image_results)} unique CLIP candidates"
                 )
 
-            clip_candidate_limit = max(n_images * 4, min(32, n_images * (1 + total_segments // 100)))
-            if len(image_results) > clip_candidate_limit:
+            if len(image_results) > pool_size:
                 image_results.sort(key=_scene_score, reverse=True)
-                diag.exclude("clip_pool_trim", len(image_results) - clip_candidate_limit)
-                image_results = image_results[:clip_candidate_limit]
+                diag.exclude("clip_pool_trim", len(image_results) - pool_size)
+                image_results = image_results[:pool_size]
 
             # Third candidate source: vision-caption semantic search. Captions
             # capture actions CLIP can't encode.
             from config import settings
             caption_query = query_variants[0] if query_variants else visual_query
-            caption_limit = max(n_images * 2, 12) if speaker_names else max(n_images, 6)
+            caption_limit = max(n_images * 4, 24)
             stage_started = time.monotonic()
             caption_results = await _run_in_executor(
                 image_embedding_service.search_images_by_caption,
@@ -853,7 +1013,7 @@ async def _retrieve_visual_context_impl(
                         if not has_face_presence:
                             from services.face_service import face_service
                             print("No face-presence rows found; falling back to query-time face detection")
-                            for result in image_results:
+                            for result in sorted(image_results, key=_scene_score, reverse=True)[:_FACE_DETECTION_LIMIT]:
                                 if result.get("source") == "face_tag":
                                     continue
                                 screenshot_reference = result.get('screenshot_url') or result.get('screenshot_path', '')
@@ -929,13 +1089,18 @@ async def _retrieve_visual_context_impl(
                 else _scene_score
             )
             diag.record_pool(image_results)
-            pool_size = len(image_results)
-            image_results = _select_with_caption_cap(image_results, n_images, score_key)
-            diag.exclude("not_selected", pool_size - len(image_results))
+            candidate_count = len(image_results)
+            stage_started = time.monotonic()
+            vectors = await _clip_vectors(video_hash, user_id, image_results, score_key)
+            diag.timed("vectors", stage_started)
+            image_results = _select_with_caption_cap(image_results, n_images, score_key, vectors=vectors)
+            diag.exclude("not_selected", candidate_count - len(image_results))
             chosen = len(image_results)
+            stage_started = time.monotonic()
             image_results, image_paths, visual_context, visual_sources = _format_visual_results(
                 image_results, video_hash
             )
+            diag.timed("sign", stage_started)
             diag.exclude("not_owned", chosen - len(image_results))
             diag.record_selection(image_results)
             print(f"Found {len(image_results)} relevant images")
