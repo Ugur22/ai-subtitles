@@ -329,9 +329,9 @@ def test_scene_followup_about_something_visible_ranks_the_scenes_frames_by_the_q
     assert len(within) == 1 and "cup" in within[0][0] and "table" in within[0][0]
     assert sorted(within[0][1]) == sorted(["i100.0", "i106.0", "i112.0", "i500.0", "i506.0", "i512.0"])
     assert clip_calls == []
-    # The fake ranks later frames higher; two frames from the best-matching scene, in time order.
-    assert ["500.00.jpg" in vis["image_paths"][0], "512.00.jpg" in vis["image_paths"][1]] == [True, True]
-    assert "Frame at 500" in vis["visual_context"]  # captions of the range rows are kept
+    # The fake ranks later frames higher. Each scene keeps its best frame, in time order.
+    assert ["112.00.jpg" in vis["image_paths"][0], "512.00.jpg" in vis["image_paths"][1]] == [True, True]
+    assert "Frame at 512" in vis["visual_context"]  # captions of the range rows are kept
 
 
 def test_broad_scene_question_keeps_even_sampling(monkeypatch):
@@ -411,3 +411,17 @@ def test_ranking_reads_at_most_200_frames_spread_over_the_ranges(monkeypatch):
     assert ranked and len(frames) == 6
     assert len(seen) == 200
     assert min(float(i[1:]) for i in seen) == 0.0 and max(float(i[1:]) for i in seen) == 1149.0
+
+
+@pytest.mark.parametrize("question, ranked", [
+    ("Is the cup still on the table there?", True),
+    ("What happens to the cup when he leaves?", True),
+    ("Describe the red car", True),
+    ("What happens there?", False),
+    ("What happens after she stops talking?", False),
+    ("What does he say at 10:00?", False),
+    ("Describe what is going on", False),
+    ("Who is the person there?", False),
+])
+def test_only_questions_naming_something_to_look_for_are_ranked(question, ranked):
+    assert visual_retrieval._has_visual_subject(question) is ranked

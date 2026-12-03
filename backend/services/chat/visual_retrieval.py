@@ -86,8 +86,8 @@ def _format_visual_results(
 def _image_result_key(result: dict) -> str:
     url = result.get('screenshot_url') or result.get('screenshot_path', '')
     try:
-        from services.gcs_service import gcs_service
-        return gcs_service.extract_gcs_path_from_signed_url(url) or url.split("?", 1)[0]
+        from services.media_storage import get_media_storage
+        return get_media_storage().parse_screenshot_key(url) or url.split("?", 1)[0]
     except Exception:
         return url.split("?", 1)[0]
 
@@ -273,7 +273,10 @@ _GENERIC_SCENE_WORDS = frozenset(
     "between from till until minutes minute min mins seconds second secs sec hour hours mark around "
     "about exactly video movie film clip part time point can you tell see look looks next later earlier "
     "again also still now with for his her their they she him them its are was were has have had into "
-    "onto out over inside just any some something anything".split()
+    "onto out over inside just any some something anything say says said saying talk talks talking "
+    "talked speak speaks speaking spoke tell tells told ask asks asked mention mentions mentioned person "
+    "people man woman men women guy someone somebody everyone stop stops stopped start starts started "
+    "leave leaves left come comes came go goes went get gets got".split()
 )
 
 
@@ -289,9 +292,8 @@ _BROAD_SCENE_QUESTION = re.compile(
 
 def _has_visual_subject(query: str) -> bool:
     """Whether the question names something to look for, rather than asking what happens."""
-    if _BROAD_SCENE_QUESTION.search(query or ""):
-        return False
-    tokens = re.findall(r"[a-z]+", _clean_query_for_retrieval(query).lower())
+    remainder = _BROAD_SCENE_QUESTION.sub(" ", _clean_query_for_retrieval(query or ""))
+    tokens = re.findall(r"[a-z]+", remainder.lower())
     return any(len(token) > 2 and token not in _GENERIC_SCENE_WORDS for token in tokens)
 
 
@@ -310,17 +312,20 @@ def _frame_similarity(a: dict, b: dict, vectors: dict) -> float:
     return max(temporal, visual)
 
 
-def _mmr_order(candidates: list[dict], score_key: Callable[[dict], float], vectors: dict) -> list[dict]:
-    """Candidates in maximal-marginal-relevance order; ties keep score order."""
+def _mmr_order(
+    candidates: list[dict], score_key: Callable[[dict], float], vectors: dict, picked: tuple = ()
+) -> list[dict]:
+    """Candidates in maximal-marginal-relevance order; ties keep score order. `picked` are
+    frames already chosen, whose similarity counts against the candidates from the start."""
     ranked = sorted(candidates, key=score_key, reverse=True)
     head, tail = ranked[:_MMR_CANDIDATES], ranked[_MMR_CANDIDATES:]
-    if len(head) <= 1:
+    if len(head) <= 1 and not picked:
         return ranked
     scores = [score_key(item) for item in head]
-    low, high = min(scores), max(scores)
+    low, high = min(scores, default=0.0), max(scores, default=0.0)
     relevance = [(score - low) / (high - low) if high > low else 1.0 for score in scores]
     order: list[int] = []
-    penalty = [0.0] * len(head)
+    penalty = [max((_frame_similarity(item, p, vectors) for p in picked), default=0.0) for item in head]
     remaining = list(range(len(head)))
     while remaining:
         best = max(remaining, key=lambda i: _MMR_LAMBDA * relevance[i] - (1 - _MMR_LAMBDA) * penalty[i])
@@ -497,7 +502,7 @@ def _select_with_caption_cap(
             selected.append(item)
             selected_starts.append(start)
         if len(selected) == limit:
-            return selected
+            break
 
     deferred_nearby_captions: list[dict] = []
     for item in deferred_nearby:
@@ -545,14 +550,21 @@ async def _ranked_images_in_ranges(
         return []
     ranked = await _run_in_executor(
         image_embedding_service.search_images_within,
-        video_hash, query, user_id, list(captions), n_results=_RANGE_RANK_CANDIDATES,
+        video_hash, query, user_id, list(captions), n_results=len(captions),
     )
     for frame in ranked:
         frame["caption"] = captions.get(str(frame["metadata"].get("image_embedding_id")))
         frame["source"] = "time_range"
-    vectors = await _clip_vectors(video_hash, user_id, ranked, _scene_score)
-    selected = _select_with_caption_cap(ranked, n_images, _scene_score, vectors=vectors)
-    return sorted(selected, key=_frame_start)
+    # Every requested range keeps its best frame; the rest are filled by relevance and diversity.
+    picked: list[dict] = []
+    for start, end in ranges:
+        best = next((f for f in ranked if start <= _frame_start(f) <= end and f not in picked), None)
+        if best is not None and len(picked) < n_images:
+            picked.append(best)
+    rest = [f for f in ranked if f not in picked][:_RANGE_RANK_CANDIDATES]
+    vectors = await _clip_vectors(video_hash, user_id, picked + rest, _scene_score)
+    filled = _mmr_order(rest, _scene_score, vectors, picked=tuple(picked))[: n_images - len(picked)]
+    return sorted(picked + filled, key=_frame_start)
 
 
 async def _frames_for_ranges(
@@ -1084,9 +1096,11 @@ async def _retrieve_visual_context_impl(
             image_results = _select_with_caption_cap(image_results, n_images, score_key, vectors=vectors)
             diag.exclude("not_selected", candidate_count - len(image_results))
             chosen = len(image_results)
+            stage_started = time.monotonic()
             image_results, image_paths, visual_context, visual_sources = _format_visual_results(
                 image_results, video_hash
             )
+            diag.timed("sign", stage_started)
             diag.exclude("not_owned", chosen - len(image_results))
             diag.record_selection(image_results)
             print(f"Found {len(image_results)} relevant images")

@@ -446,6 +446,8 @@ def test_mmr_picks_distinct_moments_over_near_duplicate_frames_of_one_shot():
         shot + others, 6, visual_retrieval._scene_score, vectors=vectors
     )
 
+    scores = [visual_retrieval._scene_score(item) for item in selected]
+    assert scores == sorted(scores, reverse=True)
     starts = sorted(item["metadata"]["start"] for item in selected)
     assert starts[0] == 100.0  # the best frame of the shot stays
     assert sum(1 for s in starts if s < 200.0) <= 2
