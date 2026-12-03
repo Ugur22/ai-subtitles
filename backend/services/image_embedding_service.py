@@ -638,10 +638,11 @@ class ImageEmbeddingService:
         return indexed_count
 
     def _format_search_results(
-        self, items: List[Dict], user_id: str, video_hash: str
+        self, items: List[Dict], user_id: str, video_hash: str, sign_urls: bool = True
     ) -> List[Dict]:
-        """Shape raw image_embeddings rows into search results with fresh,
-        ownership-checked screenshot URLs."""
+        """Shape raw image_embeddings rows into search results with ownership-checked
+        screenshot references: fresh signed URLs, or the bare object keys when the caller
+        signs only the frames it finally keeps (each signature is an IAM signBlob call)."""
         formatted_results = []
         for item in items:
             formatted_results.append({
@@ -665,6 +666,10 @@ class ImageEmbeddingService:
                 object_key, user_id, video_hash, allow_legacy=False
             ):
                 print("[ImageEmbedding] Ignoring unrecognized screenshot reference")
+                continue
+            if not sign_urls:
+                image_result['screenshot_url'] = object_key
+                refreshed_results.append(image_result)
                 continue
             try:
                 image_result['screenshot_url'] = storage.generate_download_url(object_key)
@@ -724,7 +729,7 @@ class ImageEmbeddingService:
                 scored.append(row)
 
         scored.sort(key=lambda r: r['similarity'], reverse=True)
-        results = self._format_search_results(scored[:n_results], user_id, video_hash)
+        results = self._format_search_results(scored[:n_results], user_id, video_hash, sign_urls=False)
         print(
             f"[ImageEmbedding] Found {len(results)} results among {len(ids)} "
             f"restricted frames for query: {query}"
@@ -755,7 +760,7 @@ class ImageEmbeddingService:
         except Exception as e:
             raise RuntimeError(f"Exact image search failed: {e}") from e
         captions = {row["id"]: row.get("caption") for row in rows}
-        results = self._format_search_results(rows, user_id, video_hash)
+        results = self._format_search_results(rows, user_id, video_hash, sign_urls=False)
         for item in results:
             item["caption"] = captions.get(item["metadata"]["image_embedding_id"])
         return results
@@ -1137,7 +1142,7 @@ class ImageEmbeddingService:
                 "match_count": n_results,
             }).execute()
             rows = result.data or []
-            formatted = self._format_search_results(rows, user_id, video_hash)
+            formatted = self._format_search_results(rows, user_id, video_hash, sign_urls=False)
             captions = {row["id"]: row.get("caption") for row in rows}
             for item in formatted:
                 item["caption"] = captions.get(item["metadata"]["image_embedding_id"])
@@ -1207,7 +1212,7 @@ class ImageEmbeddingService:
 
             scored.sort(key=lambda r: r["similarity"], reverse=True)
             top = scored[:n_results]
-            formatted = self._format_search_results(top, user_id, video_hash)
+            formatted = self._format_search_results(top, user_id, video_hash, sign_urls=False)
             captions = {row["id"]: row.get("caption") for row in top}
             for item in formatted:
                 item["caption"] = captions.get(item["metadata"]["image_embedding_id"])
