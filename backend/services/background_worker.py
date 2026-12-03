@@ -1052,6 +1052,7 @@ class BackgroundWorker:
                                     image_embedding_service.index_video_images,
                                     video_hash, formatted_segments + dense_segments, user_id,
                                     collect_segments=caption_segments,
+                                    check_cancelled=lambda: _check_cancelled(job_id),
                                 )
                                 print(f"[Worker] Successfully indexed {indexed_count} images for visual search")
                                 await _caption_job_frames(

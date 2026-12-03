@@ -70,8 +70,10 @@ def encode_texts(texts: Sequence[str]):
 
 
 def _image_model():
+    # The global is read once into a local: a release between two reads would return None.
     global _image
-    if _image is None:
+    image = _image
+    if image is None:
         with _lock:
             if _image is None:
                 import torch
@@ -80,7 +82,8 @@ def _image_model():
                 device = "cuda" if torch.cuda.is_available() else "cpu"
                 model = SiglipModel.from_pretrained(settings.VISUAL_EMBEDDING_MODEL).to(device).eval()
                 _image = (model, AutoProcessor.from_pretrained(settings.VISUAL_EMBEDDING_MODEL), device)
-    return _image
+            image = _image
+    return image
 
 
 def encode_images(paths: List[str], batch_size: int = 16):
