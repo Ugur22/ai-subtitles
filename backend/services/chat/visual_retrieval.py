@@ -267,6 +267,8 @@ _MMR_VISUAL_FLOOR = 0.6
 _FACE_DETECTION_LIMIT = 12
 _RANGE_RANK_CANDIDATES = 40
 _RANGE_RANK_MAX_FRAMES = 200
+_FOLLOWUP_SCENE_FRAMES = 2
+_FOLLOWUP_SCENE_PADDING_SECONDS = 15.0
 _GENERIC_SCENE_WORDS = frozenset(
     "the and what whats happens happen happened happening going there then that this these those scene "
     "moment shot frame frames here show describe who where when how why doing does did after before "
@@ -311,6 +313,26 @@ def _frame_similarity(a: dict, b: dict, vectors: dict) -> float:
     # Frames of one video share a CLIP cosine of about 0.5-0.6 even when unrelated.
     visual = max(0.0, (float(va @ vb) - _MMR_VISUAL_FLOOR) / (1.0 - _MMR_VISUAL_FLOOR))
     return max(temporal, visual)
+
+
+def _scene_ranges_around(frames: list[dict]) -> list[tuple[float, float]]:
+    """The scenes of the best frames (in score order), padded and merged: what a "there"
+    follow-up on the next turn refers to."""
+    windows = []
+    for frame in frames[:_FOLLOWUP_SCENE_FRAMES]:
+        start = _frame_start(frame)
+        end = max(start, float((frame.get("metadata") or {}).get("end") or start))
+        windows.append((
+            round(max(0.0, start - _FOLLOWUP_SCENE_PADDING_SECONDS), 2),
+            round(end + _FOLLOWUP_SCENE_PADDING_SECONDS, 2),
+        ))
+    merged: list[tuple[float, float]] = []
+    for start, end in sorted(windows):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return [r for r in merged if r[1] - r[0] <= MAX_VISUAL_RANGE_SECONDS]
 
 
 def _relevance_relative_to_best(scores: list[float]) -> list[float]:
@@ -1125,6 +1147,7 @@ async def _retrieve_visual_context_impl(
             "image_results": image_results,
             "face_tags_available": face_tags_available,
             "speaker_names": speaker_names,
+            "followup_ranges": _scene_ranges_around(image_results),
         }
 
     except Exception as e:

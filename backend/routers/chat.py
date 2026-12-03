@@ -365,8 +365,8 @@ async def chat_with_video(request: Request, chat_request: ChatRequest) -> Dict:
             response["visual_query_used"] = retrieved.visual_query_used
         if retrieved.visual_query_variants:
             response["visual_query_variants"] = retrieved.visual_query_variants
-        if retrieved.visual_ranges:
-            response["visual_ranges"] = retrieved.visual_ranges
+        if retrieved.next_turn_ranges:
+            response["visual_ranges"] = retrieved.next_turn_ranges
 
         _meter_chat_message(_quota_user_id, "chat")
         return response
@@ -641,7 +641,7 @@ async def chat_with_video_stream(request: Request, chat_request: ChatRequest) ->
                 "visual_query_used": retrieved.visual_query_used,
                 "visual_query_variants": retrieved.visual_query_variants,
                 "tool_calls": retrieved.tool_calls,
-                "visual_ranges": retrieved.visual_ranges,
+                "visual_ranges": retrieved.next_turn_ranges,
             })
 
             async for event in stream_answer(prepared, provider_name):

@@ -243,3 +243,29 @@ def test_turn_with_explicit_time_range_returns_it_for_the_next_turn(chat_env, mo
     ))
 
     assert _of_type(events, "sources")[0]["visual_ranges"] == [[120.0, 180.0]]
+
+
+def test_search_answer_hands_its_scenes_to_the_next_turn(chat_env, monkeypatch):
+    async def visual_context(_video, _question, _n, **_kwargs):
+        return {
+            "images_indexed": True,
+            "image_paths": ["https://signed/150.jpg"],
+            "visual_context": "A cup on a table",
+            "visual_sources": [{"type": "visual", "start": 150.0, "end": 155.0}],
+            "visual_query_used": None,
+            "image_results": [],
+            "followup_ranges": [(135.0, 170.0)],
+        }
+
+    async def no_observations(**_kwargs):
+        return ""
+
+    monkeypatch.setattr(pipeline, "_retrieve_visual_context", visual_context)
+    monkeypatch.setattr(pipeline, "_generate_visual_observations_with_fallback", no_observations)
+    chat_request = ChatRequest(question="Is there a cup?", video_hash="vh", include_visuals=True, provider="grok")
+
+    body = asyncio.run(chat.chat_with_video.__wrapped__(_request(), chat_request))
+    events = _stream_events(chat_request)
+
+    assert body["visual_ranges"] == [(135.0, 170.0)]
+    assert _of_type(events, "sources")[0]["visual_ranges"] == [[135.0, 170.0]]
