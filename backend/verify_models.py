@@ -37,6 +37,21 @@ def verify_sentence_transformers():
     print(f"OK: {m.CLIP_REPO} ({len(embedding[0])}-dim)")
 
 
+def verify_siglip():
+    from PIL import Image
+    from transformers import AutoProcessor, SiglipModel
+
+    model = SiglipModel.from_pretrained(m.SIGLIP_REPO).eval()
+    processor = AutoProcessor.from_pretrained(m.SIGLIP_REPO)
+    text = processor(text=["A photo of a cat"], padding="max_length", truncation=True, max_length=64,
+                     return_tensors="pt")
+    image = processor(images=[Image.new("RGB", (224, 224))], return_tensors="pt")
+    for name, features in (("text", model.get_text_features(**text)), ("image", model.get_image_features(**image))):
+        if features.shape[-1] != 768:
+            raise RuntimeError(f"{m.SIGLIP_REPO} {name} features must be 768-dimensional")
+    print(f"OK: {m.SIGLIP_REPO} (768-dim text and image)")
+
+
 def verify_translation():
     from huggingface_hub import try_to_load_from_cache
     from transformers import MarianMTModel, MarianTokenizer
@@ -69,6 +84,7 @@ def verify_insightface():
 def main():
     verify_whisper()
     verify_sentence_transformers()
+    verify_siglip()
     verify_panns()
     verify_translation()
     verify_insightface()

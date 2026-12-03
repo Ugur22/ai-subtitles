@@ -195,7 +195,9 @@ class SiglipScorer:
 
     def encode_texts(self, texts: List[str]):
         # SigLIP was trained with text padded to max_length; other padding degrades it.
-        inputs = self.processor(text=texts, padding="max_length", return_tensors="pt").to(self.device)
+        inputs = self.processor(
+            text=texts, padding="max_length", truncation=True, max_length=64, return_tensors="pt"
+        ).to(self.device)
         with self.torch.no_grad():
             return _unit(self.model.get_text_features(**inputs).cpu().numpy())
 
