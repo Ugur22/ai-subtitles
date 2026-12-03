@@ -30,3 +30,24 @@ def test_summary_reports_precision_recall_and_whether_top_scores_separate():
     assert summary["mean_reciprocal_rank"] == (1 + 1 / 9) / 2
     assert summary["lowest_present_top"] == 0.27 and summary["highest_absent_top"] == 0.25
     assert summary["top_score_separates"] is True
+
+
+def test_selection_metrics_runs_the_production_selection_at_each_diversity_weight():
+    import numpy as np
+
+    from evals.compare_visual_models import selection_metrics
+    from services.chat import visual_retrieval
+
+    # One matching scene (frames 10 s apart) scoring slightly above unrelated frames elsewhere.
+    starts = [2000.0 + i * 10.0 for i in range(6)] + [500.0 * (i + 1) for i in range(6)]
+    scores = [0.30 - i * 0.001 for i in range(6)] + [0.27] * 6
+    ids = [f"f{i}" for i in range(12)]
+    vectors = np.eye(12, dtype=np.float32)
+    window = [[1990.0, 2060.0]]
+
+    relevance_only = selection_metrics(scores, starts, ids, vectors, window, 6, 0.0, 1.0, 60)
+    diverse = selection_metrics(scores, starts, ids, vectors, window, 6, 0.0, 0.5, 60)
+
+    assert relevance_only["hits"] == 6 and relevance_only["moments"] == 1
+    assert diverse["hits"] < relevance_only["hits"] and diverse["moments"] > 1
+    assert visual_retrieval._MMR_LAMBDA == 0.5  # restored after the sweep

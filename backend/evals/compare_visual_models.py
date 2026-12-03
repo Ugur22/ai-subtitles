@@ -68,6 +68,45 @@ def summarize(per_case: List[Dict[str, Any]], top_k: int) -> Dict[str, Any]:
     }
 
 
+def selection_metrics(
+    scores: List[float],
+    starts: List[float],
+    ids: List[str],
+    vectors,
+    windows: List[List[float]],
+    top_k: int,
+    tolerance: float,
+    mmr_lambda: float,
+    pool_size: int,
+) -> Dict[str, Any]:
+    """What the production selection (MMR + caption cap + gap) keeps from the top `pool_size`
+    frames, with the diversity weight set to `mmr_lambda` (1.0 = relevance only)."""
+    from services.chat import visual_retrieval
+    from services.chat.visual_diagnostics import time_clusters
+
+    pool = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:pool_size]
+    candidates = [
+        {"metadata": {"start": starts[i], "end": starts[i], "image_embedding_id": ids[i]}, "similarity": scores[i]}
+        for i in pool
+    ]
+    pool_vectors = {ids[i]: vectors[i] for i in pool}
+    saved = visual_retrieval._MMR_LAMBDA
+    visual_retrieval._MMR_LAMBDA = mmr_lambda
+    try:
+        selected = visual_retrieval._select_with_caption_cap(
+            candidates, top_k, lambda c: c["similarity"], vectors=pool_vectors
+        )
+    finally:
+        visual_retrieval._MMR_LAMBDA = saved
+    selected_starts = [c["metadata"]["start"] for c in selected]
+    hits = sum(1 for s in selected_starts if any(window_hits([s], windows, tolerance))) if windows else None
+    return {
+        "selected_starts": [round(s, 1) for s in selected_starts],
+        "hits": hits,
+        "moments": time_clusters(selected_starts),
+    }
+
+
 def _unit(rows):
     import numpy as np
 
@@ -166,6 +205,9 @@ def main() -> int:
     parser.add_argument("--models", nargs="+", default=["clip", "google/siglip-base-patch16-224"])
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K)
     parser.add_argument("--tolerance-seconds", type=float, default=DEFAULT_TOLERANCE_SECONDS)
+    parser.add_argument("--mmr-lambdas", nargs="*", type=float, default=[0.5, 0.7, 0.85, 1.0],
+                        help="Diversity weights to run the production selection with (1.0 = relevance only)")
+    parser.add_argument("--pool", type=int, default=60, help="Frames passed to the selection, by score")
     parser.add_argument("--cache-dir", default=str(Path(tempfile.gettempdir()) / "ai-subs-visual-model-cache"))
     parser.add_argument("--out", help="Write the full comparison to this JSON file")
     parser.add_argument("--allow-remote", action="store_true",
@@ -203,13 +245,29 @@ def main() -> int:
             image_vectors = model_image_vectors(scorer, frames, user_id, video_hash, Path(args.cache_dir))
             text_vectors = scorer.encode_texts([c["question"] for c in cases])
         per_case = []
+        selection: Dict[str, List[Dict[str, Any]]] = {str(lam): [] for lam in args.mmr_lambdas}
+        ids = [f["id"] for f in frames]
         for case, text_vector in zip(cases, text_vectors):
             scores = (image_vectors @ text_vector).tolist()
             metrics = rank_metrics(scores, starts, case["expected_windows"], args.top_k, args.tolerance_seconds)
             per_case.append({"name": case["name"], "category": case["category"], **metrics})
+            for lam in args.mmr_lambdas:
+                selection[str(lam)].append({"name": case["name"], **selection_metrics(
+                    scores, starts, ids, image_vectors, case["expected_windows"], args.top_k,
+                    args.tolerance_seconds, lam, args.pool,
+                )})
         report["models"][model] = {
             "summary": summarize(per_case, args.top_k),
             "cases": per_case,
+            "selection": {
+                lam: {
+                    "precision_at_k": statistics.mean(c["hits"] / args.top_k for c in rows if c["hits"] is not None),
+                    "recall_at_k": statistics.mean(1.0 if c["hits"] else 0.0 for c in rows if c["hits"] is not None),
+                    "mean_moments": statistics.mean(c["moments"] for c in rows),
+                    "cases": rows,
+                }
+                for lam, rows in selection.items()
+            },
             "seconds": round(time.monotonic() - started, 1),
         }
 
@@ -221,6 +279,12 @@ def main() -> int:
                 f"top={case['top_score']} top_starts={case['top_starts']}"
             )
         print("  summary: " + json.dumps(result["summary"], sort_keys=True))
+        for lam, sel in result["selection"].items():
+            hits = " ".join(f"{c['name'].split()[0]}={c['hits']}" for c in sel["cases"] if c["hits"] is not None)
+            print(
+                f"  selection λ={lam}: precision@{args.top_k}={sel['precision_at_k']:.2f} "
+                f"recall={sel['recall_at_k']:.2f} moments={sel['mean_moments']:.1f}  [{hits}]"
+            )
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
         print(f"\nWrote {args.out}")
