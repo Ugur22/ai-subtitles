@@ -73,11 +73,13 @@ describe("useOpenJob", () => {
     expect(getJobVideoUrl).not.toHaveBeenCalled();
 
     await act(() => hook.current.handleVideoError());
+    expect(options.setVideoUrl).toHaveBeenLastCalledWith("https://storage.example/fresh.mp4");
     await act(() => hook.current.handleVideoError());
 
     expect(getJobVideoUrl).toHaveBeenCalledTimes(1);
     expect(getJobVideoUrl).toHaveBeenCalledWith("job-1", "token-1");
-    expect(options.setVideoUrl).toHaveBeenLastCalledWith("https://storage.example/fresh.mp4");
+    expect(options.setVideoUrl).toHaveBeenLastCalledWith(null);
+    expect(hook.current.videoUnavailable).toBe(true);
     expect(getJob).not.toHaveBeenCalled();
   });
 
@@ -134,6 +136,25 @@ describe("useOpenJob", () => {
 
       expect(options.setVideoUrl).toHaveBeenLastCalledWith(job.video_url);
       expect(hook.current.videoUnavailable).toBe(false);
+    });
+
+    it.each([true, false])("uses the last citation while a job loads (listed=%s)", async (listed) => {
+      let finish!: (value: Job) => void;
+      vi.mocked(getJob).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      const seek = vi.fn();
+      const video = document.body.appendChild(document.createElement("video"));
+      const jobs = listed ? [job, { ...jobY, result_json: null }] : [job];
+      const { result: hook } = renderOpenJob("/?job=job-1", jobs, { isFresh: true, videoElement: video, seek });
+      act(() => hook.current.navigateToJob(jobY.job_id, 10));
+      await waitFor(() => expect(getJob).toHaveBeenCalledTimes(1));
+      act(() => hook.current.navigateToJob(jobY.job_id, 42));
+      await act(async () => finish(jobY));
+      act(() => { video.dispatchEvent(new Event("loadedmetadata")); });
+      expect(hook.current.currentJobId).toBe(jobY.job_id);
+      expect(hook.current.location.search).toBe("?job=job-2");
+      expect(seek).toHaveBeenCalledWith(42);
+      expect(getJob).toHaveBeenCalledTimes(1);
+      video.remove();
     });
 
     it("fetches a job that is not in the loaded list without a token", async () => {

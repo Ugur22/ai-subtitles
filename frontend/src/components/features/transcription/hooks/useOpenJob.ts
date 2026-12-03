@@ -47,12 +47,13 @@ export function useOpenJob({
   const [searchParams, setSearchParams] = useSearchParams();
   const openJobId = searchParams.get("job");
 
+  const citation = useRef<{ jobId: string; seconds: number } | null>(null);
   const selection = useRef(0);
   const [videoUnavailable, setVideoUnavailable] = useState(false);
 
   // Refs for video URL retry on expiry
   const currentJobRef = useRef<{ jobId: string; accessToken?: string } | null>(null);
-  const videoRetriedRef = useRef(false);
+  const refresh = useRef<"ready" | "pending" | "applied">("ready");
 
   // State mirror of currentJobRef so child components receive reactive props
   const [currentJobId, setCurrentJobId] = useState<string | null>(null);
@@ -77,6 +78,8 @@ export function useOpenJob({
       }
       if (request !== selection.current || !job.result_json) return;
     }
+    const targetTime = citation.current?.jobId === job.job_id ? citation.current.seconds : seekSeconds;
+    citation.current = null;
     setVideoUnavailable(false);
     setTranscription(job.result_json);
     setShowTranslation(true);
@@ -93,8 +96,8 @@ export function useOpenJob({
     setCurrentJobId(job.job_id);
     setCurrentAccessToken(job.access_token);
     if (job.video_url) {
-      videoRetriedRef.current = false;
-      setPendingSeek(seekSeconds);
+      refresh.current = "ready";
+      setPendingSeek(targetTime);
       setVideoUrl(job.video_url);
       return;
     }
@@ -103,8 +106,8 @@ export function useOpenJob({
     try {
       const { download_url } = await getJobVideoUrl(job.job_id, job.access_token);
       if (currentJobRef.current !== openedJob) return;
-      videoRetriedRef.current = false;
-      setPendingSeek(seekSeconds);
+      refresh.current = "ready";
+      setPendingSeek(targetTime);
       setVideoUrl(download_url);
     } catch (err) {
       if (currentJobRef.current !== openedJob) return;
@@ -117,6 +120,7 @@ export function useOpenJob({
   }, [setTranscription, setShowTranslation, setVideoUrl, setShowJobPanel, setSearchParams, openJobId]);
 
   const handleViewTranscript = useCallback(async (listedJob: Job) => {
+    citation.current = null;
     await openJob(listedJob);
   }, [openJob]);
 
@@ -138,20 +142,28 @@ export function useOpenJob({
 
   /** Opens another job at a time by merging `job` and `t` into the current URL params. */
   const navigateToJob = useCallback((jobId: string, seconds: number) => {
-    selection.current++;
+    if ((citation.current?.jobId ?? deepLinkOpenedRef.current) !== jobId) selection.current++;
+    citation.current = { jobId, seconds: Math.max(0, Math.floor(seconds)) };
     setSearchParams((previous) => mergeJumpParams(previous, jobId, seconds));
   }, [setSearchParams]);
 
   const handleVideoError = useCallback(async () => {
-    if (videoRetriedRef.current || !currentJobRef.current) return;
+    if (!currentJobRef.current || refresh.current === "pending") return;
+    if (refresh.current === "applied") {
+      setVideoUnavailable(true);
+      setVideoUrl(null);
+      return;
+    }
     const openedJob = currentJobRef.current;
-    videoRetriedRef.current = true;
+    refresh.current = "pending";
     try {
       const { download_url } = await getJobVideoUrl(
         openedJob.jobId,
         openedJob.accessToken
       );
-      if (currentJobRef.current === openedJob) setVideoUrl(download_url);
+      if (currentJobRef.current !== openedJob) return;
+      refresh.current = "applied";
+      setVideoUrl(download_url);
     } catch (e) {
       if (currentJobRef.current !== openedJob) return;
       setVideoUnavailable(true);
@@ -162,6 +174,7 @@ export function useOpenJob({
 
   const closeJob = useCallback(() => {
     selection.current++;
+    citation.current = null;
     setSearchParams({});
   }, [setSearchParams]);
 

@@ -44,7 +44,7 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
     isPlaying,
     volume,
     handlePlayPause,
-    handleVolumeChange,
+    setVolume,
     seek,
   } = videoPlayer;
   const { showSubtitles, subtitleTrackUrl, translatedSubtitleUrl } = subtitles;
@@ -132,11 +132,7 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
             <div className="flex items-center space-x-2">
               <button
                 type="button"
-                onClick={() => {
-                  if (videoRef) {
-                    videoRef.volume = volume === 0 ? 1 : 0;
-                  }
-                }}
+                onClick={() => setVolume(volume === 0 ? 1 : 0)}
                 aria-label={volume === 0 ? "Unmute" : "Mute"}
                 className="group flex items-center justify-center w-8 h-8 rounded-full transition-[background-color,transform] duration-150 hover:bg-white/10 active:bg-white/20 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
               >
@@ -170,7 +166,7 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
                 max="1"
                 step="0.05"
                 value={volume}
-                onChange={handleVolumeChange}
+                onChange={(event) => setVolume(event.currentTarget.valueAsNumber)}
                 aria-label="Volume"
                 className="player-volume-slider rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                 style={{ width: '80px', ['--vol' as string]: volume } as React.CSSProperties}
