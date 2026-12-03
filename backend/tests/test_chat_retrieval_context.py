@@ -373,3 +373,10 @@ def test_followup_unchanged_when_name_given_or_no_history():
     history = [{"role": "user", "content": "vila swimming"}]
     assert _resolve("her friend vila", history) == "her friend vila"
     assert _resolve("where is she now", None) == "where is she now"
+
+
+def test_elliptical_followup_without_pronoun_anchors_to_recent_person():
+    history = [{"role": "user", "content": "does vila have a boyfriend?"}]
+    assert "involving vila" in _resolve("also not having sex?", history)
+    assert "involving vila" in _resolve("and kissing?", history)
+    assert _resolve("what is the movie about?", history) == "what is the movie about?"

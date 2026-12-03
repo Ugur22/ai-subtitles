@@ -5,6 +5,7 @@ Handles persistent storage of CLIP embeddings for video screenshots
 
 import asyncio
 import concurrent.futures
+import math
 import os
 import re
 import time
@@ -793,6 +794,56 @@ class ImageEmbeddingService:
         from services.transcript_embedding_service import transcript_embedding_service
         return transcript_embedding_service.embedding_model
 
+    @staticmethod
+    def _video_caption_cap(duration_seconds: Optional[float]) -> int:
+        max_frames = max(0, int(settings.CAPTION_MAX_FRAMES))
+        if max_frames <= 0:
+            return 0
+        interval = float(getattr(settings, "CAPTION_TARGET_INTERVAL_SECONDS", 0) or 0)
+        if duration_seconds and duration_seconds > 0 and interval > 0:
+            floor_frames = max(0, int(settings.CAPTION_WORKER_MAX_FRAMES))
+            return min(max_frames, max(floor_frames, math.ceil(duration_seconds / interval)))
+        return max_frames
+
+    @staticmethod
+    def _count_captioned_frames(client, user_id: str, video_hash: str, model_name: str) -> int:
+        if not user_id:
+            raise ValueError("user_id is required for caption indexing")
+        table = client.table("image_embeddings")
+        if not callable(getattr(table, "select", None)):
+            return 0
+        result = (
+            table.select("id", count="exact")
+            .eq("user_id", user_id)
+            .eq("video_hash", video_hash)
+            .eq("caption_embedding_model", model_name)
+            .limit(1)
+            .execute()
+        )
+        return int(result.count) if result.count is not None else len(result.data or [])
+
+    @staticmethod
+    def _video_image_duration(client, user_id: str, video_hash: str) -> Optional[float]:
+        if not user_id:
+            raise ValueError("user_id is required for caption indexing")
+        table = client.table("image_embeddings")
+        if not callable(getattr(table, "select", None)):
+            return None
+        result = (
+            table.select("start_time, end_time")
+            .eq("user_id", user_id)
+            .eq("video_hash", video_hash)
+            .order("end_time", desc=True)
+            .limit(1)
+            .execute()
+        )
+        rows = result.data or []
+        if not rows:
+            return None
+        row = rows[0]
+        duration = float(row.get("end_time") or row.get("start_time") or 0)
+        return duration if duration > 0 else None
+
     async def caption_video_images(
         self,
         video_hash: str,
@@ -805,6 +856,7 @@ class ImageEmbeddingService:
         timeout_seconds: Optional[float] = None,
         require_user_key: bool = False,
         caption_provider: str = "xai",
+        duration_seconds: Optional[float] = None,
     ) -> CaptionRun:
         """Claims up to max_frames frames spread across the video, captions and stores each.
 
@@ -817,6 +869,7 @@ class ImageEmbeddingService:
             run, video_hash, user_id, segments=segments, api_key=api_key, force=force,
             progress_cb=progress_cb, max_frames=max_frames, timeout_seconds=timeout_seconds,
             require_user_key=require_user_key, caption_provider=caption_provider,
+            duration_seconds=duration_seconds,
         )
         try:
             if timeout_seconds is None:
@@ -849,6 +902,7 @@ class ImageEmbeddingService:
         timeout_seconds: Optional[float] = None,
         require_user_key: bool = False,
         caption_provider: str = "xai",
+        duration_seconds: Optional[float] = None,
     ) -> None:
         deadline = time.monotonic() + timeout_seconds if timeout_seconds else None
         if not user_id:
@@ -881,6 +935,34 @@ class ImageEmbeddingService:
         if limit <= 0:
             return
         client = supabase()
+        if not force:
+            resolved_duration = duration_seconds
+            if (resolved_duration is None or resolved_duration <= 0) and segments:
+                inferred = max(
+                    (float(s.get("end") or s.get("start") or 0) for s in segments),
+                    default=0.0,
+                )
+                resolved_duration = inferred if inferred > 0 else None
+            if resolved_duration is None or resolved_duration <= 0:
+                try:
+                    resolved_duration = await asyncio.to_thread(
+                        self._video_image_duration, client, user_id, video_hash
+                    )
+                except Exception as error:
+                    print(f"[ImageEmbedding] Caption duration lookup skipped: {error}")
+                    resolved_duration = None
+            try:
+                already_captioned = await asyncio.to_thread(
+                    self._count_captioned_frames, client, user_id, video_hash, model_name
+                )
+            except Exception as error:
+                print(f"[ImageEmbedding] Captioned frame count skipped: {error}")
+                already_captioned = 0
+            video_cap = self._video_caption_cap(resolved_duration)
+            remaining_for_video = max(0, video_cap - already_captioned)
+            if remaining_for_video <= 0:
+                return
+            limit = min(limit, remaining_for_video)
         try:
             response = await asyncio.to_thread(
                 lambda: client.rpc("claim_caption_frames", {
@@ -1069,6 +1151,76 @@ class ImageEmbeddingService:
             return formatted
         except Exception as error:
             print(f"[ImageEmbedding] Caption search unavailable: {error}")
+            return []
+
+    def search_images_by_caption_within(
+        self,
+        video_hash: str,
+        query: str,
+        user_id: str,
+        image_embedding_ids: List[str],
+        n_results: int = 6,
+    ) -> List[Dict]:
+        """Caption semantic search restricted to the given image_embeddings ids."""
+        import json
+        import numpy as np
+        from services.transcript_embedding_service import prepare_embedding_query
+
+        if not user_id:
+            raise ValueError("user_id is required for caption search")
+        if not settings.ENABLE_VISION_CAPTIONS or not image_embedding_ids:
+            return []
+
+        try:
+            query_vec = np.asarray(
+                self.caption_embedding_model.encode(
+                    [prepare_embedding_query(query)], convert_to_numpy=True
+                )[0],
+                dtype=np.float32,
+            )
+            query_norm = np.linalg.norm(query_vec)
+            if query_norm == 0:
+                return []
+
+            client = supabase()
+            scored = []
+            ids = list(dict.fromkeys(image_embedding_ids))
+            for i in range(0, len(ids), 100):
+                rows = (
+                    client.table("image_embeddings")
+                    .select(
+                        "id, video_hash, segment_id, start_time, end_time, speaker, "
+                        "screenshot_url, caption, caption_embedding"
+                    )
+                    .eq("user_id", user_id)
+                    .eq("video_hash", video_hash)
+                    .eq("caption_embedding_model", settings.TEXT_EMBEDDING_MODEL)
+                    .in_("id", ids[i:i + 100])
+                    .execute()
+                )
+                for row in rows.data or []:
+                    embedding = row.pop("caption_embedding", None)
+                    if isinstance(embedding, str):
+                        embedding = json.loads(embedding)
+                    if not embedding:
+                        continue
+                    vec = np.asarray(embedding, dtype=np.float32)
+                    norm = np.linalg.norm(vec)
+                    if norm == 0:
+                        continue
+                    row["similarity"] = float(vec @ query_vec / (norm * query_norm))
+                    scored.append(row)
+
+            scored.sort(key=lambda r: r["similarity"], reverse=True)
+            top = scored[:n_results]
+            formatted = self._format_search_results(top, user_id, video_hash)
+            captions = {row["id"]: row.get("caption") for row in top}
+            for item in formatted:
+                item["caption"] = captions.get(item["metadata"]["image_embedding_id"])
+                item["source"] = "caption"
+            return formatted
+        except Exception as error:
+            print(f"[ImageEmbedding] Restricted caption search unavailable: {error}")
             return []
 
     @staticmethod

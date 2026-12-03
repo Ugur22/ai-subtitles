@@ -246,12 +246,14 @@ async def _load_face_presence(
     return face_presence_by_image, presence_timelines
 
 
-# BAAI/bge-small-en-v1.5 caption cosines sit in ~0.50-0.85 while CLIP ViT-B-32
+# BAAI/bge-small-en-v1.5 caption cosines sit in ~0.50-0.78 while CLIP ViT-B-32
 # image-text cosines sit in ~0.18-0.35.
 _CAPTION_CAL_LOW = 0.50
-_CAPTION_CAL_HIGH = 0.85
+_CAPTION_CAL_HIGH = 0.78
 _CLIP_CAL_LOW = 0.18
 _CLIP_CAL_HIGH = 0.36
+_FACE_PRESENCE_PROXIMITY_SECONDS = 15.0
+_MIN_FRAME_SPACING_SECONDS = 4.0
 
 
 def _calibrated_caption_score(caption_sim: float) -> float:
@@ -280,11 +282,62 @@ def _scene_score(result: dict) -> float:
     return clip_sim
 
 
+def _normalized_scene_score(result: dict) -> float:
+    scene = _scene_score(result)
+    scaled = max(0.0, min(1.0, (scene - _CLIP_CAL_LOW) / (_CLIP_CAL_HIGH - _CLIP_CAL_LOW)))
+    return scaled + 0.01 * scene
+
+
+def _identity_score(result: dict, face_tags_available: bool, has_face_presence: bool) -> float:
+    if face_tags_available:
+        face_score = float(result.get("face_score", 0.0) or 0.0)
+        proximity = float(result.get("presence_proximity", 0.0) or 0.0)
+        if face_score >= 0.5:
+            return 0.85 + 0.15 * min(1.0, (face_score - 0.5) / 0.35)
+        partial_face = 0.5 * (face_score / 0.5) if face_score > 0 else 0.0
+        scene_proximity = 0.70 * proximity if (has_face_presence and proximity > 0) else 0.0
+        if partial_face > 0 or scene_proximity > 0:
+            return max(partial_face, scene_proximity)
+        if not has_face_presence and result.get("overlap_score", 0) > 0:
+            return 0.50 * min(result.get("overlap_score", 0), 3) / 3
+        return 0.0
+    return min(result.get("overlap_score", 0), 3) / 3
+
+
+def _merge_caption_candidates(
+    caption_results: list[dict],
+    seen_image_paths: set[str],
+    image_results: list[dict],
+    min_similarity: float,
+) -> int:
+    caption_added = 0
+    for result in caption_results:
+        sim = float(result.get("similarity") or 0.0)
+        if sim < min_similarity:
+            continue
+        key = _image_result_key(result)
+        if key in seen_image_paths:
+            for existing in image_results:
+                if _image_result_key(existing) == key:
+                    existing_cap = float(existing.get("caption_similarity") or 0.0)
+                    if sim >= existing_cap:
+                        existing["caption"] = result.get("caption")
+                        existing["caption_similarity"] = sim
+                    break
+            continue
+        seen_image_paths.add(key)
+        result["caption_similarity"] = sim
+        image_results.append(result)
+        caption_added += 1
+    return caption_added
+
+
 def _select_with_caption_cap(
     candidates: list[dict],
     limit: int,
     score_key: Callable[[dict], float],
     max_caption_share: float = 0.5,
+    min_gap_seconds: float = _MIN_FRAME_SPACING_SECONDS,
 ) -> list[dict]:
     if limit <= 0 or not candidates:
         return []
@@ -293,20 +346,48 @@ def _select_with_caption_cap(
         return ranked
     max_caption_only = max(1, math.ceil(limit * max_caption_share))
     selected: list[dict] = []
+    selected_starts: list[float] = []
     deferred_captions: list[dict] = []
+    deferred_nearby: list[dict] = []
     caption_count = 0
     for item in ranked:
+        start = float((item.get("metadata") or {}).get("start") or 0.0)
+        if min_gap_seconds > 0 and any(abs(start - s) < min_gap_seconds for s in selected_starts):
+            deferred_nearby.append(item)
+            continue
         if item.get("source") == "caption":
             if caption_count < max_caption_only:
                 selected.append(item)
+                selected_starts.append(start)
                 caption_count += 1
             else:
                 deferred_captions.append(item)
         else:
             selected.append(item)
+            selected_starts.append(start)
         if len(selected) == limit:
             return selected
-    selected.extend(deferred_captions[: limit - len(selected)])
+
+    deferred_nearby_captions: list[dict] = []
+    for item in deferred_nearby:
+        if len(selected) == limit:
+            break
+        if item.get("source") == "caption":
+            if caption_count < max_caption_only:
+                selected.append(item)
+                caption_count += 1
+            else:
+                deferred_nearby_captions.append(item)
+        else:
+            selected.append(item)
+    for item in deferred_captions:
+        if len(selected) == limit:
+            break
+        selected.append(item)
+    for item in deferred_nearby_captions:
+        if len(selected) == limit:
+            break
+        selected.append(item)
     selected.sort(key=score_key, reverse=True)
     return selected
 
@@ -394,6 +475,7 @@ async def _retrieve_visual_context(
 
         image_results = []
         query_variants = []
+        caption_query = visual_query
         user_visual_terms = user_visual_terms or set()
         user_visual_phrases = user_visual_phrases or []
         configured_visual_query = _query_matches_user_visual_terms(visual_query, user_visual_terms)
@@ -467,31 +549,18 @@ async def _retrieve_visual_context(
             # Third candidate source: vision-caption semantic search. Captions
             # capture actions CLIP can't encode.
             from config import settings
+            caption_query = query_variants[0] if query_variants else visual_query
+            caption_limit = max(n_images * 2, 12) if speaker_names else max(n_images, 6)
             caption_results = await _run_in_executor(
                 image_embedding_service.search_images_by_caption,
                 video_hash,
-                visual_query,
+                caption_query,
                 user_id,
-                max(n_images, 6),
+                caption_limit,
             )
-            caption_added = 0
-            for result in caption_results:
-                if (result.get('similarity') or 0) < settings.CAPTION_MIN_SIMILARITY:
-                    continue
-                key = _image_result_key(result)
-                if key in seen_image_paths:
-                    # Frame already found by CLIP: annotate it so the
-                    # caption signal still boosts its score.
-                    for existing in image_results:
-                        if _image_result_key(existing) == key:
-                            existing['caption'] = result.get('caption')
-                            existing['caption_similarity'] = result['similarity']
-                            break
-                    continue
-                seen_image_paths.add(key)
-                result['caption_similarity'] = result['similarity']
-                image_results.append(result)
-                caption_added += 1
+            caption_added = _merge_caption_candidates(
+                caption_results, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY
+            )
             if caption_results:
                 print(
                     f"Caption search: {len(caption_results)} matches, "
@@ -536,6 +605,24 @@ async def _retrieve_visual_context(
                     f"Person-restricted scene search: {len(present_ids)} frames with "
                     f"{', '.join(speaker_names)}, {restricted_added} new candidates added"
                 )
+                if present_ids:
+                    from config import settings
+                    restricted_captions = await _run_in_executor(
+                        image_embedding_service.search_images_by_caption_within,
+                        video_hash,
+                        caption_query,
+                        user_id,
+                        present_ids,
+                        n_results=max(n_images, 6),
+                    )
+                    restricted_cap_added = _merge_caption_candidates(
+                        restricted_captions, seen_image_paths, image_results, settings.CAPTION_MIN_SIMILARITY
+                    )
+                    if restricted_captions:
+                        print(
+                            f"Person-restricted caption search: {len(restricted_captions)} matches, "
+                            f"{restricted_cap_added} new candidates added"
+                        )
         person_frames_found = bool(preloaded_presence and preloaded_presence[1][0])
 
         face_tag_results = []
@@ -618,13 +705,33 @@ async def _retrieve_visual_context(
 
                     overlap_score = 0
                     overlapping_speakers = []
+                    proximity = 0.0
 
                     for speaker, timeline in speaker_timelines.items():
+                        exact = False
+                        min_gap = None
                         for seg_start, seg_end in timeline:
                             if img_start <= seg_end and img_end >= seg_start:
                                 overlap_score += 1
+                                exact = True
+                                proximity = 1.0
                                 if speaker not in overlapping_speakers:
                                     overlapping_speakers.append(speaker)
+                            elif has_face_presence:
+                                gap = seg_start - img_end if img_end < seg_start else img_start - seg_end
+                                if min_gap is None or gap < min_gap:
+                                    min_gap = gap
+                        if (
+                            not exact
+                            and has_face_presence
+                            and min_gap is not None
+                            and min_gap <= _FACE_PRESENCE_PROXIMITY_SECONDS
+                        ):
+                            prox = 1.0 - (min_gap / _FACE_PRESENCE_PROXIMITY_SECONDS) * 0.5
+                            if prox > proximity:
+                                proximity = prox
+                            if speaker not in overlapping_speakers:
+                                overlapping_speakers.append(speaker)
 
                     from config import settings
                     if settings.CHAT_DEBUG_LOGS and overlap_score == 0 and speaker_timelines:
@@ -638,6 +745,7 @@ async def _retrieve_visual_context(
 
                     result['overlap_score'] = overlap_score
                     result['likely_speakers'] = overlapping_speakers
+                    result['presence_proximity'] = proximity
 
                 # Sub-stage: face re-ranking (only if face tags exist)
                 if face_tags_available:
@@ -706,31 +814,27 @@ async def _retrieve_visual_context(
                         print(f"  Face scoring failed (falling back to no face): {e}")
                         face_tags_available = False
 
-                # Hybrid ranking: temporal is on-screen face presence when the
-                # face-presence index exists, otherwise speaker voice overlap.
+                # Hybrid ranking: temporal is on-screen face presence (or proximity)
+                # when the face-presence index exists, otherwise speaker voice overlap.
                 for result in image_results:
-                    clip_score = _scene_score(result)
+                    norm_scene = _normalized_scene_score(result)
+                    identity = _identity_score(result, face_tags_available, has_face_presence)
 
-                    max_overlap = 3
-                    normalized_overlap = min(result.get('overlap_score', 0), max_overlap) / max_overlap
-
-                    if face_tags_available:
-                        face_score = result.get('face_score', 0.0)
-                        if configured_visual_query:
-                            result['hybrid_score'] = 0.95 * clip_score + 0.05 * face_score
-                        else:
-                            result['hybrid_score'] = 0.6 * clip_score + 0.15 * normalized_overlap + 0.25 * face_score
+                    if face_tags_available and configured_visual_query:
+                        result['hybrid_score'] = 0.90 * norm_scene + 0.10 * identity
+                    elif face_tags_available:
+                        result['hybrid_score'] = 0.70 * norm_scene + 0.30 * identity
                     else:
-                        result['hybrid_score'] = 0.8 * clip_score + 0.2 * normalized_overlap
+                        result['hybrid_score'] = 0.80 * norm_scene + 0.20 * identity
 
                 image_results.sort(key=lambda x: x.get('hybrid_score', 0), reverse=True)
 
                 if face_tags_available and configured_visual_query:
-                    ranking_mode = "95% CLIP + 5% face"
+                    ranking_mode = "90% scene + 10% identity"
                 elif face_tags_available:
-                    ranking_mode = "60% CLIP + 15% temporal + 25% face"
+                    ranking_mode = "70% scene + 30% identity"
                 else:
-                    ranking_mode = "80% CLIP + 20% temporal"
+                    ranking_mode = "80% scene + 20% temporal"
                 print(f"Scored {len(image_results)} visual results with hybrid ranking ({ranking_mode})")
                 from config import settings
                 if settings.CHAT_DEBUG_LOGS:
