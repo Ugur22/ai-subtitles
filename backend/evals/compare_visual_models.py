@@ -1,0 +1,310 @@
+"""Compare image-text models on one video's screenshots: does a model rank the right frames first?
+
+Read-only developer tool. For one owner's video it loads the indexed frames, scores every
+frame against each case's question with every model, and reports how many of the top-k frames
+fall in the case's expected windows. CLIP scores come from the stored vectors; other models
+encode the screenshots locally (cached in --cache-dir, so a second run is fast).
+
+Usage (from backend/):
+    python evals/compare_visual_models.py --allow-remote --cases <cases.json> \\
+        --models clip google/siglip-base-patch16-224 google/siglip-so400m-patch14-384
+
+Cases use the format of evaluate_visual_retrieval.py (evals/README.md, "Visual retrieval");
+every case must name the same user_id and video_hash.
+"""
+
+import argparse
+import json
+import math
+import statistics
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Dict, List
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from evals.evaluate_visual_retrieval import load_cases, validate_case, window_hits  # noqa: E402
+
+DEFAULT_TOP_K = 6
+DEFAULT_TOLERANCE_SECONDS = 10.0
+
+
+def rank_metrics(
+    scores: List[float], starts: List[float], windows: List[List[float]], top_k: int, tolerance: float
+) -> Dict[str, Any]:
+    """How the frames ranked by `scores` (one per frame start) meet the expected windows."""
+    order = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
+    top = order[:top_k]
+    in_window = [any(window_hits([starts[i]], windows, tolerance)) for i in order] if windows else []
+    hits = sum(1 for flag in in_window[:top_k] if flag)
+    first_hit = next((rank + 1 for rank, flag in enumerate(in_window) if flag), None)
+    found_windows = window_hits([starts[i] for i in top], windows, tolerance) if windows else []
+    return {
+        "top_score": round(scores[order[0]], 4) if order else None,
+        "top_starts": [round(starts[i], 1) for i in top],
+        "top_scores": [round(scores[i], 4) for i in top],
+        "hits_at_k": hits if windows else None,
+        "first_hit_rank": first_hit,
+        "windows_found": sum(found_windows) if windows else None,
+    }
+
+
+def summarize(per_case: List[Dict[str, Any]], top_k: int) -> Dict[str, Any]:
+    present = [c for c in per_case if c["hits_at_k"] is not None]
+    absent = [c for c in per_case if c["hits_at_k"] is None]
+    present_tops = [c["top_score"] for c in present if c["top_score"] is not None]
+    absent_tops = [c["top_score"] for c in absent if c["top_score"] is not None]
+    ranks = [c["first_hit_rank"] for c in present]
+    return {
+        "precision_at_k": statistics.mean(c["hits_at_k"] / top_k for c in present) if present else None,
+        "recall_at_k": statistics.mean(1.0 if c["hits_at_k"] else 0.0 for c in present) if present else None,
+        "mean_reciprocal_rank": statistics.mean(1.0 / r if r else 0.0 for r in ranks) if ranks else None,
+        "median_first_hit_rank": statistics.median(r if r else math.inf for r in ranks) if ranks else None,
+        "lowest_present_top": min(present_tops) if present_tops else None,
+        "highest_absent_top": max(absent_tops) if absent_tops else None,
+        "top_score_separates": (min(present_tops) > max(absent_tops)) if present_tops and absent_tops else None,
+    }
+
+
+def selection_metrics(
+    scores: List[float],
+    starts: List[float],
+    ids: List[str],
+    vectors,
+    windows: List[List[float]],
+    top_k: int,
+    tolerance: float,
+    mmr_lambda: float,
+    pool_size: int,
+) -> Dict[str, Any]:
+    """What the production selection (MMR + caption cap + gap) keeps from the top `pool_size`
+    frames, with the diversity weight set to `mmr_lambda` (1.0 = relevance only)."""
+    from services.chat import visual_retrieval
+    from services.chat.visual_diagnostics import time_clusters
+
+    pool = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:pool_size]
+    candidates = [
+        {"metadata": {"start": starts[i], "end": starts[i], "image_embedding_id": ids[i]}, "similarity": scores[i]}
+        for i in pool
+    ]
+    pool_vectors = {ids[i]: vectors[i] for i in pool}
+    saved = visual_retrieval._MMR_LAMBDA
+    visual_retrieval._MMR_LAMBDA = mmr_lambda
+    try:
+        selected = visual_retrieval._select_with_caption_cap(
+            candidates, top_k, lambda c: c["similarity"], vectors=pool_vectors
+        )
+    finally:
+        visual_retrieval._MMR_LAMBDA = saved
+    selected_starts = [c["metadata"]["start"] for c in selected]
+    hits = sum(1 for s in selected_starts if any(window_hits([s], windows, tolerance))) if windows else None
+    return {
+        "selected_starts": [round(s, 1) for s in selected_starts],
+        "hits": hits,
+        "moments": time_clusters(selected_starts),
+    }
+
+
+def summarize_selection(rows: List[Dict[str, Any]], top_k: int) -> Dict[str, Any]:
+    present = [c for c in rows if c["hits"] is not None]
+    return {
+        "precision_at_k": statistics.mean(c["hits"] / top_k for c in present) if present else None,
+        "recall_at_k": statistics.mean(1.0 if c["hits"] else 0.0 for c in present) if present else None,
+        "mean_moments": statistics.mean(c["moments"] for c in rows) if rows else None,
+        "cases": rows,
+    }
+
+
+def _fmt(value, digits: int = 2) -> str:
+    return "n/a" if value is None else f"{value:.{digits}f}"
+
+
+def _unit(rows):
+    import numpy as np
+
+    matrix = np.asarray(rows, dtype=np.float32)
+    norms = np.linalg.norm(matrix, axis=-1, keepdims=True)
+    return matrix / np.where(norms == 0, 1.0, norms)
+
+
+def load_frames(user_id: str, video_hash: str) -> List[Dict[str, Any]]:
+    """The owner's indexed frames for the video, with their stored CLIP vectors."""
+    from services.chat.visual_refs import _parse_vector
+    from services.supabase_service import supabase
+
+    frames: List[Dict[str, Any]] = []
+    page = 500
+    offset = 0
+    while True:
+        rows = (
+            supabase().table("image_embeddings")
+            .select("id, start_time, screenshot_url, embedding")
+            .eq("user_id", user_id).eq("video_hash", video_hash)
+            .order("start_time").order("id").range(offset, offset + page - 1)
+            .execute()
+        ).data or []
+        for row in rows:
+            frames.append({
+                "id": str(row["id"]),
+                "start": float(row.get("start_time") or 0.0),
+                "reference": row.get("screenshot_url"),
+                "clip": _parse_vector(row.get("embedding")),
+            })
+        if len(rows) < page:
+            return frames
+        offset += page
+
+
+class SiglipScorer:
+    def __init__(self, name: str):
+        import torch
+        from transformers import AutoProcessor, SiglipModel
+
+        self.name = name
+        self.torch = torch
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.model = SiglipModel.from_pretrained(name).to(self.device).eval()
+        self.processor = AutoProcessor.from_pretrained(name)
+
+    def encode_images(self, paths: List[str], batch_size: int = 16):
+        from PIL import Image
+
+        vectors = []
+        for i in range(0, len(paths), batch_size):
+            images = [Image.open(p).convert("RGB") for p in paths[i:i + batch_size]]
+            inputs = self.processor(images=images, return_tensors="pt").to(self.device)
+            with self.torch.no_grad():
+                vectors.append(self.model.get_image_features(**inputs).cpu().numpy())
+            print(f"  {self.name}: {min(i + batch_size, len(paths))}/{len(paths)} frames")
+        import numpy as np
+        return _unit(np.concatenate(vectors))
+
+    def encode_texts(self, texts: List[str]):
+        # SigLIP was trained with text padded to max_length; other padding degrades it.
+        inputs = self.processor(text=texts, padding="max_length", return_tensors="pt").to(self.device)
+        with self.torch.no_grad():
+            return _unit(self.model.get_text_features(**inputs).cpu().numpy())
+
+
+def _cache_file(cache_dir: Path, model: str, user_id: str, video_hash: str) -> Path:
+    import hashlib
+
+    key = hashlib.sha256(f"{model}|{user_id}|{video_hash}".encode()).hexdigest()[:32]
+    return cache_dir / f"{model.replace('/', '__')}__{key}.npz"
+
+
+def model_image_vectors(scorer: SiglipScorer, frames, user_id, video_hash, cache_dir: Path):
+    import numpy as np
+
+    cache = _cache_file(cache_dir, scorer.name, user_id, video_hash)
+    ids = [f["id"] for f in frames]
+    keys = [f"{f['id']}|{str(f['reference']).split('?', 1)[0]}" for f in frames]
+    if cache.exists():
+        stored = np.load(cache, allow_pickle=False)
+        if list(stored["keys"]) == keys:
+            return stored["vectors"]
+    from services.media_storage import get_media_storage
+
+    storage = get_media_storage()
+    paths: List[str] = []
+    try:
+        for frame in frames:
+            paths.append(storage.materialize_screenshot(frame["reference"], user_id, video_hash, False))
+        vectors = scorer.encode_images(paths)
+    finally:
+        for path in paths:
+            Path(path).unlink(missing_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    np.savez(cache, ids=np.asarray(ids), keys=np.asarray(keys), vectors=vectors)
+    return vectors
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--cases", required=True)
+    parser.add_argument("--models", nargs="+", default=["clip", "google/siglip-base-patch16-224"])
+    parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K)
+    parser.add_argument("--tolerance-seconds", type=float, default=DEFAULT_TOLERANCE_SECONDS)
+    parser.add_argument("--mmr-lambdas", nargs="*", type=float, default=[0.5, 0.7, 0.85, 1.0],
+                        help="Diversity weights to run the production selection with (1.0 = relevance only)")
+    parser.add_argument("--pool", type=int, default=60, help="Frames passed to the selection, by score")
+    parser.add_argument("--cache-dir", default=str(Path(tempfile.gettempdir()) / "ai-subs-visual-model-cache"))
+    parser.add_argument("--out", help="Write the full comparison to this JSON file")
+    parser.add_argument("--allow-remote", action="store_true",
+                        help="Required: reads the Supabase project and storage named in the environment")
+    args = parser.parse_args()
+    from evals.safety import require_remote_opt_in
+    require_remote_opt_in(args.allow_remote, "read-only visual model comparison")
+
+    cases = load_cases(Path(args.cases))
+    problems = [f"{c.get('name', i)}: {p}" for i, c in enumerate(cases) for p in validate_case(c)]
+    owners = {(c.get("user_id"), c.get("video_hash")) for c in cases}
+    if len(owners) != 1:
+        problems.append("all cases must name the same user_id and video_hash")
+    if problems:
+        print("Invalid cases:\n  - " + "\n  - ".join(problems))
+        return 1
+    user_id, video_hash = owners.pop()
+
+    loaded = load_frames(user_id, video_hash)
+    frames = [f for f in loaded if f["reference"] and f["clip"]]
+    print(f"{len(frames)} indexed frames ({len(loaded) - len(frames)} skipped: no screenshot or stored vector)")
+    starts = [f["start"] for f in frames]
+    report: Dict[str, Any] = {"frames": len(frames), "models": {}}
+
+    for model in args.models:
+        started = time.monotonic()
+        if model == "clip":
+            from sentence_transformers import SentenceTransformer
+            from config import settings
+
+            image_vectors = _unit([f["clip"] for f in frames])
+            encoder = SentenceTransformer(settings.CLIP_MODEL)
+            text_vectors = _unit(encoder.encode([c["question"] for c in cases]))
+        else:
+            scorer = SiglipScorer(model)
+            image_vectors = model_image_vectors(scorer, frames, user_id, video_hash, Path(args.cache_dir))
+            text_vectors = scorer.encode_texts([c["question"] for c in cases])
+        per_case = []
+        selection: Dict[str, List[Dict[str, Any]]] = {str(lam): [] for lam in args.mmr_lambdas}
+        ids = [f["id"] for f in frames]
+        for case, text_vector in zip(cases, text_vectors):
+            scores = (image_vectors @ text_vector).tolist()
+            metrics = rank_metrics(scores, starts, case["expected_windows"], args.top_k, args.tolerance_seconds)
+            per_case.append({"name": case["name"], "category": case["category"], **metrics})
+            for lam in args.mmr_lambdas:
+                selection[str(lam)].append({"name": case["name"], **selection_metrics(
+                    scores, starts, ids, image_vectors, case["expected_windows"], args.top_k,
+                    args.tolerance_seconds, lam, args.pool,
+                )})
+        report["models"][model] = {
+            "summary": summarize(per_case, args.top_k),
+            "cases": per_case,
+            "selection": {lam: summarize_selection(rows, args.top_k) for lam, rows in selection.items()},
+            "seconds": round(time.monotonic() - started, 1),
+        }
+
+    for model, result in report["models"].items():
+        print(f"\n== {model} ({result['seconds']} s)")
+        for case in result["cases"]:
+            print(
+                f"  {case['name']:<24} hits@{args.top_k}={case['hits_at_k']} first_hit={case['first_hit_rank']} "
+                f"top={case['top_score']} top_starts={case['top_starts']}"
+            )
+        print("  summary: " + json.dumps(result["summary"], sort_keys=True))
+        for lam, sel in result["selection"].items():
+            hits = " ".join(f"{c['name'].split()[0]}={c['hits']}" for c in sel["cases"] if c["hits"] is not None)
+            print(
+                f"  selection λ={lam}: precision@{args.top_k}={_fmt(sel['precision_at_k'])} "
+                f"recall={_fmt(sel['recall_at_k'])} moments={_fmt(sel['mean_moments'], 1)}  [{hits}]"
+            )
+    if args.out:
+        Path(args.out).write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+        print(f"\nWrote {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

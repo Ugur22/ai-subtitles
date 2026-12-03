@@ -54,6 +54,17 @@ The summary reports:
 
 Every chat request also logs one `[visual-diag]` JSON line with the same counts: eligible frames, candidates per strategy, exclusions by reason, the scores of the selected frames, their spread in time and the stage timings. The line holds no frame ids, URLs or captions.
 
+## Comparing image models
+
+`compare_visual_models.py` scores every indexed frame of one video against each case's question with each model, and reports how many of the top-k frames land in the expected windows. Pure ranking, without the selection step. It is read-only. CLIP uses the stored vectors; other models (SigLIP) encode the screenshots locally and cache the vectors in a temp folder, so the first run per model takes a few minutes on a CPU.
+
+```bash
+python evals/compare_visual_models.py --allow-remote --cases <cases.json> \
+  --models clip google/siglip-base-patch16-224 google/siglip-so400m-patch14-384 --out compare.json
+```
+
+The cases use the visual retrieval format above, and all of them must name the same `user_id` and `video_hash`. The summary per model gives precision and recall at k, mean reciprocal rank, the median rank of the first hit, and whether the top score separates present cases from absent ones.
+
 ## Candidate generation
 
 ```bash
