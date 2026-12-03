@@ -107,6 +107,20 @@ def selection_metrics(
     }
 
 
+def summarize_selection(rows: List[Dict[str, Any]], top_k: int) -> Dict[str, Any]:
+    present = [c for c in rows if c["hits"] is not None]
+    return {
+        "precision_at_k": statistics.mean(c["hits"] / top_k for c in present) if present else None,
+        "recall_at_k": statistics.mean(1.0 if c["hits"] else 0.0 for c in present) if present else None,
+        "mean_moments": statistics.mean(c["moments"] for c in rows) if rows else None,
+        "cases": rows,
+    }
+
+
+def _fmt(value, digits: int = 2) -> str:
+    return "n/a" if value is None else f"{value:.{digits}f}"
+
+
 def _unit(rows):
     import numpy as np
 
@@ -128,7 +142,7 @@ def load_frames(user_id: str, video_hash: str) -> List[Dict[str, Any]]:
             supabase().table("image_embeddings")
             .select("id, start_time, screenshot_url, embedding")
             .eq("user_id", user_id).eq("video_hash", video_hash)
-            .order("start_time").range(offset, offset + page - 1)
+            .order("start_time").order("id").range(offset, offset + page - 1)
             .execute()
         ).data or []
         for row in rows:
@@ -174,28 +188,36 @@ class SiglipScorer:
             return _unit(self.model.get_text_features(**inputs).cpu().numpy())
 
 
-def _cache_file(cache_dir: Path, model: str, video_hash: str) -> Path:
-    return cache_dir / f"{model.replace('/', '__')}__{video_hash[:16]}.npz"
+def _cache_file(cache_dir: Path, model: str, user_id: str, video_hash: str) -> Path:
+    import hashlib
+
+    key = hashlib.sha256(f"{model}|{user_id}|{video_hash}".encode()).hexdigest()[:32]
+    return cache_dir / f"{model.replace('/', '__')}__{key}.npz"
 
 
 def model_image_vectors(scorer: SiglipScorer, frames, user_id, video_hash, cache_dir: Path):
     import numpy as np
 
-    cache = _cache_file(cache_dir, scorer.name, video_hash)
+    cache = _cache_file(cache_dir, scorer.name, user_id, video_hash)
     ids = [f["id"] for f in frames]
+    keys = [f"{f['id']}|{str(f['reference']).split('?', 1)[0]}" for f in frames]
     if cache.exists():
         stored = np.load(cache, allow_pickle=False)
-        if list(stored["ids"]) == ids:
+        if list(stored["keys"]) == keys:
             return stored["vectors"]
     from services.media_storage import get_media_storage
 
     storage = get_media_storage()
-    paths = [storage.materialize_screenshot(f["reference"], user_id, video_hash, False) for f in frames]
-    vectors = scorer.encode_images(paths)
-    for path in paths:
-        Path(path).unlink(missing_ok=True)
+    paths: List[str] = []
+    try:
+        for frame in frames:
+            paths.append(storage.materialize_screenshot(frame["reference"], user_id, video_hash, False))
+        vectors = scorer.encode_images(paths)
+    finally:
+        for path in paths:
+            Path(path).unlink(missing_ok=True)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    np.savez(cache, ids=np.asarray(ids), vectors=vectors)
+    np.savez(cache, ids=np.asarray(ids), keys=np.asarray(keys), vectors=vectors)
     return vectors
 
 
@@ -226,8 +248,9 @@ def main() -> int:
         return 1
     user_id, video_hash = owners.pop()
 
-    frames = [f for f in load_frames(user_id, video_hash) if f["reference"]]
-    print(f"{len(frames)} indexed frames")
+    loaded = load_frames(user_id, video_hash)
+    frames = [f for f in loaded if f["reference"] and f["clip"]]
+    print(f"{len(frames)} indexed frames ({len(loaded) - len(frames)} skipped: no screenshot or stored vector)")
     starts = [f["start"] for f in frames]
     report: Dict[str, Any] = {"frames": len(frames), "models": {}}
 
@@ -259,15 +282,7 @@ def main() -> int:
         report["models"][model] = {
             "summary": summarize(per_case, args.top_k),
             "cases": per_case,
-            "selection": {
-                lam: {
-                    "precision_at_k": statistics.mean(c["hits"] / args.top_k for c in rows if c["hits"] is not None),
-                    "recall_at_k": statistics.mean(1.0 if c["hits"] else 0.0 for c in rows if c["hits"] is not None),
-                    "mean_moments": statistics.mean(c["moments"] for c in rows),
-                    "cases": rows,
-                }
-                for lam, rows in selection.items()
-            },
+            "selection": {lam: summarize_selection(rows, args.top_k) for lam, rows in selection.items()},
             "seconds": round(time.monotonic() - started, 1),
         }
 
@@ -282,8 +297,8 @@ def main() -> int:
         for lam, sel in result["selection"].items():
             hits = " ".join(f"{c['name'].split()[0]}={c['hits']}" for c in sel["cases"] if c["hits"] is not None)
             print(
-                f"  selection λ={lam}: precision@{args.top_k}={sel['precision_at_k']:.2f} "
-                f"recall={sel['recall_at_k']:.2f} moments={sel['mean_moments']:.1f}  [{hits}]"
+                f"  selection λ={lam}: precision@{args.top_k}={_fmt(sel['precision_at_k'])} "
+                f"recall={_fmt(sel['recall_at_k'])} moments={_fmt(sel['mean_moments'], 1)}  [{hits}]"
             )
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")

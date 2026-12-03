@@ -45,9 +45,18 @@ def test_selection_metrics_runs_the_production_selection_at_each_diversity_weigh
     vectors = np.eye(12, dtype=np.float32)
     window = [[1990.0, 2060.0]]
 
+    default = visual_retrieval._MMR_LAMBDA
     relevance_only = selection_metrics(scores, starts, ids, vectors, window, 6, 0.0, 1.0, 60)
     diverse = selection_metrics(scores, starts, ids, vectors, window, 6, 0.0, 0.5, 60)
 
     assert relevance_only["hits"] == 6 and relevance_only["moments"] == 1
     assert diverse["hits"] < relevance_only["hits"] and diverse["moments"] > 1
-    assert visual_retrieval._MMR_LAMBDA == 0.5  # restored after the sweep
+    assert visual_retrieval._MMR_LAMBDA == default  # restored after the sweep
+
+
+def test_selection_summary_handles_only_absent_cases():
+    from evals.compare_visual_models import summarize_selection
+
+    summary = summarize_selection([{"hits": None, "moments": 6}], 6)
+    assert summary["precision_at_k"] is None and summary["recall_at_k"] is None
+    assert summary["mean_moments"] == 6
