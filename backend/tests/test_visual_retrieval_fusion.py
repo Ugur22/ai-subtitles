@@ -356,25 +356,25 @@ def test_visual_query_variants_strips_negations_and_filler_and_feeds_caption_sea
     from services.chat.query import _visual_query_variants
 
     variants = _visual_query_variants(
-        "so she also does not have sex with anybody that woud be crazy involving person"
+        "is she not going to kiss the person involving person?"
     )
-    assert variants[0] == "she sex with person"
+    assert variants[0] == "she going kiss person"
+    assert "not" not in variants[0].split()
+    assert "involving" not in variants[0].split()
 
-    variants_dup = _visual_query_variants(
-        "does person have a boyfriend involving person"
+    variants_neg = _visual_query_variants(
+        "does person have no time to never swim in the pool involving person"
     )
-    assert variants_dup[0] == "person boyfriend"
+    assert variants_neg[0] == "person have time swim pool"
 
     captured = []
     _run_retrieval(
         monkeypatch,
-        "so she also does not have sex with anybody that woud be crazy involving Concetta",
+        "is Concetta not kissing the actor in this film?",
         [_clip_frame(100.0, similarity=0.25)],
         [_caption_frame(200.0, similarity=0.75)],
         speakers=["Concetta"],
         captured_caption_queries=captured,
     )
     assert captured and captured[0][0] == "global"
-    assert "not" not in captured[0][1].split()
-    assert "crazy" not in captured[0][1].split()
-    assert "sex" in captured[0][1].split()
+    assert captured[0][1] == "person kissing actor"

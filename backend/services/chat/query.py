@@ -294,24 +294,7 @@ def _visual_query_variants(
         "me", "about", "whether", "if", "there", "any", "images", "image",
         "screenshots", "screenshot", "picture", "pictures", "of", "in",
         "looks", "looking", "amazing", "beautiful", "hot",
-        # Negations
-        "not", "never", "no", "dont", "don't", "doesn't", "doesnt",
-        "didn't", "didnt", "isn't", "isnt", "wasn't", "wasnt",
-        "won't", "wont", "haven't", "havent", "none", "nothing",
-        # Conversational and rhetorical filler
-        "so", "also", "but", "just", "really", "actually", "right", "well",
-        "then", "ever", "still", "yet", "only", "even", "too", "very",
-        "quite", "pretty", "maybe", "probably", "evident", "evidently",
-        "clearly", "obviously", "apparently", "example", "examples", "proof",
-        "evidence", "crazy", "wild", "weird", "insane", "love", "want",
-        "like", "hope", "think", "believe", "wonder", "asking", "question",
-        "scene", "scenes", "moment", "moments", "part", "parts", "where",
-        "when", "why", "how", "what", "which", "that", "this", "those",
-        "these", "here", "have", "has", "had", "get", "gets", "got", "be",
-        "been", "being", "we", "i", "you", "us", "anyone", "anybody",
-        "someone", "somebody", "else", "involving", "especially", "since",
-        "because", "though", "although", "while", "whereas", "woud",
-        "a", "an", "the", "to",
+        "not", "never", "no", "a", "an", "the", "to", "involving",
     }
     tokens = []
     seen_person = False
