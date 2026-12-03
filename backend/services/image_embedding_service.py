@@ -1305,24 +1305,13 @@ class ImageEmbeddingService:
             print(f"[ImageEmbedding] Time-range image lookup failed: {error}")
             return []
 
-    def image_collection_exists(self, video_hash: str, user_id: str) -> bool:
-        """
-        Check if images are indexed for a video
-
-        Args:
-            video_hash: Unique hash of the video
-
-        Returns:
-            True if images are indexed, False otherwise
-        """
+    def indexed_image_count(self, video_hash: str, user_id: str) -> int:
         try:
             client = supabase()
             result = client.table('image_embeddings').select(
                 'id', count='exact'
             ).eq('user_id', user_id).eq('video_hash', video_hash).limit(1).execute()
-
-            count = result.count if result.count else 0
-            return count > 0
+            return int(result.count or 0)
         except Exception as e:
             raise RuntimeError(f"Image embedding availability check failed: {e}") from e
 

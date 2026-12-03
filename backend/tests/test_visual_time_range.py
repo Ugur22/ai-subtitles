@@ -170,7 +170,7 @@ def test_visual_retrieval_uses_time_range_instead_of_clip(monkeypatch):
     range_calls = []
     clip_calls = []
 
-    monkeypatch.setattr(visual_retrieval.image_embedding_service, "image_collection_exists", lambda vh, uid: True)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "indexed_image_count", lambda vh, uid: 1500)
     monkeypatch.setattr(visual_retrieval, "_extract_all_speakers_from_query", lambda q, vh: [])
     monkeypatch.setattr(visual_retrieval, "get_transcription_from_any_source", lambda vh: None)
     monkeypatch.setattr(visual_retrieval, "_owner_scoped_screenshot_url", lambda ref, vh: ref)
@@ -219,6 +219,10 @@ def test_visual_retrieval_uses_time_range_instead_of_clip(monkeypatch):
     assert vis["visual_sources"][0]["evidence_label"] == "Time range"
     assert "Silent scene at 45:14" in vis["visual_context"]
     assert "Silent scene at 47:06" in vis["visual_context"]
+    diag = vis["visual_diagnostics"]
+    assert diag.path == "time_range"
+    assert diag.strategies["time_range"]["returned"] == 2
+    assert len(diag.selected) == 2 and diag.temporal["clusters"] == 2
 
 
 class _Planner:
