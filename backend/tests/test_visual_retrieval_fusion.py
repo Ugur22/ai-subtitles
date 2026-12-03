@@ -50,6 +50,7 @@ def _run_retrieval(
     restricted_clip_frames=(),
     restricted_caption_frames=(),
     captured_caption_queries=None,
+    clip_vectors=None,
 ):
     monkeypatch.setattr(visual_retrieval.image_embedding_service, "indexed_image_count", lambda vh, uid: 1500)
     monkeypatch.setattr(visual_retrieval, "_extract_all_speakers_from_query", lambda q, vh: list(speakers))
@@ -63,8 +64,13 @@ def _run_retrieval(
     monkeypatch.setattr(visual_retrieval, "_owner_scoped_screenshot_url", lambda ref, vh: ref)
     monkeypatch.setattr(
         visual_retrieval.image_embedding_service,
-        "search_images",
+        "search_images_exact",
         lambda *a, **kw: [dict(f) for f in clip_frames],
+    )
+    monkeypatch.setattr(
+        visual_retrieval.image_embedding_service,
+        "clip_embeddings_by_ids",
+        lambda *a, **kw: dict(clip_vectors or {}),
     )
 
     def fake_caption_search(vh, query, uid, n_results=6):
@@ -409,7 +415,7 @@ def test_visual_diagnostics_record_a_search_failure_and_still_log(monkeypatch, c
 
     monkeypatch.setattr(visual_retrieval.image_embedding_service, "indexed_image_count", lambda vh, uid: 1500)
     _run_retrieval(monkeypatch, "who swims?", [], [])
-    monkeypatch.setattr(visual_retrieval.image_embedding_service, "search_images", failing_search)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "search_images_exact", failing_search)
     tok_u = _chat_user_id.set(USER_A)
     tok_h = _hash_resources_allowed.set(True)
     try:
@@ -421,3 +427,55 @@ def test_visual_diagnostics_record_a_search_failure_and_still_log(monkeypatch, c
     assert vis["image_paths"] == []
     assert vis["visual_diagnostics"].error == "RuntimeError"
     assert '"error": "RuntimeError"' in capsys.readouterr().out
+
+
+def test_mmr_picks_distinct_moments_over_near_duplicate_frames_of_one_shot():
+    import numpy as np
+
+    shot = [_clip_frame(100.0 + i * 10.0, similarity=0.30 - i * 0.001) for i in range(6)]
+    others = [_clip_frame(1000.0 + i * 500.0, similarity=0.27) for i in range(6)]
+    same_shot = np.array([1.0, 0.0, 0.0])
+    vectors = {f"clip-{100 + i * 10}": same_shot for i in range(6)}
+    for i in range(6):
+        other = np.zeros(3)
+        other[1], other[2] = np.cos(i), np.sin(i)
+        vectors[f"clip-{1000 + i * 500}"] = other
+
+    selected = visual_retrieval._select_with_caption_cap(
+        shot + others, 6, visual_retrieval._scene_score, vectors=vectors
+    )
+
+    starts = sorted(item["metadata"]["start"] for item in selected)
+    assert starts[0] == 100.0  # the best frame of the shot stays
+    assert sum(1 for s in starts if s < 200.0) <= 2
+    # Without vectors the 4 s gap alone keeps the whole shot (frames are 10 s apart).
+    plain = visual_retrieval._select_with_caption_cap(shot + others, 6, visual_retrieval._scene_score)
+    assert sum(1 for item in plain if item["metadata"]["start"] < 200.0) > 2
+
+
+def test_mmr_keeps_score_order_for_unrelated_frames():
+    frames = [_clip_frame(1000.0 * (i + 1), similarity=0.30 - 0.01 * i) for i in range(8)]
+    ordered = visual_retrieval._mmr_order(frames, visual_retrieval._scene_score, {})
+    assert [f["metadata"]["start"] for f in ordered] == [1000.0 * (i + 1) for i in range(8)]
+
+
+def test_clip_pool_grows_with_the_video_and_uses_the_exact_search(monkeypatch):
+    calls = []
+
+    def exact(video_hash, query, user_id, n_results=60, exclude_ids=None):
+        calls.append(n_results)
+        return []
+
+    _run_retrieval(monkeypatch, "who swims?", [], [])
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "search_images_exact", exact)
+    for frames, expected in ((1500, 60), (400, 32), (10000, 120)):
+        calls.clear()
+        monkeypatch.setattr(visual_retrieval.image_embedding_service, "indexed_image_count", lambda vh, uid, n=frames: n)
+        tok_u = _chat_user_id.set(USER_A)
+        tok_h = _hash_resources_allowed.set(True)
+        try:
+            asyncio.run(visual_retrieval._retrieve_visual_context(HASH, "who swims?", n_images=6))
+        finally:
+            _chat_user_id.reset(tok_u)
+            _hash_resources_allowed.reset(tok_h)
+        assert calls and set(calls) == {expected}

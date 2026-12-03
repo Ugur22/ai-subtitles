@@ -197,7 +197,7 @@ def test_visual_retrieval_uses_time_range_instead_of_clip(monkeypatch):
     monkeypatch.setattr(visual_retrieval.image_embedding_service, "get_images_in_range", fake_range)
     monkeypatch.setattr(
         visual_retrieval.image_embedding_service,
-        "search_images",
+        "search_images_exact",
         lambda *a, **kw: clip_calls.append(a) or [],
     )
 

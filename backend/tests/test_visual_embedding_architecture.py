@@ -52,7 +52,9 @@ def test_same_hash_search_and_face_matching_require_the_owner():
 
     service = _read("services/image_embedding_service.py")
     assert "on_conflict='user_id,video_hash,segment_id'" in service
-    assert "'p_user_id': user_id" in service
+    for rpc in ("search_video_images_exact", "image_clip_embeddings_by_ids", "search_images_by_caption_sentences"):
+        call = service[service.index(f'rpc("{rpc}"'):]
+        assert '"p_user_id": user_id' in call[:call.index("}")]
     assert ".eq('user_id', user_id).eq('video_hash', video_hash)" in service
 
 

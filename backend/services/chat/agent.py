@@ -326,11 +326,13 @@ async def _read_visuals(ctx, args: Dict[str, Any]) -> Tuple[str, str, Optional[T
 async def _attach_visual_range_frames(ctx, retrieved, visual_ranges: List[Tuple[float, float]]):
     if not visual_ranges or not getattr(ctx, "include_visuals", False):
         return retrieved
-    from services.chat.visual_retrieval import _format_visual_results, _images_in_ranges
+    from services.chat.query import _clean_query_for_retrieval
+    from services.chat.visual_retrieval import _format_visual_results, _frames_for_ranges
 
     video_hash = ctx.chat_request.video_hash
     n_images = getattr(ctx.chat_request, "n_images", None) or 6
-    frames = await _images_in_ranges(video_hash, ctx.user_id, visual_ranges, n_images)
+    question = _clean_query_for_retrieval(getattr(retrieved, "question", "") or "")
+    frames = await _frames_for_ranges(video_hash, ctx.user_id, visual_ranges, n_images, question)
     owned_results, image_paths, visual_context, visual_sources = _format_visual_results(frames, video_hash)
     if not owned_results:
         return retrieved

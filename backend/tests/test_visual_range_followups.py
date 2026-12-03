@@ -109,7 +109,7 @@ def _frame(user_id, video_hash, start):
     }
 
 
-def _run_visual(monkeypatch, question, scene_ranges, n_images=6):
+def _run_visual(monkeypatch, question, scene_ranges, n_images=6, within=None):
     range_calls, clip_calls, caption_calls = [], [], []
     monkeypatch.setattr(visual_retrieval.image_embedding_service, "indexed_image_count", lambda vh, uid: 1500)
     monkeypatch.setattr(visual_retrieval, "_extract_all_speakers_from_query", lambda q, vh: [])
@@ -118,11 +118,34 @@ def _run_visual(monkeypatch, question, scene_ranges, n_images=6):
 
     def fake_range(video_hash, user_id, start, end, limit=None, sign_urls=True):
         range_calls.append((video_hash, user_id, start, end, limit, sign_urls))
-        return [_frame(user_id, video_hash, start + offset) for offset in (0.0, 6.0, 12.0)][:limit]
+        frames = [_frame(user_id, video_hash, start + offset) for offset in (0.0, 6.0, 12.0)]
+        if not sign_urls:
+            return [
+                {"id": f["metadata"]["image_embedding_id"], "start_time": f["metadata"]["start"], "caption": f["caption"]}
+                for f in frames
+            ]
+        return frames[:limit]
+
+    def fake_within(video_hash, query, user_id, ids, n_results=5):
+        # Later frames match the query better, so the ranking differs from time order.
+        ranked = []
+        for image_id in ids:
+            start = float(image_id[1:])
+            frame = _frame(user_id, video_hash, start)
+            frame.pop("caption")
+            frame.pop("source")
+            frame["similarity"] = 0.2 + start / 10000.0
+            ranked.append(frame)
+        ranked.sort(key=lambda f: f["similarity"], reverse=True)
+        if within is not None:
+            within.append((query, list(ids)))
+        return ranked[:n_results]
 
     monkeypatch.setattr(visual_retrieval.image_embedding_service, "get_images_in_range", fake_range)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "search_images_within", fake_within)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "clip_embeddings_by_ids", lambda *a, **kw: {})
     monkeypatch.setattr(
-        visual_retrieval.image_embedding_service, "search_images", lambda *a, **kw: clip_calls.append(a) or []
+        visual_retrieval.image_embedding_service, "search_images_exact", lambda *a, **kw: clip_calls.append(a) or []
     )
     monkeypatch.setattr(
         visual_retrieval.image_embedding_service, "search_images_by_caption",
@@ -144,7 +167,7 @@ def test_visual_retrieval_uses_active_scene_instead_of_whole_video_clip(monkeypa
     vis, range_calls, clip_calls, caption_calls = _run_visual(
         monkeypatch, "What's on the table in the background there?", PRIOR
     )
-    assert range_calls == [(HASH, USER_A, 150.0, 168.0, 6, True)]
+    assert range_calls == [(HASH, USER_A, 150.0, 168.0, None, False)]
     assert clip_calls == [] and caption_calls == []
     assert vis["visual_ranges"] == PRIOR
     assert vis["visual_sources"][0]["evidence_label"] == "Time range"
@@ -153,7 +176,7 @@ def test_visual_retrieval_uses_active_scene_instead_of_whole_video_clip(monkeypa
 
 def test_visual_retrieval_spreads_frames_across_several_active_ranges(monkeypatch):
     vis, range_calls, clip_calls, _ = _run_visual(
-        monkeypatch, "What is on the table there?", [(100.0, 120.0), (500.0, 520.0)], n_images=4
+        monkeypatch, "What happens there?", [(100.0, 120.0), (500.0, 520.0)], n_images=4
     )
     # The per-range lookups run concurrently, so their call order isn't fixed.
     assert sorted((c[2], c[4]) for c in range_calls) == [(100.0, 2), (500.0, 2)]
@@ -164,7 +187,7 @@ def test_visual_retrieval_spreads_frames_across_several_active_ranges(monkeypatc
 
 def test_explicit_time_range_wins_over_active_scene(monkeypatch):
     vis, range_calls, _clip, _ = _run_visual(monkeypatch, "What is on the table there at 10:00?", PRIOR)
-    assert range_calls == [(HASH, USER_A, 570.0, 630.0, 6, True)]
+    assert range_calls == [(HASH, USER_A, 570.0, 630.0, None, False)]
     # The explicit range is the scene the next turn carries.
     assert vis["visual_ranges"] == [(570.0, 630.0)]
 
@@ -295,3 +318,72 @@ def test_merged_ranges_keep_the_newest_within_the_request_cap():
     ranges = [(float(i), float(i) + 1) for i in range(6)]
     assert merge_visual_ranges(ranges[:3], ranges[2:]) == ranges[2:]
     assert merge_visual_ranges([[1.0, 2.0]], [(1.0, 2.0)]) == [(1.0, 2.0)]
+
+
+def test_scene_followup_about_something_visible_ranks_the_scenes_frames_by_the_question(monkeypatch):
+    within = []
+    vis, _ranges, clip_calls, _ = _run_visual(
+        monkeypatch, "Is the cup still on the table there?", [(100.0, 120.0), (500.0, 520.0)], n_images=2,
+        within=within,
+    )
+    assert len(within) == 1 and "cup" in within[0][0] and "table" in within[0][0]
+    assert sorted(within[0][1]) == sorted(["i100.0", "i106.0", "i112.0", "i500.0", "i506.0", "i512.0"])
+    assert clip_calls == []
+    # The fake ranks later frames higher; two frames from the best-matching scene, in time order.
+    assert ["500.00.jpg" in vis["image_paths"][0], "512.00.jpg" in vis["image_paths"][1]] == [True, True]
+    assert "Frame at 500" in vis["visual_context"]  # captions of the range rows are kept
+
+
+def test_broad_scene_question_keeps_even_sampling(monkeypatch):
+    within = []
+    _vis, range_calls, _clip, _ = _run_visual(monkeypatch, "What happens there?", PRIOR, within=within)
+    assert within == []
+    assert range_calls == [(HASH, USER_A, 150.0, 168.0, 6, True)]
+
+
+def test_ranking_failure_falls_back_to_even_sampling(monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("vectors unavailable")
+
+    vis, range_calls, _clip, _ = _run_visual(monkeypatch, "Is the cup on the table there?", PRIOR)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "search_images_within", broken)
+    range_calls.clear()
+    tok_u = _chat_user_id.set(USER_A)
+    tok_h = _hash_resources_allowed.set(True)
+    try:
+        vis = asyncio.run(visual_retrieval._retrieve_visual_context(
+            HASH, "Is the cup on the table there?", n_images=6, scene_ranges=PRIOR,
+        ))
+    finally:
+        _chat_user_id.reset(tok_u)
+        _hash_resources_allowed.reset(tok_h)
+    assert range_calls[-1] == (HASH, USER_A, 150.0, 168.0, 6, True)
+    assert len(vis["image_paths"]) == 3
+
+
+def test_agent_range_frames_are_ranked_by_the_question(monkeypatch):
+    within = []
+    monkeypatch.setattr(visual_retrieval, "_owner_scoped_screenshot_url", lambda ref, vh: ref)
+    monkeypatch.setattr(
+        visual_retrieval.image_embedding_service, "get_images_in_range",
+        lambda vh, uid, start, end, limit=None, sign_urls=True: [
+            {"id": f"i{start + o}", "start_time": start + o, "caption": f"Frame at {start + o:.0f}"} for o in (0.0, 6.0)
+        ],
+    )
+
+    def fake_within(video_hash, query, user_id, ids, n_results=5):
+        within.append(query)
+        return [_frame(user_id, video_hash, float(i[1:])) for i in ids][:n_results]
+
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "search_images_within", fake_within)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "clip_embeddings_by_ids", lambda *a, **kw: {})
+    ctx = SimpleNamespace(
+        chat_request=ChatRequest(question="q", video_hash=HASH, include_visuals=True, n_images=6),
+        user_id=USER_A,
+        include_visuals=True,
+    )
+    updated = asyncio.run(agent._attach_visual_range_frames(
+        ctx, _retrieved("Is the @dog still on the sofa there?", PRIOR), PRIOR
+    ))
+    assert within == ["Is the  dog still on the sofa there?"]
+    assert len(updated.image_paths) == 2 and updated.scene_frames_attached
