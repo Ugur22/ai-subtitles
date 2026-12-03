@@ -537,3 +537,12 @@ def test_mmr_spreads_frames_whose_scores_are_nearly_equal():
     starts = sorted(item["metadata"]["start"] for item in selected)
     assert starts[0] == 165.0
     assert starts[-1] - starts[0] >= 50.0
+
+
+def test_search_answer_returns_the_best_frames_scenes_for_a_followup(monkeypatch):
+    clip = [_clip_frame(3200.0 + i * 150.0, similarity=0.30 - i * 0.01) for i in range(6)]
+
+    vis = _run_retrieval(monkeypatch, "who swims?", clip, [])
+
+    assert "visual_ranges" not in vis
+    assert vis["followup_ranges"] == [(3185.0, 3216.0), (3335.0, 3366.0)]

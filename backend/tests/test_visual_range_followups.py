@@ -6,6 +6,7 @@ as prior_visual_ranges, so frames come from that scene instead of a whole-video 
 search, and the planner is told the scene is already inspected.
 """
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -428,3 +429,25 @@ def test_ranking_reads_at_most_200_frames_spread_over_the_ranges(monkeypatch):
 ])
 def test_only_questions_naming_something_to_look_for_are_ranked(question, ranked):
     assert visual_retrieval._has_visual_subject(question) is ranked
+
+
+def test_scene_ranges_around_pad_clamp_and_merge_the_best_frames():
+    frames = [_frame(USER_A, HASH, start) for start in (5.0, 20.0, 900.0)]  # score order; each frame lasts 5 s
+    assert visual_retrieval._scene_ranges_around(frames) == [(0.0, 40.0)]
+    frames = [_frame(USER_A, HASH, start) for start in (900.0, 100.0, 20.0)]
+    assert visual_retrieval._scene_ranges_around(frames) == [(85.0, 120.0), (885.0, 920.0)]
+    assert visual_retrieval._scene_ranges_around([]) == []
+
+
+def test_search_answer_ranges_reach_the_next_turn_but_not_this_turns_planner(monkeypatch):
+    question = "Why does he leave the table?"  # broad, so the planner runs; no scene reference
+    ctx = _ctx_with_tree(monkeypatch, question)
+    planner = _Planner([])
+    retrieved = _retrieved(question, [], ["https://signed/150.jpg"])
+    retrieved = replace(retrieved, followup_ranges=[(135.0, 170.0)])
+
+    result = _augment(ctx, planner, retrieved)
+
+    assert "ACTIVE SCENE" not in planner.seen_messages[0][1]["content"]
+    assert result.visual_ranges == []
+    assert result.next_turn_ranges == [(135.0, 170.0)]
