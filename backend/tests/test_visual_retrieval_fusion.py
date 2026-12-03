@@ -430,7 +430,8 @@ def test_visual_diagnostics_record_a_search_failure_and_still_log(monkeypatch, c
     assert '"error": "RuntimeError"' in capsys.readouterr().out
 
 
-def test_mmr_picks_distinct_moments_over_near_duplicate_frames_of_one_shot():
+def test_mmr_picks_distinct_moments_over_near_duplicate_frames_of_one_shot(monkeypatch):
+    monkeypatch.setattr(visual_retrieval, "_MMR_LAMBDA", 0.5)
     import numpy as np
 
     static_shot_frames_a_minute_apart = [
@@ -529,7 +530,8 @@ def test_exact_search_returns_owner_checked_keys_without_signing(monkeypatch):
     assert signed == []
 
 
-def test_mmr_spreads_frames_whose_scores_are_nearly_equal():
+def test_mmr_spreads_frames_whose_scores_are_nearly_equal(monkeypatch):
+    monkeypatch.setattr(visual_retrieval, "_MMR_LAMBDA", 0.5)
     frames = [_clip_frame(165.0 + i * 10.0, similarity=0.240 - i * 0.001) for i in range(8)]
 
     selected = visual_retrieval._select_with_caption_cap(frames, 4, visual_retrieval._scene_score)
@@ -566,3 +568,26 @@ def test_screenshot_lines_separate_who_is_on_screen_from_whose_voice_is_heard(mo
     context = visual_retrieval._format_visual_results([voice_only], HASH)[2]
     assert context.startswith("Screenshot 1 - Timestamp: 100.00s - 101.00s, Voice at this moment")
     assert "Speaker:" not in context
+
+
+def test_default_selection_keeps_a_matching_scene_and_skips_the_vector_lookup(monkeypatch):
+    scene = [_clip_frame(2000.0 + i * 10.0, similarity=0.30 - i * 0.001) for i in range(6)]
+    elsewhere = [_clip_frame(500.0 * (i + 1), similarity=0.27) for i in range(6)]
+
+    selected = visual_retrieval._select_with_caption_cap(scene + elsewhere, 6, visual_retrieval._scene_score)
+
+    assert sorted(item["metadata"]["start"] for item in selected) == [2000.0 + i * 10.0 for i in range(6)]
+
+    def lookup(*_args, **_kwargs):
+        raise AssertionError("no vector lookup while selection is relevance-first")
+
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "clip_embeddings_by_ids", lookup)
+    assert asyncio.run(visual_retrieval._clip_vectors(HASH, USER_A, scene, visual_retrieval._scene_score)) == {}
+
+
+def test_default_selection_still_drops_frames_within_four_seconds():
+    frames = [_clip_frame(start, similarity=0.30 - i * 0.001) for i, start in enumerate((100.0, 101.0, 103.0, 200.0))]
+
+    selected = visual_retrieval._select_with_caption_cap(frames, 2, visual_retrieval._scene_score)
+
+    assert [item["metadata"]["start"] for item in selected] == [100.0, 200.0]

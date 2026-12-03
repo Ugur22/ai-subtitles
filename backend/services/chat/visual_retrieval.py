@@ -275,7 +275,7 @@ _MIN_FRAME_SPACING_SECONDS = 4.0
 # Maximal marginal relevance: how much a frame's similarity to the frames already picked
 # counts against its relevance. Frames closer in time than about this many seconds, or
 # whose CLIP image vectors are this close, count as the same moment.
-_MMR_LAMBDA = 0.5
+_MMR_LAMBDA = 1.0
 _MMR_CANDIDATES = 40
 _MMR_TEMPORAL_SECONDS = 20.0
 _MMR_VISUAL_FLOOR = 0.6
@@ -358,6 +358,8 @@ async def _clip_vectors(
     """Unit CLIP vectors of the top MMR candidates; empty when the lookup fails."""
     import numpy as np
 
+    if _MMR_LAMBDA >= 1.0:
+        return {}
     top = sorted(candidates, key=score_key, reverse=True)[:_MMR_CANDIDATES]
     ids = [str(i) for i in ((r.get("metadata") or {}).get("image_embedding_id") for r in top) if i]
     if len(ids) < 2:
