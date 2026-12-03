@@ -332,7 +332,7 @@ async def _attach_visual_range_frames(ctx, retrieved, visual_ranges: List[Tuple[
     video_hash = ctx.chat_request.video_hash
     n_images = getattr(ctx.chat_request, "n_images", None) or 6
     question = _clean_query_for_retrieval(getattr(retrieved, "question", "") or "")
-    frames = await _frames_for_ranges(video_hash, ctx.user_id, visual_ranges, n_images, question)
+    frames, _ranked = await _frames_for_ranges(video_hash, ctx.user_id, visual_ranges, n_images, question)
     owned_results, image_paths, visual_context, visual_sources = _format_visual_results(frames, video_hash)
     if not owned_results:
         return retrieved

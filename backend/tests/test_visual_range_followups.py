@@ -387,3 +387,27 @@ def test_agent_range_frames_are_ranked_by_the_question(monkeypatch):
     ))
     assert within == ["Is the  dog still on the sofa there?"]
     assert len(updated.image_paths) == 2 and updated.scene_frames_attached
+
+
+def test_ranking_reads_at_most_200_frames_spread_over_the_ranges(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        visual_retrieval.image_embedding_service, "get_images_in_range",
+        lambda vh, uid, start, end, limit=None, sign_urls=True: [
+            {"id": f"i{start + o}", "start_time": start + o, "caption": None} for o in range(150)
+        ],
+    )
+
+    def fake_within(video_hash, query, user_id, ids, n_results=5):
+        seen.extend(ids)
+        return [_frame(user_id, video_hash, float(i[1:])) for i in ids][:n_results]
+
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "search_images_within", fake_within)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "clip_embeddings_by_ids", lambda *a, **kw: {})
+    monkeypatch.setattr(visual_retrieval, "_owner_scoped_screenshot_url", lambda ref, vh: ref)
+    frames, ranked = asyncio.run(visual_retrieval._frames_for_ranges(
+        HASH, USER_A, [(0.0, 150.0), (1000.0, 1150.0)], 6, "red car"
+    ))
+    assert ranked and len(frames) == 6
+    assert len(seen) == 200
+    assert min(float(i[1:]) for i in seen) == 0.0 and max(float(i[1:]) for i in seen) == 1149.0

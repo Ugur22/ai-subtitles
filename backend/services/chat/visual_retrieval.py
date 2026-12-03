@@ -266,6 +266,7 @@ _MMR_TEMPORAL_SECONDS = 20.0
 _MMR_VISUAL_FLOOR = 0.6
 _FACE_DETECTION_LIMIT = 12
 _RANGE_RANK_CANDIDATES = 40
+_RANGE_RANK_MAX_FRAMES = 200
 _GENERIC_SCENE_WORDS = frozenset(
     "the and what whats happens happen happened happening going there then that this these those scene "
     "moment shot frame frames here show describe who where when how why doing does did after before "
@@ -533,10 +534,13 @@ async def _ranked_images_in_ranges(
         )
         for start, end in ranges
     ))
+    rows = sorted(
+        (row for batch in batches for row in batch if row.get("id")),
+        key=lambda row: float(row.get("start_time") or 0.0),
+    )
     captions: dict[str, Optional[str]] = {}
-    for row in (row for batch in batches for row in batch):
-        if row.get("id"):
-            captions.setdefault(str(row["id"]), row.get("caption"))
+    for row in image_embedding_service._evenly_sample(rows, _RANGE_RANK_MAX_FRAMES):
+        captions.setdefault(str(row["id"]), row.get("caption"))
     if not captions:
         return []
     ranked = await _run_in_executor(
@@ -553,9 +557,11 @@ async def _ranked_images_in_ranges(
 
 async def _frames_for_ranges(
     video_hash: str, user_id: str, ranges: list[tuple[float, float]], n_images: int, query: str
-) -> list:
-    """Frames for a time range or active scene: ranked by the query when it names something to
-    look for, otherwise spread evenly across the ranges."""
+) -> tuple[list, bool]:
+    """Frames for a time range or active scene, and whether they were ranked by the query.
+
+    Ranked when the query names something to look for; otherwise, or when ranking fails,
+    spread evenly across the ranges."""
     if _has_visual_subject(query):
         try:
             ranked = await _ranked_images_in_ranges(video_hash, user_id, ranges, n_images, query)
@@ -563,8 +569,8 @@ async def _frames_for_ranges(
             print(f"Ranking frames in the range failed, spreading them evenly: {type(e).__name__}")
             ranked = []
         if ranked:
-            return ranked
-    return await _images_in_ranges(video_hash, user_id, ranges, n_images)
+            return ranked, True
+    return await _images_in_ranges(video_hash, user_id, ranges, n_images), False
 
 
 async def _images_in_ranges(
@@ -691,11 +697,12 @@ async def _retrieve_visual_context_impl(
             ranges = [requested_range] if requested_range is not None else list(scene_ranges or [])
             if ranges:
                 stage_started = time.monotonic()
-                range_results = await _frames_for_ranges(video_hash, user_id, ranges, n_images, visual_query)
+                range_results, ranked = await _frames_for_ranges(
+                    video_hash, user_id, ranges, n_images, visual_query
+                )
                 diag.timed("time_range", stage_started)
                 diag.strategy(
-                    "time_range_ranked" if _has_visual_subject(visual_query) else "time_range",
-                    len(range_results), len(range_results),
+                    "time_range_ranked" if ranked else "time_range", len(range_results), len(range_results)
                 )
                 if range_results:
                     owned_results, image_paths, visual_context, visual_sources = _format_visual_results(
