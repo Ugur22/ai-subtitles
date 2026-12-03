@@ -276,7 +276,7 @@ _GENERIC_SCENE_WORDS = frozenset(
     "onto out over inside just any some something anything say says said saying talk talks talking "
     "talked speak speaks speaking spoke tell tells told ask asks asked mention mentions mentioned person "
     "people man woman men women guy someone somebody everyone stop stops stopped start starts started "
-    "leave leaves left come comes came go goes went get gets got".split()
+    "leave leaves left come comes came go goes went get gets got form".split()
 )
 
 
