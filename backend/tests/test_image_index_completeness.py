@@ -52,6 +52,7 @@ class _Client:
 
 def _setup(monkeypatch, tmp_path, *, segments, screenshots, existing_rows, fail_upserts=False):
     """`segments` segments starting at 1.0s apart; only the first `screenshots` have a GCS object."""
+    monkeypatch.setattr(image_module.settings, "VISUAL_EMBEDDING_INDEXING", False)
     segment_list = [
         {"id": i, "start": float(i + 1), "end": float(i + 2), "speaker": "SPEAKER_00"}
         for i in range(segments)

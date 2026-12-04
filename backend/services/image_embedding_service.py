@@ -21,6 +21,7 @@ from services.media_storage import get_media_storage
 from services.gcs_service import GCS_SCREENSHOT_WORKERS
 from config import settings
 from services.index_errors import IncompleteIndexError
+from services import visual_encoder
 
 
 _REFUSAL_PATTERN = re.compile(
@@ -432,6 +433,85 @@ class ImageEmbeddingService:
             resolved.append((seg, object_key))
         return resolved
 
+    def _frame_ids_by_segment(
+        self, client, user_id: str, video_hash: str, segment_ids: List[str]
+    ) -> Dict[str, str]:
+        ids: Dict[str, str] = {}
+        for i in range(0, len(segment_ids), 100):
+            rows = client.table('image_embeddings').select('id,segment_id').eq(
+                'user_id', user_id
+            ).eq('video_hash', video_hash).in_('segment_id', segment_ids[i:i + 100]).execute().data or []
+            ids.update({str(row['segment_id']): str(row['id']) for row in rows})
+        return ids
+
+    def _frames_with_visual_embeddings(
+        self, client, user_id: str, video_hash: str, image_ids: List[str], model: str
+    ) -> set:
+        done = set()
+        for i in range(0, len(image_ids), 100):
+            rows = client.table('image_visual_embeddings').select('image_embedding_id').eq(
+                'user_id', user_id
+            ).eq('video_hash', video_hash).eq('embedding_model', model).in_(
+                'image_embedding_id', image_ids[i:i + 100]
+            ).execute().data or []
+            done.update(str(row['image_embedding_id']) for row in rows)
+        return done
+
+    def _index_visual_embeddings(
+        self,
+        client,
+        user_id: str,
+        video_hash: str,
+        segments: List[Dict],
+        check_cancelled: Optional[Callable[[], None]] = None,
+        chunk_size: int = 64,
+    ) -> int:
+        """Write SigLIP vectors for the frames just indexed, chunk by chunk, so each stored chunk
+        counts toward coverage. Frames that already have one are skipped: a reindex keeps the
+        image_embeddings id, and a segment's screenshot is keyed by its timestamp, so the stored
+        vector still matches its image. Failures stop this step only; a cancellation propagates."""
+        model = settings.VISUAL_EMBEDDING_MODEL
+        stored = 0
+        try:
+            try:
+                ids = self._frame_ids_by_segment(
+                    client, user_id, video_hash, [str(seg['segment_id']) for seg in segments]
+                )
+                done = self._frames_with_visual_embeddings(
+                    client, user_id, video_hash, list(ids.values()), model
+                )
+            except Exception as e:
+                print(f"[ImageEmbedding] SigLIP indexing skipped (non-critical): {type(e).__name__}")
+                return 0
+            pending = [
+                (ids[str(seg['segment_id'])], seg['local_path']) for seg in segments
+                if str(seg['segment_id']) in ids and ids[str(seg['segment_id'])] not in done
+            ]
+            for start in range(0, len(pending), chunk_size):
+                if check_cancelled is not None:
+                    check_cancelled()
+                chunk = pending[start:start + chunk_size]
+                try:
+                    vectors = visual_encoder.encode_images([path for _id, path in chunk])
+                    stored += self.store_visual_embeddings(
+                        user_id, video_hash,
+                        {image_id: vector.tolist() for (image_id, _path), vector in zip(chunk, vectors)},
+                        model,
+                    )
+                except Exception as e:
+                    print(
+                        f"[ImageEmbedding] SigLIP indexing stopped at {stored}/{len(pending)} "
+                        f"frames (non-critical): {type(e).__name__}"
+                    )
+                    break
+            print(
+                f"[ImageEmbedding] SigLIP vectors stored for {stored}/{len(pending)} frames "
+                f"({len(done)} already had one)"
+            )
+            return stored
+        finally:
+            visual_encoder.release_image_model()
+
     def index_video_images(
         self,
         video_hash: str,
@@ -440,6 +520,7 @@ class ImageEmbeddingService:
         force_reindex: bool = False,
         collect_segments: Optional[List[Dict]] = None,
         face_force: Optional[bool] = None,
+        check_cancelled: Optional[Callable[[], None]] = None,
     ) -> int:
         """
         Index video screenshot images into Supabase using CLIP embeddings
@@ -618,15 +699,20 @@ class ImageEmbeddingService:
             f"images for video {video_hash}"
         )
         try:
-            self._index_face_presence_from_segments(
-                client,
-                user_id,
-                video_hash,
-                segments_to_index,
-                force_reindex=face_force if face_force is not None else force_reindex,
-            )
-        except Exception as e:
-            print(f"[ImageEmbedding] Face presence indexing failed (non-critical): {e}")
+            if settings.VISUAL_EMBEDDING_INDEXING:
+                self._index_visual_embeddings(
+                    client, user_id, video_hash, segments_to_index, check_cancelled
+                )
+            try:
+                self._index_face_presence_from_segments(
+                    client,
+                    user_id,
+                    video_hash,
+                    segments_to_index,
+                    force_reindex=face_force if face_force is not None else force_reindex,
+                )
+            except Exception as e:
+                print(f"[ImageEmbedding] Face presence indexing failed (non-critical): {e}")
         finally:
             if collect_segments is not None:
                 collect_segments.extend(segments_to_index)

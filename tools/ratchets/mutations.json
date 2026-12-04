@@ -963,6 +963,24 @@
         "test_coverage_counts_the_owners_frames_of_the_video"
       ],
       "why": "coverage decides whether chat searches a video with SigLIP; counting another user's frames of the same video_hash would make that decision on someone else's data"
+    },
+    {
+      "id": "siglip-indexing-frame-lookup-drops-owner-filter",
+      "file": "backend/services/image_embedding_service.py",
+      "find": "select('id,segment_id').eq(\n                'user_id', user_id\n            ).eq('video_hash', video_hash)",
+      "replace": "select('id,segment_id').eq('video_hash', video_hash)",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_visual_indexing.py",
+        "-k",
+        "test_vectors_go_to_the_owners_frames_including_dense_ones"
+      ],
+      "why": "SigLIP vectors are attached to frames looked up by segment id; without the owner filter a segment id shared with another user's copy of the same video maps to their frame, and the owner's frame gets no vector"
     }
   ]
 }

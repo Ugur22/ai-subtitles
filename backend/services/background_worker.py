@@ -190,6 +190,16 @@ def _check_cancelled(job_id: str) -> None:
         )
 
 
+def _check_cancelled_tolerating_db_errors(job_id: str) -> None:
+    """For optional steps: a cancellation stops them, a failed cancel check does not."""
+    try:
+        _check_cancelled(job_id)
+    except JobCancelled:
+        raise
+    except Exception as error:
+        print(f"[Worker] Cancel check failed, continuing: {type(error).__name__}")
+
+
 async def _caption_job_frames(
     job_id: str,
     video_hash: str,
@@ -1052,6 +1062,7 @@ class BackgroundWorker:
                                     image_embedding_service.index_video_images,
                                     video_hash, formatted_segments + dense_segments, user_id,
                                     collect_segments=caption_segments,
+                                    check_cancelled=lambda: _check_cancelled_tolerating_db_errors(job_id),
                                 )
                                 print(f"[Worker] Successfully indexed {indexed_count} images for visual search")
                                 await _caption_job_frames(
