@@ -188,6 +188,37 @@ def test_a_zero_model_query_keeps_the_clip_order(db):
     assert [row[0] for row in rows] == frames
 
 
+def test_weights_outside_zero_to_one_are_clamped(db):
+    conn = db[0]
+    alice = _owner(conn)
+    clip_first = _frame(conn, alice, 1.0, clip_tilt=0.0)
+    model_first = _frame(conn, alice, 2.0, clip_tilt=0.8)
+    _model_vector(conn, alice, clip_first, tilt=0.8)
+    _model_vector(conn, alice, model_first, tilt=0.0)
+
+    assert _search(conn, alice, weight=-3.0) == _search(conn, alice, weight=0.0)
+    assert _search(conn, alice, weight=7.0) == _search(conn, alice, weight=1.0)
+    assert _search(conn, alice, weight=None) == _search(conn, alice, weight=0.0)
+
+
+def test_a_frame_without_a_clip_score_ranks_by_the_model(db):
+    conn = db[0]
+    alice = _owner(conn)
+    scored = _frame(conn, alice, 1.0, clip_tilt=0.5)
+    _model_vector(conn, alice, scored, tilt=0.5)
+    no_clip = conn.execute(
+        "INSERT INTO image_embeddings (user_id, video_hash, segment_id, start_time, end_time, speaker, "
+        "screenshot_url, embedding) VALUES (%s, %s, 'seg-z', 2.0, 3.0, 'S', 'z.jpg', %s::vector) RETURNING id",
+        (alice, SHARED, str([0.0] * 512)),
+    ).fetchone()[0]
+    _model_vector(conn, alice, no_clip, tilt=0.0)
+
+    rows = {row[0]: row for row in _search(conn, alice, weight=0.5, offset=0.0, slope=1.0)}
+    assert rows[no_clip][2] is None
+    assert rows[no_clip][1] == pytest.approx(1.0)
+    assert _ids(_search(conn, alice, weight=0.5, offset=0.0, slope=1.0)) == [no_clip, scored]
+
+
 def test_restrictions_exclusions_and_limits(db):
     conn = db[0]
     alice = _owner(conn)
@@ -197,6 +228,7 @@ def test_restrictions_exclusions_and_limits(db):
     assert _ids(_search(conn, alice, restrict=frames[2:])) == frames[2:]
     assert _ids(_search(conn, alice, exclude=frames[:1])) == frames[1:]
     assert _ids(_search(conn, alice, match_count=2)) == frames[:2]
+    assert _ids(_search(conn, alice, match_count=0)) == []
 
 
 def test_only_service_role_can_execute_and_rollback_drops_it(db):

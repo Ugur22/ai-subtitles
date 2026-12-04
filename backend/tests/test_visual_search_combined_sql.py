@@ -59,6 +59,7 @@ def test_model_vectors_join_on_owner_model_and_dimensions():
 def test_missing_model_scores_fall_back_to_clip_and_order_is_stable():
     body = _code(live_function(NAME))
     assert "CASE WHEN s.model_on_clip_scale IS NULL THEN s.clip_similarity" in body
+    assert "WHEN s.clip_similarity IS NULL THEN s.model_on_clip_scale" in body
     assert "NULLIF(1 - (ie.embedding <=> clip_query), 'NaN'::float8) AS clip_similarity" in body
     assert "(1 - (ive.embedding <=> model_query)), 'NaN'::float8)" in body
     assert "LEAST(GREATEST(COALESCE(model_weight, 0), 0), 1)" in body

@@ -75,6 +75,7 @@ AS $$
   weighted AS (
     SELECT s.id, s.clip_similarity,
            CASE WHEN s.model_on_clip_scale IS NULL THEN s.clip_similarity
+                WHEN s.clip_similarity IS NULL THEN s.model_on_clip_scale
                 ELSE (1 - w.share) * s.clip_similarity + w.share * s.model_on_clip_scale
            END AS similarity
     FROM scored AS s
