@@ -572,11 +572,6 @@ AS $$
     FROM unnest(COALESCE(exclude_ids, '{}'::UUID[])) WITH ORDINALITY AS e(id, position)
     WHERE e.position <= 200
   ),
-  restricted AS (
-    SELECT r.id
-    FROM unnest(COALESCE(restrict_ids, '{}'::UUID[])) WITH ORDINALITY AS r(id, position)
-    WHERE r.position <= 2000
-  ),
   -- Narrow tuples only, and no ORDER BY + LIMIT here, so this is an exact scan.
   scored AS MATERIALIZED (
     SELECT ie.id,
@@ -588,27 +583,22 @@ AS $$
     LEFT JOIN image_visual_embeddings AS ive
       ON ive.image_embedding_id = ie.id
      AND ive.user_id = p_user_id
+     AND ive.video_hash = target_video_hash
      AND ive.embedding_model = target_model
      AND vector_dims(ive.embedding) = vector_dims(model_query)
     WHERE p_user_id IS NOT NULL
       AND ie.user_id = p_user_id
       AND ie.video_hash = target_video_hash
       AND NOT EXISTS (SELECT 1 FROM excluded AS x WHERE x.id = ie.id)
-      AND (restrict_ids IS NULL OR EXISTS (SELECT 1 FROM restricted AS r WHERE r.id = ie.id))
-  ),
-  weighted AS (
-    SELECT s.id, s.clip_similarity,
-           CASE WHEN s.model_on_clip_scale IS NULL THEN s.clip_similarity
-                WHEN s.clip_similarity IS NULL THEN s.model_on_clip_scale
-                ELSE (1 - w.share) * s.clip_similarity + w.share * s.model_on_clip_scale
-           END AS similarity
-    FROM scored AS s
-    CROSS JOIN (SELECT LEAST(GREATEST(COALESCE(model_weight, 0), 0), 1) AS share) AS w
+      AND (restrict_ids IS NULL OR ie.id = ANY(restrict_ids[1:2000]))
   ),
   top_hits AS (
-    SELECT wt.id, wt.similarity, wt.clip_similarity
-    FROM weighted AS wt
-    ORDER BY wt.similarity DESC NULLS LAST, wt.id
+    SELECT s.id, s.clip_similarity,
+           COALESCE((1 - w.share) * s.clip_similarity + w.share * s.model_on_clip_scale,
+                    s.clip_similarity, s.model_on_clip_scale) AS similarity
+    FROM scored AS s
+    CROSS JOIN (SELECT LEAST(GREATEST(COALESCE(model_weight, 0), 0), 1) AS share) AS w
+    ORDER BY similarity DESC NULLS LAST, s.id
     LIMIT LEAST(GREATEST(COALESCE(match_count, 60), 0), 200)
   )
   SELECT ie.id, ie.video_hash, ie.segment_id, ie.start_time, ie.end_time,
