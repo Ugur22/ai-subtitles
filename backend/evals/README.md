@@ -65,7 +65,26 @@ python evals/compare_visual_models.py --allow-remote --cases <cases.json> \
 
 `clip+<model>` ranks by CLIP's score averaged with the model's score mapped onto the CLIP scale, using the mapping chat search uses (`services/visual_encoder.py`: `on_clip_scale`, `combined_scores`). `--siglip-weight` sets SigLIP's share (default 0.5); the mapping's offset doesn't change rankings, so this is the one ranking knob. Each model is encoded once per run, so a combined model adds no encoding time.
 
-The cases use the visual retrieval format above, and all of them must name the same `user_id` and `video_hash`. The summary per model gives precision and recall at k, mean reciprocal rank, the median rank of the first hit, and whether the top score separates present cases from absent ones.
+The cases use the visual retrieval format above, and all of them must name the same `user_id` and `video_hash`. The summary per model gives precision and recall at k, mean reciprocal rank, the median rank of the first hit, and whether the top score separates present cases from absent ones (`separation_margin`: the lowest present top score minus the highest absent one; positive means a threshold exists).
+
+### Ranking by the question's weakest part
+
+CLIP scores a whole phrase as one meaning, so "police car" also matches officers without a car and "jumpsuits with the money" matches jumpsuits alone. The `clip-parts-*` specs split the question into the things a frame must show at once (`_visual_query_parts` in `services/chat/query.py`: "people with red jumpsuits and money" → `people with red jumpsuits`, `money`; a single compound noun adds its head, "police car" → `police car`, `car`), score every frame on each part with the stored CLIP vectors, and rank by the weakest part (`weakest_part`, `weakest_part_z`, `whole_and_weakest_part_z` in `services/visual_encoder.py`, which chat would reuse):
+
+| Spec | Frame score |
+|---|---|
+| `clip-parts-min` | the lowest raw part score |
+| `clip-parts-z` | each part z-scored over the video's frames, then the lowest. Words sit on different scales ("money" scores below "people" on every frame), so a raw minimum compares unlike numbers |
+| `clip-parts-blend` | half the z-scored whole phrase, half the z minimum: a safety net for a bad split |
+
+A question that names one thing has no parts and keeps the whole-phrase ranking. z-scores can be negative, which the selection treats as zero relevance below λ = 1.0, so read these specs at `--mmr-lambdas 1.0` (the production setting). Scores of different specs are on different scales: compare separation margins within a spec, not across specs.
+
+```bash
+python evals/compare_visual_models.py --allow-remote --cases <cases.json> \
+  --models clip clip-parts-min clip-parts-z clip-parts-blend --mmr-lambdas 1.0 --out parts.json
+```
+
+Each case line shows its parts and `window_ranks`: the rank of the best frame in each expected window, so a right frame pushed down by a weak part is visible per case. The run ends with a side-by-side line per spec (selection precision, separation and margin, hits per case).
 
 ## Candidate generation
 

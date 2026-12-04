@@ -315,6 +315,92 @@ def merge_visual_ranges(*groups: list) -> list[tuple[float, float]]:
     return list(merged)[-MAX_PRIOR_VISUAL_RANGES:]
 
 
+_VISUAL_STOP_WORDS = frozenset({
+    "is", "are", "was", "were", "does", "do", "did", "can", "could",
+    "would", "should", "show", "find", "search", "look", "see", "tell",
+    "me", "about", "whether", "if", "there", "any", "images", "image",
+    "screenshots", "screenshot", "picture", "pictures", "of", "in",
+    "looks", "looking", "amazing", "beautiful", "hot",
+    "not", "never", "no", "a", "an", "the", "to", "involving",
+})
+
+
+def _visual_query_cleaned(query: str) -> str:
+    cleaned = _clean_query_for_retrieval(query).lower()
+    cleaned = re.sub(r"[^\w\s-]+", " ", cleaned)
+    cleaned = re.sub(r"\b(in|from|during|inside|within)\s+(this|the|a|an)?\s*(film|movie|video|scene|clip)\b", " ", cleaned)
+    return re.sub(r"\b(this|the|a|an)\s+(film|movie|video|scene|clip)\b", " ", cleaned)
+
+
+def _drop_repeated_person(tokens: list[str]) -> list[str]:
+    first = tokens.index("person") if "person" in tokens else len(tokens)
+    return [tok for i, tok in enumerate(tokens) if tok != "person" or i == first]
+
+
+def _visual_query_tokens(cleaned: str, extra_stop_words: frozenset = frozenset()) -> list[str]:
+    tokens = [tok for tok in cleaned.split() if tok not in _VISUAL_STOP_WORDS and tok not in extra_stop_words]
+    return _drop_repeated_person(tokens)
+
+
+_PART_CONNECTORS = frozenset({"and", "also", "plus", "with"})
+_PART_FILLER = frozenset({
+    "we", "you", "i", "both", "frame", "frames", "shot", "same", "one", "visible",
+    "appear", "appears", "seen", "shown", "showing", "where", "when", "what", "which",
+    "how", "has", "have", "having", "their", "his", "her", "its", "them", "it", "that", "this",
+})
+_PART_EDGE_WORDS = frozenset({"on", "at", "by", "for", "from", "into", "onto", "near", "next", "together", "along"})
+_PERSON_WORDS = frozenset({
+    "person", "people", "man", "men", "woman", "women", "guy", "guys", "boy", "boys",
+    "girl", "girls", "someone", "somebody", "kid", "kids", "child", "children",
+})
+_MAX_VISUAL_PARTS = 3
+
+
+def _is_person_description(segment: list[str], connector: str) -> bool:
+    return connector == "with" and bool(segment) and all(tok in _PERSON_WORDS for tok in segment)
+
+
+def _split_on_connectors(tokens: list[str]) -> list[list[str]]:
+    segments: list[list[str]] = [[]]
+    for tok in tokens:
+        if tok not in _PART_CONNECTORS:
+            segments[-1].append(tok)
+        elif _is_person_description(segments[-1], tok):
+            segments[-1].append(tok)
+        elif segments[-1]:
+            segments.append([])
+    return [segment for segment in segments if segment]
+
+
+def _trim_edge_words(segment: list[str]) -> str:
+    start, end = 0, len(segment)
+    while start < end and segment[start] in _PART_EDGE_WORDS:
+        start += 1
+    while end > start and segment[end - 1] in _PART_EDGE_WORDS:
+        end -= 1
+    return " ".join(segment[start:end])
+
+
+def _with_compound_head(parts: list[str]) -> list[str]:
+    if len(parts) != 1:
+        return parts
+    words = parts[0].split()
+    head = words[-1]
+    is_compound_noun = len(words) >= 2 and "with" not in words and not head.endswith("ing") and head not in _PERSON_WORDS
+    return parts + [head] if is_compound_noun else parts
+
+
+def _visual_query_parts(query: str) -> list[str]:
+    cleaned = re.sub(r"\b(as well as|together with|along with)\b", " and ", _visual_query_cleaned(query))
+    parts: list[str] = []
+    for segment in _split_on_connectors(_visual_query_tokens(cleaned, _PART_FILLER)):
+        text = _trim_edge_words(segment)
+        if text and text not in parts:
+            parts.append(text)
+    parts = _with_compound_head(parts)
+    return parts[:_MAX_VISUAL_PARTS] if len(parts) >= 2 else []
+
+
 def _visual_query_variants(
     query: str,
     user_visual_terms: Optional[set[str]] = None,
@@ -329,32 +415,8 @@ def _visual_query_variants(
     add concrete visual phrases because CLIP performs better on descriptions
     of what appears in a frame than on conversational questions.
     """
-    import re
-
-    cleaned = _clean_query_for_retrieval(query).lower()
-    cleaned = re.sub(r"[^\w\s-]+", " ", cleaned)
-    cleaned = re.sub(r"\b(in|from|during|inside|within)\s+(this|the|a|an)?\s*(film|movie|video|scene|clip)\b", " ", cleaned)
-    cleaned = re.sub(r"\b(this|the|a|an)\s+(film|movie|video|scene|clip)\b", " ", cleaned)
-
-    stop_words = {
-        "is", "are", "was", "were", "does", "do", "did", "can", "could",
-        "would", "should", "show", "find", "search", "look", "see", "tell",
-        "me", "about", "whether", "if", "there", "any", "images", "image",
-        "screenshots", "screenshot", "picture", "pictures", "of", "in",
-        "looks", "looking", "amazing", "beautiful", "hot",
-        "not", "never", "no", "a", "an", "the", "to", "involving",
-    }
-    tokens = []
-    seen_person = False
-    for tok in cleaned.split():
-        if not tok or tok in stop_words:
-            continue
-        if tok == "person":
-            if seen_person:
-                continue
-            seen_person = True
-        tokens.append(tok)
-    compact = " ".join(tokens)
+    cleaned = _visual_query_cleaned(query)
+    compact = " ".join(_visual_query_tokens(cleaned))
 
     intent_phrases: list[str] = []
     user_visual_terms = user_visual_terms or set()
