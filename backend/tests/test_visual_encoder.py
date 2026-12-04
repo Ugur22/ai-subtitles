@@ -83,8 +83,10 @@ def test_search_uses_siglip_only_when_the_setting_names_the_embedding_model(monk
         assert visual_encoder.siglip_search_enabled() is enabled
 
 
-def test_search_defaults_to_clip():
-    assert type(settings).model_fields["VISUAL_SEARCH_MODEL"].default == "clip"
+def test_search_defaults_to_clip_and_siglip_indexing_is_off():
+    fields = type(settings).model_fields
+    assert fields["VISUAL_SEARCH_MODEL"].default == "clip"
+    assert fields["VISUAL_EMBEDDING_INDEXING"].default is False
 
 
 def test_text_encoding_truncates_drops_the_vision_half_and_returns_unit_vectors(fake_siglip):

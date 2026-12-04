@@ -1,44 +1,58 @@
-# 0005. Chat screenshot search uses SigLIP from a per-model vector table, with CLIP kept as the fallback
+# 0005. SigLIP for chat screenshot search: built behind switches, paused after a second episode
 
 - Status: proposed
-- Date: 2026-12-03
-- Applies to: `backend/sql/migrations/029_visual_embeddings_per_model.sql`, `backend/services/visual_encoder.py`, screenshot indexing and search in `backend/services/image_embedding_service.py`, `backend/services/chat/visual_retrieval.py`
+- Date: 2026-12-03 (paused 2026-12-04)
+- Applies to: `backend/sql/migrations/029_visual_embeddings_per_model.sql`, `backend/sql/migrations/030_visual_search_combined.sql`, `backend/services/visual_encoder.py`, screenshot indexing and search in `backend/services/image_embedding_service.py`, `backend/services/chat/visual_retrieval.py`, `VISUAL_*` settings in `backend/config.py`
 - Narrows: 0004, where it names CLIP as the image model for search and fusion
 
 ## Context
-Per-video chat ranks screenshots by text-image similarity (ADR 0004). Since #199 that has been CLIP ViT-B/32 (`clip-ViT-B-32`, 512-d, in `image_embeddings.embedding`). On La Casa de Papel S01E09 (698 frames, 7 questions with known moments, 2 absent ones), `backend/evals/compare_visual_models.py` measured:
-- **Precision in the 6 shown,** with the production selection at λ = 1.0 (#207): SigLIP-base 0.79, CLIP 0.64. Recall was 1.0 for both.
-- **Raw top 6:** SigLIP 0.74 vs CLIP 0.69. Recall 0.86 vs 1.0. MRR 0.80 vs 0.89.
-- **Separation:** top scores for absent questions were 0.04-0.06 under SigLIP, against 0.09-0.18 for present ones. Under CLIP they were 0.2485 vs 0.2664.
+Per-video chat ranks screenshots by text-image similarity (ADR 0004). Since #199 that has been CLIP ViT-B/32 (`clip-ViT-B-32`, 512-d, in `image_embeddings.embedding`). `backend/evals/compare_visual_models.py` compared it with `google/siglip-base-patch16-224` (768-d) and with a combination of the two: CLIP's score averaged 50/50 with SigLIP's score mapped onto the CLIP scale (`visual_encoder.on_clip_scale`, `0.212 + 0.54 × score`).
 
-This is one video. The measurement ranks raw similarities without the production calibration or caption fusion, which must be rechecked before search switches.
+The cases are two La Casa de Papel episodes, with every expected window checked by eye. Precision in the 6 frames shown, with the production selection at λ = 1.0 (#207):
+
+| | CLIP | SigLIP | CLIP+SigLIP |
+|---|---|---|---|
+| S01E09 (9 cases) | 0.64 | 0.71 | 0.79 |
+| S01E05 | 0.71 | 0.54 | 0.62 |
+| average | 0.68 | 0.63 | 0.70 |
+
+An earlier S01E09 run gave SigLIP 0.79. That run had answer-key windows missing for frames that did show the asked-for thing, and the table above uses the corrected windows.
+
+Across both episodes:
+- **Two things in one frame** fails under SigLIP: "jumpsuits and money" (E09 P2) and "police car" picked as officers without a car (E05 P4). The combination only partly repairs it.
+- **"Not in the video" can't be told from the top score** by any of the three models. On E05 the margins were under 0.004, and frames matching half of a two-part question outscore real hits.
+- **No model tells a pistol from a rifle.**
 
 ## Decision
-Chat screenshot search uses `google/siglip-base-patch16-224` (768-d, `transformers.SiglipModel`, supported by the pinned transformers 4.38.2).
-- **Storage.** Vectors live in `image_visual_embeddings`, one row per frame and model, tied to the owner's frame. The CLIP vectors stay, and all existing CLIP paths keep working.
-- **Per-video switch.** A video is searched with SigLIP only when `visual_embedding_coverage` reports at least 95% of its frames embedded. Any SigLIP failure falls back to CLIP.
-- **Two settings.** One selects the model for search (`clip` switches back without a deploy). Indexing is a separate setting, so switching search back doesn't open coverage gaps.
+The SigLIP transition is paused. Chat screenshot search stays on CLIP.
+- **Kept in place,** so it can resume without new schema work:
+  - the per-model vector table (029) and the vectors already stored
+  - the combined search function (030), which nothing calls
+  - the encoder and the indexing step
+  - the settings
+- **SigLIP indexing is off by default** (`VISUAL_EMBEDDING_INDEXING = False`). Indexing runs in the GPU worker Job. Re-enabling it durably means changing that default in code, or adding the variable to `infra/scripts/deploy_image.sh` (owner-only). An env var set with `gcloud ... --update-env-vars` lasts only until the next deploy, because the deploy replaces every env var.
+- **Not built:** chat calling the combined search (slice 5b), and the backfill of existing videos.
+
+The next step for visual answers is the caption-based evidence check (ADR 0004). It addresses both weak spots above, which a different image-text model did not.
 
 ## Alternatives considered
-- **Keep CLIP only.** It loses about 0.15 precision on the measured video, and it separates absent questions worse, which weak-evidence handling needs.
-- **SigLIP so400m (1152-d).** Not measured. It is about 4 times the size, which costs more memory on the 8 GiB Service and a slower cold start.
-- **SigLIP 2.** Needs transformers ≥ 4.49. Requirements pin 4.38.2 after an unpinned bump broke the build.
-- **Replacing the CLIP column in `image_embeddings`.** It would remove CLIP, which the user asked to keep, and leave no fallback.
-- **Rank fusion instead of mapping SigLIP onto the CLIP scale.** It would mean retuning the caption fusion, the face-tag score and the hybrid weights, all of which are on the CLIP scale.
+- **Switch to the combined score anyway.** It's 0.02 ahead of CLIP on average and 0.09 behind on E05. On 7-9 cases per episode that is within noise, and it costs a SigLIP text model on every Service instance and an encoding per question.
+- **Switch to SigLIP alone.** It's behind CLIP on average (0.63 vs 0.68).
+- **Revert 029, 030 and the encoder.** That gives up the measurement setup and the stored vectors, for a small saving: 030 is additive and nothing calls it.
+- **SigLIP so400m or SigLIP 2.** Not measured. so400m is about 4 times the size. SigLIP 2 needs transformers ≥ 4.49, and requirements pin 4.38.2.
 
 ## Rationale and trade-offs
-A per-model table makes the model a row attribute, so a later model needs no new column, and owner scoping stays in SQL as for 028. Coverage gating lets the backfill switch videos one by one.
+A per-model table makes the model a row attribute, so a later model needs no new column, and owner scoping stays in SQL as for 028. Keeping it costs little while paused.
 
-Costs:
-- about 0.8 GB more in the image
-- the text tower on every Service instance, with the vision tower only where frames are encoded
-- a one-time CPU backfill (about 6.4k frames)
-- 768 floats per frame stored a second time
+Costs while paused:
+- about 0.8 GB of SigLIP weights in the image, used by neither indexing nor search, kept so re-enabling needs no rebuild
+- the vectors already stored, 768 floats per frame for the videos indexed between #213 and the pause
+- `VISUAL_EMBEDDING_COVERAGE_MIN` is not read by any code until search can switch
 
 ## Consequences and limitations
-- Every path that indexes frames must also write SigLIP vectors (`index_video_images`), or a video's coverage drops below the switch.
-- Rolling back 029 deletes the SigLIP vectors. The backfill regenerates them.
-- **Revisit** if a second video does not show SigLIP ahead with the production scoring, or if Service memory or latency becomes a limit.
+- **Coverage only drifts down during the pause.** Videos indexed with indexing off get no SigLIP vectors, and deleting or reindexing frames removes theirs (`ON DELETE CASCADE`). Re-enabling indexing only covers future jobs. Switching search later therefore needs the backfill of every video first, not as an optional step.
+- Rolling back 029 deletes the stored SigLIP vectors. Rolling back 030 removes only the unused function.
+- **Revisit** when the caption check is in place and a third, different kind of video shows a clear gain (more than 0.05 in the shown 6) for SigLIP or the combination with the production scoring. Also revisit if a newer model (SigLIP 2, after a transformers upgrade) is worth measuring.
 
 ## Boundaries
-Governs which image-text model ranks screenshots for chat, and how its vectors are stored and switched. It leaves open the selection logic (ADR 0004), face recognition, and captions.
+Governs which image-text model ranks screenshots for chat, and how its vectors are stored and switched. It leaves open the selection logic and the evidence check (ADR 0004), face recognition, and captions.
