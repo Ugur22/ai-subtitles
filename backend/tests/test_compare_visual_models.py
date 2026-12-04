@@ -1,4 +1,4 @@
-from evals.compare_visual_models import rank_metrics, summarize
+from evals.compare_visual_models import fused_scores, rank_metrics, summarize
 
 
 def test_rank_metrics_counts_hits_in_the_top_k_and_the_first_hit_rank():
@@ -68,3 +68,14 @@ def test_score_percentiles_over_all_frames():
     pct = score_percentiles([i / 100 for i in range(100)])
     assert pct == {"p50": 0.5, "p90": 0.9, "p99": 0.99, "max": 0.99}
     assert score_percentiles([]) == {}
+
+
+def test_fused_scores_average_clip_with_siglip_mapped_onto_the_clip_scale():
+    import numpy as np
+
+    clip = np.array([[0.30, 0.20], [0.24, 0.26]])
+    siglip = np.array([[0.0, 0.1], [0.1, -0.02]])
+    fused = fused_scores(clip, siglip, offset=0.2, slope=0.5, weight=0.5)
+    assert np.allclose(fused, [[0.25, 0.225], [0.245, 0.225]])
+    assert np.allclose(fused_scores(clip, siglip, 0.2, 0.5, weight=0.0), clip)
+    assert np.allclose(fused_scores(clip, siglip, 0.2, 0.5, weight=1.0), 0.2 + 0.5 * siglip)

@@ -60,8 +60,10 @@ Every chat request also logs one `[visual-diag]` JSON line with the same counts:
 
 ```bash
 python evals/compare_visual_models.py --allow-remote --cases <cases.json> \
-  --models clip google/siglip-base-patch16-224 google/siglip-so400m-patch14-384 --out compare.json
+  --models clip google/siglip-base-patch16-224 clip+google/siglip-base-patch16-224 --out compare.json
 ```
+
+`clip+<model>` ranks by CLIP's score averaged with the model's score mapped onto the CLIP scale (`--siglip-offset` + `--siglip-slope` × score; defaults fitted on the La Casa de Papel percentiles). `--fusion-weight` sets the SigLIP share (default 0.5). Both models' vectors are encoded once per run, so a combined model adds no encoding time.
 
 The cases use the visual retrieval format above, and all of them must name the same `user_id` and `video_hash`. The summary per model gives precision and recall at k, mean reciprocal rank, the median rank of the first hit, and whether the top score separates present cases from absent ones.
 
