@@ -27,6 +27,7 @@ from typing import Any, Dict, List, NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from evals.evaluate_visual_retrieval import load_cases, validate_case, window_hits  # noqa: E402
+from services.chat.query import _visual_query_parts  # noqa: E402
 from services.visual_encoder import combined_scores  # noqa: E402
 
 DEFAULT_TOP_K = 6
@@ -51,6 +52,60 @@ def rank_metrics(
         "first_hit_rank": first_hit,
         "windows_found": sum(found_windows) if windows else None,
     }
+
+
+def window_ranks(
+    scores: List[float], starts: List[float], windows: List[List[float]], tolerance: float
+) -> List[Any]:
+    """For each expected window, the rank (1-based) of its best-ranked frame, or None when
+    no frame falls in it: shows where a right frame lands even when it misses the top k."""
+    order = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
+    ranks: List[Any] = [None] * len(windows)
+    for rank, i in enumerate(order, start=1):
+        for w, flag in enumerate(window_hits([starts[i]], windows, tolerance)):
+            if flag and ranks[w] is None:
+                ranks[w] = rank
+        if all(r is not None for r in ranks):
+            break
+    return ranks
+
+
+PART_SPECS = ("clip-parts-min", "clip-parts-z", "clip-parts-blend")
+
+
+def _zscore(matrix):
+    import numpy as np
+
+    std = matrix.std(axis=0, keepdims=True)
+    return (matrix - matrix.mean(axis=0, keepdims=True)) / np.where(std == 0, 1.0, std)
+
+
+def combine_part_scores(whole, parts, mode: str):
+    """One question's frame scores from its whole-phrase scores (frames,) and its part
+    scores (frames, parts), ranked by the weakest part.
+
+    min:   the lowest raw part score.
+    z:     each part z-scored over the video's frames first, then the lowest. A word like
+           "money" scores lower than "people" on every frame, so a raw minimum ranks by
+           money alone; z asks how unusual the frame is for that word in this video.
+    blend: half the z-scored whole phrase, half the z minimum.
+    With fewer than two parts the question names one thing: the whole phrase, on the
+    scale the mode uses (raw for min, z otherwise), so the ranking is today's.
+    """
+    import numpy as np
+
+    whole = np.asarray(whole, dtype=np.float32)
+    parts = np.asarray(parts, dtype=np.float32).reshape(len(whole), -1)
+    if mode not in ("min", "z", "blend"):
+        raise ValueError(f"unknown part mode {mode!r}")
+    if parts.shape[1] < 2:
+        return whole if mode == "min" else _zscore(whole[:, None])[:, 0]
+    if mode == "min":
+        return parts.min(axis=1)
+    weakest = _zscore(parts).min(axis=1)
+    if mode == "z":
+        return weakest
+    return 0.5 * _zscore(whole[:, None])[:, 0] + 0.5 * weakest
 
 
 def score_percentiles(scores: List[float]) -> Dict[str, float]:
@@ -79,6 +134,10 @@ def summarize(per_case: List[Dict[str, Any]], top_k: int) -> Dict[str, Any]:
         "lowest_present_top": min(present_tops) if present_tops else None,
         "highest_absent_top": max(absent_tops) if absent_tops else None,
         "top_score_separates": (min(present_tops) > max(absent_tops)) if present_tops and absent_tops else None,
+        # Positive: every present case's best frame outscores every absent case's.
+        "separation_margin": (
+            round(min(present_tops) - max(absent_tops), 4) if present_tops and absent_tops else None
+        ),
     }
 
 
@@ -245,11 +304,34 @@ def model_image_vectors(scorer: SiglipScorer, frames, user_id, video_hash, cache
     return vectors
 
 
+def side_by_side(report: Dict[str, Any], top_k: int) -> List[str]:
+    """One line per model: selection precision at each λ, whether the top score separates
+    present from absent cases (with the margin), and the hits per case, for pasting next to
+    FINDINGS.md. Scores of different specs are on different scales; compare margins within
+    a row, not across rows."""
+    lines = [f"== side by side (selection precision@{top_k}; separation of present vs absent top scores)"]
+    for model, result in report["models"].items():
+        summary = result["summary"]
+        precisions = " ".join(
+            f"λ={lam}:{_fmt(sel['precision_at_k'])}" for lam, sel in result["selection"].items()
+        )
+        first = next(iter(result["selection"].values()), None)
+        hits = " ".join(
+            f"{c['name'].split()[0]}={c['hits']}" for c in (first or {}).get("cases", []) if c["hits"] is not None
+        )
+        lines.append(
+            f"  {model:<28} {precisions}  separates={summary['top_score_separates']} "
+            f"margin={summary['separation_margin']}  [{hits}]"
+        )
+    return lines
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cases", required=True)
     parser.add_argument("--models", nargs="+", default=["clip", "google/siglip-base-patch16-224"],
-                        help=f"Model names; '{FUSION_PREFIX}<siglip model>' combines CLIP with that model")
+                        help=f"Model names; '{FUSION_PREFIX}<siglip model>' combines CLIP with that model; "
+                             f"{', '.join(PART_SPECS)} rank CLIP by the question's weakest part")
     parser.add_argument("--siglip-weight", type=float, default=0.5,
                         help="SigLIP's share of a combined score, after mapping onto the CLIP scale")
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K)
@@ -282,18 +364,40 @@ def main() -> int:
     report: Dict[str, Any] = {"frames": len(frames), "models": {}}
 
     questions = [c["question"] for c in cases]
+    case_parts = [_visual_query_parts(q) for q in questions]
+
+    @functools.cache
+    def clip_text_model():
+        from sentence_transformers import SentenceTransformer
+        from config import settings
+
+        return SentenceTransformer(settings.CLIP_MODEL)
 
     @functools.cache
     def scored(model: str) -> Scored:
         if model.startswith(FUSION_PREFIX):
             clip, siglip = scored("clip"), scored(model[len(FUSION_PREFIX):])
             return Scored(clip.diversity_vectors, combined_scores(clip.matrix, siglip.matrix, args.siglip_weight))
-        if model == "clip":
-            from sentence_transformers import SentenceTransformer
-            from config import settings
+        if model in PART_SPECS:
+            import numpy as np
 
+            clip = scored("clip")
+            texts = sorted({part for parts in case_parts for part in parts})
+            part_scores = (
+                clip.diversity_vectors @ _unit(clip_text_model().encode(texts)).T if texts else None
+            )
+            mode = model[len("clip-parts-"):]
+            columns = []
+            for column, parts in enumerate(case_parts):
+                indices = [texts.index(part) for part in parts]
+                case_part_scores = (
+                    part_scores[:, indices] if indices else np.zeros((len(frames), 0), dtype=np.float32)
+                )
+                columns.append(combine_part_scores(clip.matrix[:, column], case_part_scores, mode))
+            return Scored(clip.diversity_vectors, np.stack(columns, axis=1))
+        if model == "clip":
             image_vectors = _unit([f["clip"] for f in frames])
-            text_vectors = _unit(SentenceTransformer(settings.CLIP_MODEL).encode(questions))
+            text_vectors = _unit(clip_text_model().encode(questions))
         else:
             scorer = SiglipScorer(model)
             image_vectors = model_image_vectors(scorer, frames, user_id, video_hash, Path(args.cache_dir))
@@ -311,6 +415,10 @@ def main() -> int:
             metrics = rank_metrics(scores, starts, case["expected_windows"], args.top_k, args.tolerance_seconds)
             per_case.append({
                 "name": case["name"], "category": case["category"], **metrics,
+                "parts": case_parts[column],
+                "window_ranks": window_ranks(
+                    scores, starts, case["expected_windows"], args.tolerance_seconds
+                ),
                 "percentiles": score_percentiles(scores),
             })
             for lam in args.mmr_lambdas:
@@ -330,7 +438,8 @@ def main() -> int:
         for case in result["cases"]:
             print(
                 f"  {case['name']:<24} hits@{args.top_k}={case['hits_at_k']} first_hit={case['first_hit_rank']} "
-                f"top={case['top_score']} top_starts={case['top_starts']}"
+                f"window_ranks={case['window_ranks']} top={case['top_score']} top_starts={case['top_starts']}"
+                + (f" parts={case['parts']}" if case["parts"] and model in PART_SPECS else "")
             )
         print("  summary: " + json.dumps(result["summary"], sort_keys=True))
         for case in result["cases"]:
@@ -342,6 +451,9 @@ def main() -> int:
                 f"  selection λ={lam}: precision@{args.top_k}={_fmt(sel['precision_at_k'])} "
                 f"recall={_fmt(sel['recall_at_k'])} moments={_fmt(sel['mean_moments'], 1)}  [{hits}]"
             )
+    print()
+    for line in side_by_side(report, args.top_k):
+        print(line)
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
         print(f"\nWrote {args.out}")

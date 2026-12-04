@@ -315,6 +315,111 @@ def merge_visual_ranges(*groups: list) -> list[tuple[float, float]]:
     return list(merged)[-MAX_PRIOR_VISUAL_RANGES:]
 
 
+_VISUAL_STOP_WORDS = frozenset({
+    "is", "are", "was", "were", "does", "do", "did", "can", "could",
+    "would", "should", "show", "find", "search", "look", "see", "tell",
+    "me", "about", "whether", "if", "there", "any", "images", "image",
+    "screenshots", "screenshot", "picture", "pictures", "of", "in",
+    "looks", "looking", "amazing", "beautiful", "hot",
+    "not", "never", "no", "a", "an", "the", "to", "involving",
+})
+
+
+def _visual_query_cleaned(query: str) -> str:
+    """Lower-cased question without punctuation or references to the video itself."""
+    import re
+
+    cleaned = _clean_query_for_retrieval(query).lower()
+    cleaned = re.sub(r"[^\w\s-]+", " ", cleaned)
+    cleaned = re.sub(r"\b(in|from|during|inside|within)\s+(this|the|a|an)?\s*(film|movie|video|scene|clip)\b", " ", cleaned)
+    return re.sub(r"\b(this|the|a|an)\s+(film|movie|video|scene|clip)\b", " ", cleaned)
+
+
+def _visual_query_tokens(cleaned: str, extra_stop_words: frozenset = frozenset()) -> list[str]:
+    """Content words of a cleaned question, with a repeated "person" kept once."""
+    tokens = []
+    seen_person = False
+    for tok in cleaned.split():
+        if not tok or tok in _VISUAL_STOP_WORDS or tok in extra_stop_words:
+            continue
+        if tok == "person":
+            if seen_person:
+                continue
+            seen_person = True
+        tokens.append(tok)
+    return tokens
+
+
+# Words that join two things that must both be visible.
+_PART_CONNECTORS = frozenset({"and", "also", "plus", "with"})
+# Filler that matters to a question but not to what a frame shows.
+_PART_FILLER = frozenset({
+    "we", "you", "i", "both", "frame", "frames", "shot", "same", "one", "visible",
+    "appear", "appears", "seen", "shown", "showing", "where", "when", "what", "which",
+    "how", "has", "have", "having", "their", "his", "her", "its", "them", "it", "that", "this",
+})
+# Prepositions left dangling at the edge of a part once its neighbour is split off.
+_PART_EDGE_WORDS = frozenset({"on", "at", "by", "for", "from", "into", "onto", "near", "next", "together", "along"})
+_PERSON_WORDS = frozenset({
+    "person", "people", "man", "men", "woman", "women", "guy", "guys", "boy", "boys",
+    "girl", "girls", "someone", "somebody", "kid", "kids", "child", "children",
+})
+_MAX_VISUAL_PARTS = 3
+
+
+def _visual_query_parts(query: str) -> list[str]:
+    """The things a frame must show at once for this question, for ranking a frame by its
+    weakest part. CLIP scores a whole phrase as one fuzzy meaning, so "police car" also
+    matches officers without a car; scoring "police car" and "car" separately does not.
+
+    "people with red jumpsuits and money" -> ["people with red jumpsuits", "money"]
+    (a person word before "with" keeps its description); a single noun phrase adds its
+    head noun ("police car" -> ["police car", "car"]). Returns [] when the question names
+    one thing only, so ranking stays as it is.
+    """
+    import re
+
+    cleaned = re.sub(r"\b(as well as|together with|along with)\b", " and ", _visual_query_cleaned(query))
+    tokens = _visual_query_tokens(cleaned, _PART_FILLER)
+
+    segments: list[list[str]] = [[]]
+    joiners: list[str] = []
+    for tok in tokens:
+        if tok in _PART_CONNECTORS:
+            if segments[-1]:
+                segments.append([])
+                joiners.append(tok)
+            continue
+        segments[-1].append(tok)
+    if not segments[-1]:
+        segments.pop()
+
+    parts: list[list[str]] = []
+    for index, segment in enumerate(segments):
+        joined_by = joiners[index - 1] if index > 0 else None
+        if parts and joined_by == "with" and all(t in _PERSON_WORDS for t in parts[-1]):
+            parts[-1] = parts[-1] + ["with"] + segment
+        else:
+            parts.append(list(segment))
+
+    cleaned_parts: list[str] = []
+    for part in parts:
+        while part and part[0] in _PART_EDGE_WORDS:
+            part = part[1:]
+        while part and part[-1] in _PART_EDGE_WORDS:
+            part = part[:-1]
+        text = " ".join(part)
+        if text and text not in cleaned_parts:
+            cleaned_parts.append(text)
+
+    if len(cleaned_parts) == 1:
+        words = cleaned_parts[0].split()
+        head = words[-1]
+        if len(words) >= 2 and "with" not in words and not head.endswith("ing") and head not in _PERSON_WORDS:
+            cleaned_parts.append(head)
+    return cleaned_parts[:_MAX_VISUAL_PARTS] if len(cleaned_parts) >= 2 else []
+
+
 def _visual_query_variants(
     query: str,
     user_visual_terms: Optional[set[str]] = None,
@@ -331,30 +436,8 @@ def _visual_query_variants(
     """
     import re
 
-    cleaned = _clean_query_for_retrieval(query).lower()
-    cleaned = re.sub(r"[^\w\s-]+", " ", cleaned)
-    cleaned = re.sub(r"\b(in|from|during|inside|within)\s+(this|the|a|an)?\s*(film|movie|video|scene|clip)\b", " ", cleaned)
-    cleaned = re.sub(r"\b(this|the|a|an)\s+(film|movie|video|scene|clip)\b", " ", cleaned)
-
-    stop_words = {
-        "is", "are", "was", "were", "does", "do", "did", "can", "could",
-        "would", "should", "show", "find", "search", "look", "see", "tell",
-        "me", "about", "whether", "if", "there", "any", "images", "image",
-        "screenshots", "screenshot", "picture", "pictures", "of", "in",
-        "looks", "looking", "amazing", "beautiful", "hot",
-        "not", "never", "no", "a", "an", "the", "to", "involving",
-    }
-    tokens = []
-    seen_person = False
-    for tok in cleaned.split():
-        if not tok or tok in stop_words:
-            continue
-        if tok == "person":
-            if seen_person:
-                continue
-            seen_person = True
-        tokens.append(tok)
-    compact = " ".join(tokens)
+    cleaned = _visual_query_cleaned(query)
+    compact = " ".join(_visual_query_tokens(cleaned))
 
     intent_phrases: list[str] = []
     user_visual_terms = user_visual_terms or set()
