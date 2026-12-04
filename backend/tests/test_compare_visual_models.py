@@ -68,3 +68,4 @@ def test_score_percentiles_over_all_frames():
     pct = score_percentiles([i / 100 for i in range(100)])
     assert pct == {"p50": 0.5, "p90": 0.9, "p99": 0.99, "max": 0.99}
     assert score_percentiles([]) == {}
+

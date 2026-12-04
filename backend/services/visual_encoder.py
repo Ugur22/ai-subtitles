@@ -11,6 +11,9 @@ from config import settings
 
 EXPECTED_DIMS = 768
 TEXT_MAX_TOKENS = 64
+# Fitted on the La Casa de Papel S01E09 score percentiles (compare_visual_models.py, upper tail, r = 0.88).
+CLIP_SCALE_OFFSET = 0.212
+CLIP_SCALE_SLOPE = 0.54
 
 _lock = threading.Lock()
 _text = None
@@ -20,6 +23,15 @@ _image = None
 def siglip_search_enabled() -> bool:
     """Search uses SigLIP only when VISUAL_SEARCH_MODEL names the embedding model; any other value means CLIP."""
     return settings.VISUAL_SEARCH_MODEL == settings.VISUAL_EMBEDDING_MODEL
+
+
+def on_clip_scale(siglip_scores):
+    """SigLIP similarities mapped onto the CLIP score range the retrieval thresholds are tuned for."""
+    return CLIP_SCALE_OFFSET + CLIP_SCALE_SLOPE * siglip_scores
+
+
+def combined_scores(clip_scores, siglip_scores, siglip_weight: float):
+    return (1.0 - siglip_weight) * clip_scores + siglip_weight * on_clip_scale(siglip_scores)
 
 
 def _siglip_classes():

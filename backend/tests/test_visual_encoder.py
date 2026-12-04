@@ -231,3 +231,14 @@ def test_coverage_is_owner_scoped_and_unknown_on_errors(monkeypatch):
     })
     assert service.visual_embedding_coverage("broken", "alice", "siglip") is None
     assert service.visual_embedding_coverage("v1", "", "siglip") is None
+
+
+def test_combined_scores_average_clip_with_siglip_on_the_clip_scale():
+    clip = np.array([[0.30, 0.20], [0.24, 0.26]])
+    siglip = np.array([[0.0, 0.1], [0.1, -0.02]])
+    on_clip = visual_encoder.on_clip_scale(siglip)
+
+    assert np.allclose(on_clip, visual_encoder.CLIP_SCALE_OFFSET + visual_encoder.CLIP_SCALE_SLOPE * siglip)
+    assert np.allclose(visual_encoder.combined_scores(clip, siglip, 0.5), (clip + on_clip) / 2)
+    assert np.allclose(visual_encoder.combined_scores(clip, siglip, 0.0), clip)
+    assert np.allclose(visual_encoder.combined_scores(clip, siglip, 1.0), on_clip)
