@@ -69,7 +69,7 @@ The cases use the visual retrieval format above, and all of them must name the s
 
 ### Ranking by the question's weakest part
 
-CLIP scores a whole phrase as one meaning, so "police car" also matches officers without a car and "jumpsuits with the money" matches jumpsuits alone. The `clip-parts-*` specs split the question into the things a frame must show at once (`_visual_query_parts` in `services/chat/query.py`: "people with red jumpsuits and money" → `people with red jumpsuits`, `money`; a single compound noun adds its head, "police car" → `police car`, `car`), score every frame on each part with the stored CLIP vectors, and rank by the weakest part:
+CLIP scores a whole phrase as one meaning, so "police car" also matches officers without a car and "jumpsuits with the money" matches jumpsuits alone. The `clip-parts-*` specs split the question into the things a frame must show at once (`_visual_query_parts` in `services/chat/query.py`: "people with red jumpsuits and money" → `people with red jumpsuits`, `money`; a single compound noun adds its head, "police car" → `police car`, `car`), score every frame on each part with the stored CLIP vectors, and rank by the weakest part (`weakest_part`, `weakest_part_z`, `whole_and_weakest_part_z` in `services/visual_encoder.py`, which chat would reuse):
 
 | Spec | Frame score |
 |---|---|

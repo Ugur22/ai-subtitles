@@ -72,66 +72,56 @@ def test_score_percentiles_over_all_frames():
 
 
 def _part_frames():
-    """Frames 0-2 show one part strongly; frame 3 shows both parts, its second part weakly
-    (a small stack of money): the whole phrase favours frame 0, a one-part frame."""
     import numpy as np
 
     whole = np.array([0.30, 0.25, 0.20, 0.27] + [0.18] * 6, dtype=np.float32)
-    first = np.array([0.31, 0.30, 0.17, 0.28] + [0.18] * 6, dtype=np.float32)  # "people in jumpsuits"
-    second = np.array([0.16, 0.17, 0.25, 0.21] + [0.15] * 6, dtype=np.float32)  # "money": lower everywhere
-    return whole, np.stack([first, second], axis=1)
+    people = np.array([0.31, 0.30, 0.17, 0.28] + [0.18] * 6, dtype=np.float32)
+    money = np.array([0.16, 0.17, 0.25, 0.21] + [0.15] * 6, dtype=np.float32)
+    return whole, np.stack([people, money], axis=1)
 
 
-def test_part_scores_promote_the_frame_that_shows_every_part():
+def test_part_specs_promote_the_frame_that_shows_every_part():
     import numpy as np
 
-    from evals.compare_visual_models import combine_part_scores
+    from evals.compare_visual_models import PART_SPECS
 
     whole, parts = _part_frames()
     assert int(np.argmax(whole)) == 0
-    for mode in ("min", "z", "blend"):
-        assert int(np.argmax(combine_part_scores(whole, parts, mode))) == 3, mode
+    for name, spec in PART_SPECS.items():
+        assert int(np.argmax(spec.with_parts(whole, parts))) == 3, name
 
 
 def test_z_scored_parts_judge_a_weak_word_against_its_own_scores_in_the_video():
     import numpy as np
 
-    from evals.compare_visual_models import combine_part_scores
+    from services.visual_encoder import weakest_part, weakest_part_z
 
-    # "people" scores ~0.22 on an ordinary frame, "money" ~0.15. Frame 0 shows only money
-    # (people at an ordinary 0.22); frame 1 shows both, with a small stack of money (0.21).
+    only_money_frame, both_frame = 0, 1
     people = np.array([0.22, 0.28] + [0.22, 0.21, 0.23, 0.22, 0.21, 0.23], dtype=np.float32)
     money = np.array([0.26, 0.21] + [0.15, 0.14, 0.16, 0.15, 0.14, 0.16], dtype=np.float32)
     parts = np.stack([people, money], axis=1)
-    whole = (people + money) / 2
 
-    raw = combine_part_scores(whole, parts, "min")
-    z = combine_part_scores(whole, parts, "z")
-    # Raw: the money-only frame's ordinary people score (0.22) beats the both frame's weak
-    # money score (0.21), because the two words sit on different scales.
-    assert int(np.argmax(raw)) == 0
-    # z: each word is judged against its own scores in the video, so the frame with both wins.
-    assert int(np.argmax(z)) == 1
+    assert int(np.argmax(weakest_part(parts))) == only_money_frame
+    assert int(np.argmax(weakest_part_z(parts))) == both_frame
 
 
-def test_a_question_with_one_part_keeps_todays_ranking():
+def test_a_question_without_parts_keeps_todays_ranking():
     import numpy as np
 
-    from evals.compare_visual_models import combine_part_scores
+    from evals.compare_visual_models import PART_SPECS
 
     whole = np.array([0.2, 0.3, 0.1], dtype=np.float32)
-    none = np.zeros((3, 0), dtype=np.float32)
-    assert np.allclose(combine_part_scores(whole, none, "min"), whole)
-    for mode in ("z", "blend"):
-        assert list(np.argsort(-combine_part_scores(whole, none, mode))) == [1, 0, 2]
+    assert np.allclose(PART_SPECS["clip-parts-min"].without_parts(whole), whole)
+    for name in ("clip-parts-z", "clip-parts-blend"):
+        assert list(np.argsort(-PART_SPECS[name].without_parts(whole))) == [1, 0, 2]
 
 
-def test_window_ranks_report_where_each_expected_frame_lands():
-    from evals.compare_visual_models import window_ranks
-
+def test_rank_metrics_report_where_each_expected_frame_lands():
     starts = [10.0, 100.0, 200.0, 300.0]
     scores = [0.9, 0.8, 0.7, 0.6]
-    assert window_ranks(scores, starts, [[295.0, 305.0], [95.0, 105.0], [900.0, 910.0]], 0.0) == [4, 2, None]
+    metrics = rank_metrics(scores, starts, [[295.0, 305.0], [95.0, 105.0], [900.0, 910.0]], top_k=2, tolerance=0.0)
+    assert metrics["window_ranks"] == [4, 2, None]
+    assert metrics["first_hit_rank"] == 2
 
 
 def test_side_by_side_prints_a_line_per_model_with_the_margin():

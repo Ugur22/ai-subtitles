@@ -28,7 +28,7 @@ def test_a_single_compound_noun_adds_its_head_noun():
 
 def test_a_single_thing_returns_no_parts():
     assert _visual_query_parts("show me the bridge") == []
-    assert _visual_query_parts("person swimming") == []  # an action, not a compound noun
+    assert _visual_query_parts("person swimming") == []
     assert _visual_query_parts("") == []
 
 

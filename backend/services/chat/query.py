@@ -326,39 +326,28 @@ _VISUAL_STOP_WORDS = frozenset({
 
 
 def _visual_query_cleaned(query: str) -> str:
-    """Lower-cased question without punctuation or references to the video itself."""
-    import re
-
     cleaned = _clean_query_for_retrieval(query).lower()
     cleaned = re.sub(r"[^\w\s-]+", " ", cleaned)
     cleaned = re.sub(r"\b(in|from|during|inside|within)\s+(this|the|a|an)?\s*(film|movie|video|scene|clip)\b", " ", cleaned)
     return re.sub(r"\b(this|the|a|an)\s+(film|movie|video|scene|clip)\b", " ", cleaned)
 
 
+def _drop_repeated_person(tokens: list[str]) -> list[str]:
+    first = tokens.index("person") if "person" in tokens else len(tokens)
+    return [tok for i, tok in enumerate(tokens) if tok != "person" or i == first]
+
+
 def _visual_query_tokens(cleaned: str, extra_stop_words: frozenset = frozenset()) -> list[str]:
-    """Content words of a cleaned question, with a repeated "person" kept once."""
-    tokens = []
-    seen_person = False
-    for tok in cleaned.split():
-        if not tok or tok in _VISUAL_STOP_WORDS or tok in extra_stop_words:
-            continue
-        if tok == "person":
-            if seen_person:
-                continue
-            seen_person = True
-        tokens.append(tok)
-    return tokens
+    tokens = [tok for tok in cleaned.split() if tok not in _VISUAL_STOP_WORDS and tok not in extra_stop_words]
+    return _drop_repeated_person(tokens)
 
 
-# Words that join two things that must both be visible.
 _PART_CONNECTORS = frozenset({"and", "also", "plus", "with"})
-# Filler that matters to a question but not to what a frame shows.
 _PART_FILLER = frozenset({
     "we", "you", "i", "both", "frame", "frames", "shot", "same", "one", "visible",
     "appear", "appears", "seen", "shown", "showing", "where", "when", "what", "which",
     "how", "has", "have", "having", "their", "his", "her", "its", "them", "it", "that", "this",
 })
-# Prepositions left dangling at the edge of a part once its neighbour is split off.
 _PART_EDGE_WORDS = frozenset({"on", "at", "by", "for", "from", "into", "onto", "near", "next", "together", "along"})
 _PERSON_WORDS = frozenset({
     "person", "people", "man", "men", "woman", "women", "guy", "guys", "boy", "boys",
@@ -367,57 +356,49 @@ _PERSON_WORDS = frozenset({
 _MAX_VISUAL_PARTS = 3
 
 
-def _visual_query_parts(query: str) -> list[str]:
-    """The things a frame must show at once for this question, for ranking a frame by its
-    weakest part. CLIP scores a whole phrase as one fuzzy meaning, so "police car" also
-    matches officers without a car; scoring "police car" and "car" separately does not.
+def _is_person_description(segment: list[str], connector: str) -> bool:
+    return connector == "with" and bool(segment) and all(tok in _PERSON_WORDS for tok in segment)
 
-    "people with red jumpsuits and money" -> ["people with red jumpsuits", "money"]
-    (a person word before "with" keeps its description); a single noun phrase adds its
-    head noun ("police car" -> ["police car", "car"]). Returns [] when the question names
-    one thing only, so ranking stays as it is.
-    """
-    import re
 
-    cleaned = re.sub(r"\b(as well as|together with|along with)\b", " and ", _visual_query_cleaned(query))
-    tokens = _visual_query_tokens(cleaned, _PART_FILLER)
-
+def _split_on_connectors(tokens: list[str]) -> list[list[str]]:
     segments: list[list[str]] = [[]]
-    joiners: list[str] = []
     for tok in tokens:
-        if tok in _PART_CONNECTORS:
-            if segments[-1]:
-                segments.append([])
-                joiners.append(tok)
-            continue
-        segments[-1].append(tok)
-    if not segments[-1]:
-        segments.pop()
+        if tok not in _PART_CONNECTORS:
+            segments[-1].append(tok)
+        elif _is_person_description(segments[-1], tok):
+            segments[-1].append(tok)
+        elif segments[-1]:
+            segments.append([])
+    return [segment for segment in segments if segment]
 
-    parts: list[list[str]] = []
-    for index, segment in enumerate(segments):
-        joined_by = joiners[index - 1] if index > 0 else None
-        if parts and joined_by == "with" and all(t in _PERSON_WORDS for t in parts[-1]):
-            parts[-1] = parts[-1] + ["with"] + segment
-        else:
-            parts.append(list(segment))
 
-    cleaned_parts: list[str] = []
-    for part in parts:
-        while part and part[0] in _PART_EDGE_WORDS:
-            part = part[1:]
-        while part and part[-1] in _PART_EDGE_WORDS:
-            part = part[:-1]
-        text = " ".join(part)
-        if text and text not in cleaned_parts:
-            cleaned_parts.append(text)
+def _trim_edge_words(segment: list[str]) -> str:
+    start, end = 0, len(segment)
+    while start < end and segment[start] in _PART_EDGE_WORDS:
+        start += 1
+    while end > start and segment[end - 1] in _PART_EDGE_WORDS:
+        end -= 1
+    return " ".join(segment[start:end])
 
-    if len(cleaned_parts) == 1:
-        words = cleaned_parts[0].split()
-        head = words[-1]
-        if len(words) >= 2 and "with" not in words and not head.endswith("ing") and head not in _PERSON_WORDS:
-            cleaned_parts.append(head)
-    return cleaned_parts[:_MAX_VISUAL_PARTS] if len(cleaned_parts) >= 2 else []
+
+def _with_compound_head(parts: list[str]) -> list[str]:
+    if len(parts) != 1:
+        return parts
+    words = parts[0].split()
+    head = words[-1]
+    is_compound_noun = len(words) >= 2 and "with" not in words and not head.endswith("ing") and head not in _PERSON_WORDS
+    return parts + [head] if is_compound_noun else parts
+
+
+def _visual_query_parts(query: str) -> list[str]:
+    cleaned = re.sub(r"\b(as well as|together with|along with)\b", " and ", _visual_query_cleaned(query))
+    parts: list[str] = []
+    for segment in _split_on_connectors(_visual_query_tokens(cleaned, _PART_FILLER)):
+        text = _trim_edge_words(segment)
+        if text and text not in parts:
+            parts.append(text)
+    parts = _with_compound_head(parts)
+    return parts[:_MAX_VISUAL_PARTS] if len(parts) >= 2 else []
 
 
 def _visual_query_variants(
@@ -434,8 +415,6 @@ def _visual_query_variants(
     add concrete visual phrases because CLIP performs better on descriptions
     of what appears in a frame than on conversational questions.
     """
-    import re
-
     cleaned = _visual_query_cleaned(query)
     compact = " ".join(_visual_query_tokens(cleaned))
 
