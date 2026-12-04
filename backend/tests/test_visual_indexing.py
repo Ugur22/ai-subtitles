@@ -208,3 +208,48 @@ def test_cancellation_propagates_releases_and_hands_over_the_files(setup):
     assert setup.released == [True]
     assert len(collected) == 4 and not service.faces
 
+
+
+def test_a_release_right_after_the_cache_check_does_not_return_none(monkeypatch):
+    import sys
+
+    model = (object(), object(), "cpu")
+    monkeypatch.setattr(visual_encoder, "_image", model)
+    code = visual_encoder._image_model.__code__
+    return_line = code.co_firstlineno + next(
+        i for i, line in enumerate(
+            open(code.co_filename).read().splitlines()[code.co_firstlineno - 1:]
+        ) if line.strip().startswith("return")
+    )
+
+    def tracer(frame, event, _arg):
+        if frame.f_code is code:
+            if event == "line" and frame.f_lineno == return_line:
+                visual_encoder._image = None  # a concurrent release_image_model()
+            return tracer
+        return None
+
+    sys.settrace(tracer)
+    try:
+        result = visual_encoder._image_model()
+    finally:
+        sys.settrace(None)
+
+    assert result is model
+
+
+def test_the_worker_cancel_check_stops_only_on_a_cancellation(monkeypatch):
+    from services import background_worker as worker
+
+    def failing(_job_id):
+        raise RuntimeError("db unreachable")
+
+    monkeypatch.setattr(worker, "_check_cancelled", failing)
+    worker._check_cancelled_tolerating_db_errors("job-1")
+
+    def cancelled(_job_id):
+        raise worker.JobCancelled("cancelled")
+
+    monkeypatch.setattr(worker, "_check_cancelled", cancelled)
+    with pytest.raises(worker.JobCancelled):
+        worker._check_cancelled_tolerating_db_errors("job-1")
