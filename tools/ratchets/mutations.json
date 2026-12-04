@@ -981,6 +981,24 @@
         "test_vectors_go_to_the_owners_frames_including_dense_ones"
       ],
       "why": "SigLIP vectors are attached to frames looked up by segment id; without the owner filter a segment id shared with another user's copy of the same video maps to their frame, and the owner's frame gets no vector"
+    },
+    {
+      "id": "visual-search-combined-drops-owner-filter",
+      "file": "backend/sql/migrations/030_visual_search_combined.sql",
+      "find": "    WHERE p_user_id IS NOT NULL\n      AND ie.user_id = p_user_id\n      AND ie.video_hash = target_video_hash\n      AND NOT EXISTS (SELECT 1 FROM excluded AS x WHERE x.id = ie.id)",
+      "replace": "    WHERE p_user_id IS NOT NULL\n      AND ie.video_hash = target_video_hash\n      AND NOT EXISTS (SELECT 1 FROM excluded AS x WHERE x.id = ie.id)",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_visual_search_combined_sql.py",
+        "-k",
+        "test_the_scan_is_scoped_to_the_owner_and_video_and_exact"
+      ],
+      "why": "the combined search ranks the frames of one owner's video; without the owner filter on the scan, another user's frames of the same video_hash would be scored and their rows would reach the final join"
     }
   ]
 }
