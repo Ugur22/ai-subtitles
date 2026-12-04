@@ -63,7 +63,7 @@ python evals/compare_visual_models.py --allow-remote --cases <cases.json> \
   --models clip google/siglip-base-patch16-224 clip+google/siglip-base-patch16-224 --out compare.json
 ```
 
-`clip+<model>` ranks by CLIP's score averaged with the model's score mapped onto the CLIP scale (`--siglip-offset` + `--siglip-slope` × score; defaults fitted on the La Casa de Papel percentiles). `--fusion-weight` sets the SigLIP share (default 0.5). Both models' vectors are encoded once per run, so a combined model adds no encoding time.
+`clip+<model>` ranks by CLIP's score averaged with the model's score mapped onto the CLIP scale, using the mapping chat search uses (`services/visual_encoder.py`: `on_clip_scale`, `combined_scores`). `--siglip-weight` sets SigLIP's share (default 0.5); the mapping's offset doesn't change rankings, so this is the one ranking knob. Each model is encoded once per run, so a combined model adds no encoding time.
 
 The cases use the visual retrieval format above, and all of them must name the same `user_id` and `video_hash`. The summary per model gives precision and recall at k, mean reciprocal rank, the median rank of the first hit, and whether the top score separates present cases from absent ones.
 

@@ -14,6 +14,7 @@ every case must name the same user_id and video_hash.
 """
 
 import argparse
+import functools
 import json
 import math
 import statistics
@@ -21,11 +22,12 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from evals.evaluate_visual_retrieval import load_cases, validate_case, window_hits  # noqa: E402
+from services.visual_encoder import combined_scores  # noqa: E402
 
 DEFAULT_TOP_K = 6
 DEFAULT_TOLERANCE_SECONDS = 10.0
@@ -132,13 +134,9 @@ def summarize_selection(rows: List[Dict[str, Any]], top_k: int) -> Dict[str, Any
 FUSION_PREFIX = "clip+"
 
 
-def fused_scores(clip_scores, siglip_scores, offset: float, slope: float, weight: float):
-    """CLIP scores averaged with SigLIP scores mapped onto the CLIP scale (offset + slope * score).
-    `weight` is SigLIP's share; the result stays on the CLIP scale."""
-    import numpy as np
-
-    mapped = offset + slope * np.asarray(siglip_scores, dtype=np.float32)
-    return (1.0 - weight) * np.asarray(clip_scores, dtype=np.float32) + weight * mapped
+class Scored(NamedTuple):
+    diversity_vectors: Any
+    matrix: Any
 
 
 def _fmt(value, digits: int = 2) -> str:
@@ -252,10 +250,8 @@ def main() -> int:
     parser.add_argument("--cases", required=True)
     parser.add_argument("--models", nargs="+", default=["clip", "google/siglip-base-patch16-224"],
                         help=f"Model names; '{FUSION_PREFIX}<siglip model>' combines CLIP with that model")
-    parser.add_argument("--siglip-offset", type=float, default=0.212,
-                        help="Mapping of SigLIP scores onto the CLIP scale: offset + slope * score")
-    parser.add_argument("--siglip-slope", type=float, default=0.54)
-    parser.add_argument("--fusion-weight", type=float, default=0.5, help="SigLIP's share of a combined score")
+    parser.add_argument("--siglip-weight", type=float, default=0.5,
+                        help="SigLIP's share of a combined score, after mapping onto the CLIP scale")
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K)
     parser.add_argument("--tolerance-seconds", type=float, default=DEFAULT_TOLERANCE_SECONDS)
     parser.add_argument("--mmr-lambdas", nargs="*", type=float, default=[0.5, 0.7, 0.85, 1.0],
@@ -285,36 +281,28 @@ def main() -> int:
     starts = [f["start"] for f in frames]
     report: Dict[str, Any] = {"frames": len(frames), "models": {}}
 
-    encoded: Dict[str, Any] = {}
+    questions = [c["question"] for c in cases]
 
-    def scored(model: str):
-        """(image vectors, frames x cases score matrix) of one model, encoded once per run."""
-        if model not in encoded:
-            if model == "clip":
-                from sentence_transformers import SentenceTransformer
-                from config import settings
+    @functools.cache
+    def scored(model: str) -> Scored:
+        if model.startswith(FUSION_PREFIX):
+            clip, siglip = scored("clip"), scored(model[len(FUSION_PREFIX):])
+            return Scored(clip.diversity_vectors, combined_scores(clip.matrix, siglip.matrix, args.siglip_weight))
+        if model == "clip":
+            from sentence_transformers import SentenceTransformer
+            from config import settings
 
-                image_vectors = _unit([f["clip"] for f in frames])
-                encoder = SentenceTransformer(settings.CLIP_MODEL)
-                text_vectors = _unit(encoder.encode([c["question"] for c in cases]))
-            else:
-                scorer = SiglipScorer(model)
-                image_vectors = model_image_vectors(scorer, frames, user_id, video_hash, Path(args.cache_dir))
-                text_vectors = scorer.encode_texts([c["question"] for c in cases])
-            encoded[model] = (image_vectors, image_vectors @ text_vectors.T)
-        return encoded[model]
+            image_vectors = _unit([f["clip"] for f in frames])
+            text_vectors = _unit(SentenceTransformer(settings.CLIP_MODEL).encode(questions))
+        else:
+            scorer = SiglipScorer(model)
+            image_vectors = model_image_vectors(scorer, frames, user_id, video_hash, Path(args.cache_dir))
+            text_vectors = scorer.encode_texts(questions)
+        return Scored(image_vectors, image_vectors @ text_vectors.T)
 
     for model in args.models:
         started = time.monotonic()
-        if model.startswith(FUSION_PREFIX):
-            # The selection's diversity step compares frames by their CLIP vectors.
-            image_vectors, clip_matrix = scored("clip")
-            _siglip_vectors, siglip_matrix = scored(model[len(FUSION_PREFIX):])
-            matrix = fused_scores(
-                clip_matrix, siglip_matrix, args.siglip_offset, args.siglip_slope, args.fusion_weight
-            )
-        else:
-            image_vectors, matrix = scored(model)
+        diversity_vectors, matrix = scored(model)
         per_case = []
         selection: Dict[str, List[Dict[str, Any]]] = {str(lam): [] for lam in args.mmr_lambdas}
         ids = [f["id"] for f in frames]
@@ -327,7 +315,7 @@ def main() -> int:
             })
             for lam in args.mmr_lambdas:
                 selection[str(lam)].append({"name": case["name"], **selection_metrics(
-                    scores, starts, ids, image_vectors, case["expected_windows"], args.top_k,
+                    scores, starts, ids, diversity_vectors, case["expected_windows"], args.top_k,
                     args.tolerance_seconds, lam, args.pool,
                 )})
         report["models"][model] = {
