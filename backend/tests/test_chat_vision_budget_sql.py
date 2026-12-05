@@ -90,7 +90,7 @@ def test_caption_claims_take_the_ingest_lease_and_log_only_claimed_frames():
     claimed = _section(body, "claimed AS (", "logged AS (")
     assert "ie.caption_attempts < attempt_cap" in claimed
     assert "ie.caption_attempted_at IS NULL OR ie.caption_attempted_at < now() - lease" in claimed
-    assert "caption_origin = 'chat'" in claimed
+    assert "caption_origin = CASE WHEN ie.caption IS NULL THEN 'chat' ELSE ie.caption_origin END" in claimed
     logged = body[body.rindex("logged AS ("):]
     assert "FROM claimed AS c" in logged
 

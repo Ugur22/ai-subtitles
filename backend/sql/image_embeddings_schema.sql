@@ -747,7 +747,7 @@ BEGIN
       UPDATE image_embeddings AS ie
       SET caption_attempted_at = now(),
           caption_attempts = LEAST(ie.caption_attempts + 1, 32767),
-          caption_origin = 'chat'
+          caption_origin = CASE WHEN ie.caption IS NULL THEN 'chat' ELSE ie.caption_origin END
       FROM picked AS p
       WHERE ie.id = p.id AND ie.user_id = p_user_id AND ie.video_hash = target_video_hash
         AND ie.caption_attempts < attempt_cap

@@ -228,3 +228,17 @@ def test_only_service_role_can_execute_usage_is_append_only_and_rollback_drops_e
         (schema,),
     ).fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM schema_migrations WHERE version = '031'").fetchone()[0] == 0
+
+
+def test_recaptioning_an_ingest_caption_for_a_new_model_keeps_its_ingest_origin(db):
+    conn = db[0]
+    alice = _owner(conn)
+    old_model = _frame(conn, alice, 1, caption="a man at a desk")
+    conn.execute("UPDATE image_embeddings SET caption_embedding_model = 'older-model' WHERE id = %s", (old_model,))
+
+    rows = _claim(conn, alice, captions=[old_model])
+
+    assert [r[0] for r in rows] == [old_model]
+    assert conn.execute(
+        "SELECT caption_origin FROM image_embeddings WHERE id = %s", (old_model,)
+    ).fetchone()[0] == "ingest"
