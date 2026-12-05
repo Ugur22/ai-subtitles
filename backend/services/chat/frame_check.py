@@ -65,8 +65,8 @@ def label(answer: Optional[bool]) -> str:
 
 def check_prompt(question: str) -> str:
     return (
-        f'The viewer asked: "{question.strip()[:300]}"\n'
-        "Does this frame show what the viewer asks to see? Answer yes or no."
+        f'The viewer is looking for: "{question.strip()[:300]}"\n'
+        "Is it visible in this frame? Answer yes or no."
     )
 
 

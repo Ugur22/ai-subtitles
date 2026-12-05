@@ -11,6 +11,15 @@ def _start(result: dict) -> float:
     return float((result.get("metadata") or {}).get("start") or 0.0)
 
 
+def _shot_time(result: dict) -> float:
+    reference = str(result.get("screenshot_url") or result.get("screenshot_path") or "")
+    stem = reference.split("?", 1)[0].rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    try:
+        return float(stem)
+    except ValueError:
+        return _start(result)
+
+
 def _frame_id(result: dict) -> Optional[str]:
     image_id = (result.get("metadata") or {}).get("image_embedding_id")
     return str(image_id) if image_id else None
@@ -67,6 +76,7 @@ class VisualDiagnostics:
     selected_ids: list = field(default_factory=list)
     frame_check: Optional[dict] = None
     _selection_rank_starts: list = field(default_factory=list)
+    _selection_rank_shots: list = field(default_factory=list)
     _chosen: list = field(default_factory=list)
     _frame_check_calls: list = field(default_factory=list)
     _started: float = field(default_factory=time.monotonic)
@@ -120,13 +130,18 @@ class VisualDiagnostics:
     @_never_raises
     def record_chosen(self, chosen: list[dict]) -> None:
         self._chosen = [
-            {"start": round(_start(r), 2), "reference": r.get("screenshot_url") or r.get("screenshot_path")}
+            {
+                "start": round(_start(r), 2),
+                "shot": round(_shot_time(r), 2),
+                "reference": r.get("screenshot_url") or r.get("screenshot_path"),
+            }
             for r in chosen
         ]
 
     @_never_raises
     def record_selection_ranks(self, ranked: list[dict]) -> None:
         self._selection_rank_starts = [round(_start(r), 2) for r in ranked]
+        self._selection_rank_shots = [round(_shot_time(r), 2) for r in ranked]
 
     def log_dict(self) -> dict:
         logged = {

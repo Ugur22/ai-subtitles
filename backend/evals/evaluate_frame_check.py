@@ -58,13 +58,20 @@ FRAME_PROMPT_SYSTEM = (
     "whether the thing described is visible in this frame. One clear instance is enough, even if "
     "the request uses a plural. Do not identify real people. Answer with one word: yes or no."
 )
+STRICT_PROMPT_SYSTEM = (
+    "You check one frame of a private, user-owned video against a viewer's request. Answer "
+    "with one word: yes if everything the request asks to see is visible in this frame, no "
+    "if any part of it is missing. Judge only what is visible; do not identify real people."
+)
 
 
-def frame_prompt(question: str) -> str:
+def strict_prompt(question: str) -> str:
     return (
-        f'The viewer is looking for: "{question.strip()[:300]}"\n'
-        "Is it visible in this frame? Answer yes or no."
+        f'The viewer asked: "{question.strip()[:300]}"\n'
+        "Does this frame show what the viewer asks to see? Answer yes or no."
     )
+
+
 ABORT_AFTER_CASES = 2
 
 
@@ -86,9 +93,9 @@ def score_run(case: Dict[str, Any], vis: Dict[str, Any], top_k: int, tolerance: 
     chosen = getattr(diag, "_chosen", None)
     if chosen is None:
         chosen = vis.get("visual_sources") or []
-    starts = [float(c.get("start") or 0.0) for c in chosen][:top_k]
+    starts = [float(c.get("shot", c.get("start")) or 0.0) for c in chosen][:top_k]
     check = dict(getattr(diag, "frame_check", None) or {})
-    ranked = list(getattr(diag, "_selection_rank_starts", None) or [])
+    ranked = list(getattr(diag, "_selection_rank_shots", None) or [])
     calls = list(getattr(diag, "_frame_check_calls", None) or [])
     hits = frame_hits(starts, windows, tolerance) if windows else None
     return {
@@ -280,12 +287,14 @@ def select_cases(cases: List[Dict[str, Any]], only: Optional[List[str]]) -> List
 
 
 def use_check_prompt(variant: str) -> None:
-    if variant == "frame":
-        import llm_providers
-        from services.chat import frame_check
+    import llm_providers
+    from services.chat import frame_check
 
+    if variant == "frame":
         llm_providers.FRAME_CHECK_SYSTEM_PROMPT = FRAME_PROMPT_SYSTEM
-        frame_check.check_prompt = frame_prompt
+    elif variant == "strict":
+        llm_providers.FRAME_CHECK_SYSTEM_PROMPT = STRICT_PROMPT_SYSTEM
+        frame_check.check_prompt = strict_prompt
 
 
 def print_calls(report: Dict[str, Any]) -> None:
@@ -347,8 +356,9 @@ def main() -> int:
     parser.add_argument("--check-timeout", type=float, default=DEFAULT_CHECK_TIMEOUT_SECONDS,
                         help="Seconds the frame check may take per case (production: CHAT_FRAME_CHECK_TIMEOUT_SECONDS)")
     parser.add_argument("--only", nargs="*", help="Run only these case codes (the first word of the name), e.g. P2 R1")
-    parser.add_argument("--check-prompt", choices=["current", "frame"], default="current",
-                        help="'frame': an eval-only wording that ignores 'when'/'show me' and accepts one instance")
+    parser.add_argument("--check-prompt", choices=["current", "strict", "frame"], default="current",
+                        help="current: production's wording; strict: the earlier wording (everything must be "
+                             "visible, question verbatim); frame: lenient (one instance, named parts not required)")
     parser.add_argument("--debug", action="store_true",
                         help="Print every check: frame, image sizes, exact prompt and raw reply (also in --out)")
     parser.add_argument("--out", help="Write the full report to this JSON file")

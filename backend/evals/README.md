@@ -79,6 +79,8 @@ It ends with a PASS/FAIL line per rule of the pass bar: `--must-improve` cases (
 
 Frames are scored as selected, before signing, so user ADC works. A free preflight (the first case with the check off, plus one screenshot download) runs before any paid call; `--check-timeout` (default 30 s) gives the check more time than production's 6 s, and the report shows download and vision-call time apart. The run stops with exit 3 when most checks return no answer. Cost shows as n/a when the provider reported no token usage; the report lists the usage fields it saw.
 
+Frames are scored by the screenshot's own time (from its file name), not the segment start: a segment's screenshot can come from later in the segment. `--only P2 R1` reruns chosen cases; `--debug` prints every check's frame, image sizes, exact prompt and raw reply (always in `--out`); `--check-prompt current|strict|frame` compares production's wording with the earlier strict one and a lenient one on the same frames.
+
 It is **not read-only**: the checked runs spend the case owner's saved caption key (at most 4 vision calls per case), write rows to `chat_vision_usage` (counted in the owner's 300 per 24 hours) and may store neutral captions. It needs migration 031 and both opt-in flags:
 
 ```bash

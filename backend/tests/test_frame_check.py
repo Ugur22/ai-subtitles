@@ -378,3 +378,13 @@ def test_every_check_records_its_frame_prompt_and_raw_reply(world):
     assert all(c["system"] == llm_providers.FRAME_CHECK_SYSTEM_PROMPT for c in checks)
     assert all(c["reference"] == f"{ALICE}/{c['image_id']}.jpg" for c in checks)
     assert "calls" not in outcome.summary()
+
+
+def test_the_production_wording_ignores_when_accepts_one_instance_and_needs_every_named_thing():
+    system = llm_providers.FRAME_CHECK_SYSTEM_PROMPT
+    assert '"when"' in system and "One clear instance is enough" in system
+    assert "everything the request names must be visible" in system
+    assert "if any part of it is missing" not in system
+    assert frame_check.check_prompt("When does someone hold a pistol?") == (
+        'The viewer is looking for: "When does someone hold a pistol?"\nIs it visible in this frame? Answer yes or no.'
+    )

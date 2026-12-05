@@ -183,18 +183,35 @@ def test_only_selects_cases_by_code():
     assert ev.select_cases(cases, None) == cases
 
 
-def test_the_frame_prompt_variant_replaces_the_wording_for_the_eval_only(monkeypatch):
+def test_three_wordings_can_be_compared_on_the_same_frames(monkeypatch):
     import llm_providers
 
     monkeypatch.setattr(llm_providers, "FRAME_CHECK_SYSTEM_PROMPT", llm_providers.FRAME_CHECK_SYSTEM_PROMPT)
     monkeypatch.setattr(frame_check, "check_prompt", frame_check.check_prompt)
+    production = llm_providers.FRAME_CHECK_SYSTEM_PROMPT
+
     ev.use_check_prompt("current")
-    assert "everything the request asks to see" in llm_providers.FRAME_CHECK_SYSTEM_PROMPT
+    assert llm_providers.FRAME_CHECK_SYSTEM_PROMPT == production
     ev.use_check_prompt("frame")
     assert llm_providers.FRAME_CHECK_SYSTEM_PROMPT == ev.FRAME_PROMPT_SYSTEM
-    assert frame_check.check_prompt("When does someone hold a pistol?").startswith(
-        'The viewer is looking for: "When does someone hold a pistol?"'
-    )
+    assert frame_check.check_prompt("q").startswith('The viewer is looking for: "q"')
+    ev.use_check_prompt("strict")
+    assert llm_providers.FRAME_CHECK_SYSTEM_PROMPT == ev.STRICT_PROMPT_SYSTEM
+    assert frame_check.check_prompt("q").startswith('The viewer asked: "q"')
+
+
+def test_hits_count_the_screenshot_sent_not_the_segment_start():
+    from services.chat.visual_diagnostics import VisualDiagnostics
+
+    diag = VisualDiagnostics()
+    diag.record_chosen([{"metadata": {"start": 1995.8}, "screenshot_url": "screens/u/v/2003.21.jpg"}])
+    diag.record_selection_ranks([{"metadata": {"start": 1995.8}, "screenshot_url": "screens/u/v/2003.21.jpg"}] * 6)
+    case = _case("R1 pistol", "visual_action", [[2000.0, 2010.0]], "q")
+    scored = ev.score_run(case, {"visual_sources": [], "visual_diagnostics": diag}, 6, 0.0)
+    assert (scored["starts"], scored["hits"]) == ([2003.2], 1)
+    assert scored["correct_at_ranks_5_10"] == 2
+    early = _case("R1 pistol", "visual_action", [[1990.0, 1999.0]], "q")
+    assert ev.score_run(early, {"visual_sources": [], "visual_diagnostics": diag}, 6, 0.0)["hits"] == 0
 
 
 def test_per_frame_check_records_reach_the_report():

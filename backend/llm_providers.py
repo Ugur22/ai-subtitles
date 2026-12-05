@@ -1573,9 +1573,11 @@ async def vision_reply(
 
 
 FRAME_CHECK_SYSTEM_PROMPT = (
-    "You check one frame of a private, user-owned video against a viewer's request. Answer "
-    "with one word: yes if everything the request asks to see is visible in this frame, no "
-    "if any part of it is missing. Judge only what is visible; do not identify real people."
+    "You look at one still frame from a video and say whether it shows what a viewer is looking "
+    "for. Ignore words about time or order such as \"when\", \"show me\" or \"find\". One clear "
+    "instance is enough even if the request uses a plural, but everything the request names must "
+    "be visible in this frame: for \"a man with a dog\", both a man and a dog. Do not identify "
+    "real people. Answer with one word: yes or no."
 )
 
 
