@@ -1,10 +1,3 @@
-"""Screenshot URLs are re-signed in parallel, saved on the owner's read, and the
-daily refresh cron finishes within its deadline.
-
-Runs through the real app (main.app) with the FakeSupabase world from
-tests/invariants/test_ownership.py and a fake signer: no GCS or IAM calls.
-"""
-
 import copy
 import importlib.util
 import threading
@@ -16,7 +9,7 @@ from urllib.parse import urlencode
 import pytest
 
 from config import settings
-from services.gcs_service import GCSService, SCREENSHOT_SIGN_CONCURRENCY
+from services.gcs_service import GCSService, SCREENSHOT_SIGN_CONCURRENCY, SCREENSHOT_URL_REFRESH_MARGIN
 
 _spec = importlib.util.spec_from_file_location(
     "ownership_invariants_for_screenshot_url_save",
@@ -32,10 +25,10 @@ BUCKET = "test-bucket"
 ADMIN = {"X-Internal-Key": inv.INTERNAL_KEY}
 
 
-def gurl(path, issued, expires=604800):
+def gurl(path, issued):
     return f"https://storage.googleapis.com/{BUCKET}/{path}?" + urlencode({
         "X-Goog-Date": issued.strftime("%Y%m%dT%H%M%SZ"),
-        "X-Goog-Expires": str(expires),
+        "X-Goog-Expires": "604800",
         "X-Goog-Signature": "sig",
     })
 
@@ -53,7 +46,7 @@ def fresh(path):
 
 
 def is_fresh(url):
-    return GCSService.screenshot_path_needing_refresh(url, now() + timedelta(days=2)) is None
+    return GCSService.screenshot_path_needing_refresh(url, now() + SCREENSHOT_URL_REFRESH_MARGIN) is None
 
 
 class Signer:
@@ -94,7 +87,6 @@ def gcs_world(world, signer, monkeypatch):
     for row in world.db.tables["jobs"]:
         row["completed_at"] = stamp if row["status"] == "completed" else None
     world.db.tables.setdefault("image_embeddings", [])
-    # Like Postgres, a read returns a copy: changing it must not change the stored row.
     real_table = world.db.table
 
     def copying_table(name):
@@ -136,10 +128,6 @@ def a_paths(n, video="hash-a"):
     return [f"screenshots/user-a/{video}/{i}.00.jpg" for i in range(n)]
 
 
-# ---------------------------------------------------------------------------
-# Save on read
-# ---------------------------------------------------------------------------
-
 def test_owner_open_signs_expiring_urls_once_and_saves_them(app, gcs_world, signer):
     paths = a_paths(3)
     set_segments(gcs_world, "job-a", [expiring(p) for p in paths] + [fresh("screenshots/user-a/hash-a/9.jpg")])
@@ -171,7 +159,6 @@ def test_open_with_fresh_urls_signs_and_writes_nothing(app, gcs_world, signer):
 
 
 def test_share_token_reader_gets_fresh_urls_but_writes_nothing(app, gcs_world, signer):
-    """Share tokens are read-only: B's read of A's job re-signs for the response only."""
     set_segments(gcs_world, "job-a", [expiring(p) for p in a_paths(2)])
     stored = segment_urls(job_row(gcs_world, "job-a")["result_json"])
 
@@ -201,22 +188,17 @@ def test_read_refresh_stops_at_its_deadline_and_saves_what_it_signed(app, gcs_wo
     assert stored == returned, "what was signed before the deadline is saved; the rest waits"
 
 
-# ---------------------------------------------------------------------------
-# The merge-save helper
-# ---------------------------------------------------------------------------
-
 def test_save_replaces_only_urls_still_unchanged_and_keeps_concurrent_edits(gcs_world):
-    from routers.jobs import save_screenshot_url_changes
+    from routers.jobs import merge_resigned_screenshot_urls
 
     old = [expiring(p) for p in a_paths(2)]
     set_segments(gcs_world, "job-a", old)
     changes = {u: fresh(p) for u, p in zip(old, a_paths(2))}
-    # A concurrent writer renamed a speaker and regenerated the second screenshot.
     stored = job_row(gcs_world, "job-a")["result_json"]["transcription"]["segments"]
     stored[0]["speaker"] = "Renamed"
     stored[1]["screenshot_url"] = "https://storage.googleapis.com/test-bucket/regenerated.jpg"
 
-    assert save_screenshot_url_changes(gcs_world.db, "job-a", "user-a", changes) is True
+    assert merge_resigned_screenshot_urls(gcs_world.db, "job-a", "user-a", changes) is True
 
     segments = job_row(gcs_world, "job-a")["result_json"]["transcription"]["segments"]
     assert segments[0]["speaker"] == "Renamed"
@@ -230,18 +212,14 @@ def test_save_replaces_only_urls_still_unchanged_and_keeps_concurrent_edits(gcs_
     pytest.param("job-orphan", "user-a", id="ownerless-claimed-by-a"),
 ])
 def test_save_never_writes_a_job_the_owner_id_does_not_own(gcs_world, job_id, owner):
-    from routers.jobs import save_screenshot_url_changes
+    from routers.jobs import merge_resigned_screenshot_urls
 
     old = expiring(a_paths(1)[0])
     set_segments(gcs_world, job_id, [old])
 
-    assert save_screenshot_url_changes(gcs_world.db, job_id, owner, {old: fresh("x.jpg")}) is False
+    assert merge_resigned_screenshot_urls(gcs_world.db, job_id, owner, {old: fresh("x.jpg")}) is False
     assert gcs_world.db.writes == []
 
-
-# ---------------------------------------------------------------------------
-# Parallel signing
-# ---------------------------------------------------------------------------
 
 def test_signing_runs_concurrently_but_at_most_the_limit_at_a_time(signer):
     signer.delay = 0.05
@@ -274,10 +252,6 @@ def test_signing_failures_are_counted_and_keep_the_old_url(monkeypatch, signer):
     assert segments[0]["screenshot_url"] == old
 
 
-# ---------------------------------------------------------------------------
-# list_jobs stays refresh-free
-# ---------------------------------------------------------------------------
-
 def test_list_jobs_makes_no_signing_calls(app, gcs_world, signer):
     set_segments(gcs_world, "job-a", [expiring(p) for p in a_paths(3)])
 
@@ -287,10 +261,6 @@ def test_list_jobs_makes_no_signing_calls(app, gcs_world, signer):
     assert signer.calls == []
     assert gcs_world.db.writes == []
 
-
-# ---------------------------------------------------------------------------
-# The refresh cron
-# ---------------------------------------------------------------------------
 
 def run_cron(app):
     response = inv.call(app, "POST", "/api/jobs/refresh-screenshot-urls", headers=ADMIN)
@@ -377,7 +347,7 @@ def test_cron_reaches_a_newer_job_past_a_full_page_of_older_ones(app, gcs_world,
             row["completed_at"] = older
     completed = [r for r in gcs_world.db.tables["jobs"] if r["completed_at"] and r["user_id"]]
     assert len(completed) > 2, "the older jobs must fill more than one page"
-    new_paths = [f"screenshots/user-a/hash-new/{i}.jpg" for i in range(2)]
+    new_paths = a_paths(2, video="hash-new")
     gcs_world.db.tables["jobs"].append({
         **inv._job("job-new", "user-a", "hash-new", "completed", "A-SECRET", "tok-share-new",
                    "new.mp4", "processed/user-a/new.mp4"),

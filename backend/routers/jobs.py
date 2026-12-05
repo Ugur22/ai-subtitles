@@ -42,22 +42,14 @@ async def _run_in_executor(func: Callable, *args, **kwargs) -> Any:
 
 router = APIRouter(prefix="/api/jobs", tags=["Jobs"])
 
-# Time the job read path may spend re-signing screenshot URLs; what is left is
-# signed on the next open or by the daily refresh cron.
 READ_REFRESH_SECONDS = 15.0
-# The refresh cron stops before Cloud Scheduler's 300 s attempt deadline.
-CRON_REFRESH_SECONDS = 240.0
+SCHEDULER_ATTEMPT_DEADLINE_SECONDS = 300.0
+CRON_REFRESH_SECONDS = SCHEDULER_ATTEMPT_DEADLINE_SECONDS - 60.0
 
 
-def save_screenshot_url_changes(client, job_id: str, owner_id: str, changes: dict) -> bool:
-    """Write re-signed screenshot URLs into the owner's stored result_json.
+def merge_resigned_screenshot_urls(client, job_id: str, owner_id: str, changes: dict) -> bool:
+    from services.gcs_service import apply_screenshot_url_changes
 
-    Re-reads the row just before writing and replaces only segment
-    ``screenshot_url`` values that still equal an old URL in ``changes``, so a
-    concurrent edit (a speaker rename, regenerated screenshots) is not
-    overwritten by an older copy. Both queries are scoped by job id and owner.
-    Returns True when a row was written.
-    """
     if not owner_id or not changes:
         return False
     resp = (
@@ -73,12 +65,7 @@ def save_screenshot_url_changes(client, job_id: str, owner_id: str, changes: dic
     if not isinstance(result_json, dict):
         return False
     segments = (result_json.get("transcription") or {}).get("segments") or []
-    replaced = 0
-    for seg in segments:
-        if isinstance(seg, dict) and seg.get("screenshot_url") in changes:
-            seg["screenshot_url"] = changes[seg["screenshot_url"]]
-            replaced += 1
-    if not replaced:
+    if not apply_screenshot_url_changes(segments, changes):
         return False
     (
         client.table("jobs")
@@ -511,17 +498,11 @@ async def get_job_status(
     try:
         result_json = job.get('result_json')
 
-        # Re-sign per-segment screenshot URLs that expire within two days before
-        # responding, in parallel and within READ_REFRESH_SECONDS, and save them
-        # so the next open signs nothing. V4 IAM URLs cap at 7 days; the daily
-        # refresh-screenshot-urls cron keeps stored URLs fresh, this is the
-        # self-heal on the user-visible read path. Only the owner's read saves:
-        # share tokens stay read-only, and the cron covers shared viewers.
         # Not added to list_jobs — that path's bulk refresh caused 504s.
         if result_json and settings.ENABLE_GCS_UPLOADS:
             try:
                 from services.gcs_service import maybe_refresh_segment_urls
-                changes = await _run_in_executor(
+                changes = await asyncio.to_thread(
                     maybe_refresh_segment_urls,
                     result_json,
                     deadline=time.monotonic() + READ_REFRESH_SECONDS,
@@ -530,7 +511,7 @@ async def get_job_status(
                 if changes and owner_id and owner_id == user_id:
                     from services.supabase_service import supabase
                     await _run_in_executor(
-                        save_screenshot_url_changes, supabase(), job_id, owner_id, changes
+                        merge_resigned_screenshot_urls, supabase(), job_id, owner_id, changes
                     )
             except Exception as e:
                 logger.warning(
@@ -1051,17 +1032,12 @@ async def refresh_screenshot_urls(request: Request):
             cutoff_days=cutoff_days,
         )
 
-    from services.gcs_service import gcs_service, SCREENSHOT_URL_REFRESH_MARGIN
+    from services.gcs_service import gcs_service, stale_segment_paths, SCREENSHOT_URL_REFRESH_MARGIN
     from services.supabase_service import supabase
 
     cutoff = (datetime.now(timezone.utc) - timedelta(days=cutoff_days)).isoformat()
     batch_size = settings.URL_REFRESH_BATCH_SIZE
 
-    # Stop well before Cloud Scheduler's 300s attempt-deadline so the run always
-    # returns a clean summary instead of being killed mid-flight. Jobs whose URLs
-    # are all fresh cost no signing and no write, so a run that stops early
-    # leaves its refreshed jobs fresh for days and the next run passes over them
-    # quickly to the remainder.
     deadline = time.monotonic() + CRON_REFRESH_SECONDS
 
     client = supabase()
@@ -1075,7 +1051,6 @@ async def refresh_screenshot_urls(request: Request):
         return time.monotonic() >= deadline
 
     async def refresh_job(job_id: str) -> None:
-        """Refresh one job's segment URLs and its image_embeddings rows."""
         nonlocal refreshed_jobs, refreshed_image_rows, skipped, failed, stopped_early
         job_resp = await _run_in_executor(
             lambda: client.table("jobs")
@@ -1094,12 +1069,7 @@ async def refresh_screenshot_urls(request: Request):
         refresh_before = datetime.now(timezone.utc) + SCREENSHOT_URL_REFRESH_MARGIN
 
         segments = (result_json.get("transcription") or {}).get("segments") or []
-        segment_paths = {}
-        for seg in segments:
-            url = seg.get("screenshot_url") if isinstance(seg, dict) else None
-            path = gcs_service.screenshot_path_needing_refresh(url, refresh_before)
-            if path:
-                segment_paths[url] = path
+        segment_paths = stale_segment_paths(segments, refresh_before)
 
         image_paths = {}
         if video_hash:
@@ -1119,7 +1089,6 @@ async def refresh_screenshot_urls(request: Request):
             skipped += 1
             return
 
-        # One sign per distinct frame: segments and image rows share paths.
         batch = await _run_in_executor(
             gcs_service.sign_screenshot_paths,
             list(segment_paths.values()) + list(image_paths.values()),
@@ -1130,7 +1099,7 @@ async def refresh_screenshot_urls(request: Request):
 
         changes = {old: batch.signed[p] for old, p in segment_paths.items() if p in batch.signed}
         if changes and not out_of_time():
-            if await _run_in_executor(save_screenshot_url_changes, client, job_id, owner_id, changes):
+            if await _run_in_executor(merge_resigned_screenshot_urls, client, job_id, owner_id, changes):
                 refreshed_jobs += 1
         elif changes:
             stopped_early = True
@@ -1151,11 +1120,9 @@ async def refresh_screenshot_urls(request: Request):
             )
             refreshed_image_rows += 1
 
-    # Page through every job in the window (ids first; result_json per job) so
-    # newer jobs are reached however many older ones there are.
     offset = 0
     try:
-        while not stopped_early:
+        while True:
             if out_of_time():
                 stopped_early = True
                 break

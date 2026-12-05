@@ -1,14 +1,3 @@
-"""Opening a job re-signs expiring screenshot URLs, and only the owner's open saves them.
-
-GET /api/jobs/{id} saves re-signed screenshot URLs into the stored result_json so
-the next open signs nothing. Share tokens stay read-only: a token holder gets the
-re-signed URLs in the response, and nothing of the owner's is written. The control
-shows the owner's own open does write, so the first test is not passing vacuously.
-
-The fakes and fixtures come from tests/invariants/test_ownership.py, loaded under
-its own module name like test_access_boundaries.py does. This file is add-only.
-"""
-
 import copy
 import importlib.util
 from datetime import datetime, timedelta, timezone
@@ -54,7 +43,6 @@ def expiring_job_a(world, monkeypatch):
     monkeypatch.setattr(settings, "GCS_BUCKET_NAME", BUCKET)
     monkeypatch.setattr(settings, "ENABLE_GCS_UPLOADS", True)
 
-    # Like Postgres, a read returns a copy of the stored row.
     real_table = world.db.table
 
     def copying_table(name):

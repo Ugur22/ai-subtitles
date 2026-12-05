@@ -9,6 +9,7 @@ import os
 import re
 import tempfile
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple, Dict
 from urllib.parse import parse_qs, urlsplit
@@ -26,23 +27,38 @@ GCS_SCREENSHOT_WORKERS = 16
 # requests' default pool of 10 discards the extra connections ("Connection pool is full")
 # and reopens TLS each time.
 GCS_HTTP_POOL_SIZE = 2 * GCS_SCREENSHOT_WORKERS
-# At most this many screenshot URLs are signed at once by sign_screenshot_paths.
 SCREENSHOT_SIGN_CONCURRENCY = 8
-# Signed URLs with more than this left are reused as they are.
 SCREENSHOT_URL_REFRESH_MARGIN = timedelta(days=2)
-# Workers of the shared sign executor. Larger than the batch concurrency so a few
-# abandoned hung calls, or two batches at once, don't leave signs waiting in the
-# queue: the per-attempt timeout also counts the time spent queued.
 GCS_SIGN_EXECUTOR_WORKERS = 2 * SCREENSHOT_SIGN_CONCURRENCY
 
+MonotonicDeadline = float
+OldToNewUrl = Dict[str, str]
 
+
+@dataclass
 class SignBatch:
-    """Result of GCSService.sign_screenshot_paths."""
+    signed: Dict[str, str] = field(default_factory=dict)
+    failed: int = 0
+    stopped: bool = False
 
-    def __init__(self):
-        self.signed: Dict[str, str] = {}
-        self.failed = 0
-        self.stopped = False
+
+def stale_segment_paths(segments: list, refresh_before: datetime) -> Dict[str, str]:
+    stale = {}
+    for seg in segments:
+        url = seg.get('screenshot_url') if isinstance(seg, dict) else None
+        path = GCSService.screenshot_path_needing_refresh(url, refresh_before)
+        if path:
+            stale[url] = path
+    return stale
+
+
+def apply_screenshot_url_changes(segments: list, changes: OldToNewUrl) -> int:
+    replaced = 0
+    for seg in segments:
+        if isinstance(seg, dict) and seg.get('screenshot_url') in changes:
+            seg['screenshot_url'] = changes[seg['screenshot_url']]
+            replaced += 1
+    return replaced
 
 
 class GCSService:
@@ -402,7 +418,7 @@ class GCSService:
         expiry_seconds: Optional[int] = None,
         attempts: int = 3,
         per_attempt_timeout: float = 20.0,
-        deadline: Optional[float] = None,
+        deadline: Optional[MonotonicDeadline] = None,
     ) -> str:
         """Signed URL with bounded per-attempt timeout and fast retries.
 
@@ -410,9 +426,6 @@ class GCSService:
         iamcredentials.googleapis.com retries quickly instead of stalling for the
         library's full ~120s budget. Intended for batch callers (the URL-refresh
         cron) that re-sign many URLs under Cloud Scheduler's 300s deadline.
-
-        ``deadline`` is a ``time.monotonic()`` value: no attempt starts after it,
-        and each attempt waits at most until it.
         """
         last_err: Optional[Exception] = None
         for attempt in range(1, attempts + 1):
@@ -591,13 +604,14 @@ class GCSService:
             return None
 
     @classmethod
-    def screenshot_path_needing_refresh(cls, url, refresh_before: datetime) -> Optional[str]:
-        """The GCS path of a signed screenshot URL that expires before ``refresh_before``.
+    def _refresh_signing_token_once(cls) -> None:
+        try:
+            cls._get_credentials()
+        except Exception as e:
+            logger.warning("[GCS] credential refresh before signing failed: %s", type(e).__name__)
 
-        Returns None for URLs that aren't GCS URLs and for valid links that stay
-        valid past ``refresh_before``. A GCS URL whose expiry can't be read is
-        treated as expiring.
-        """
+    @classmethod
+    def screenshot_path_needing_refresh(cls, url, refresh_before: datetime) -> Optional[str]:
         if not isinstance(url, str) or not url.startswith('https://storage.googleapis.com'):
             return None
         gcs_path = cls.extract_gcs_path_from_signed_url(url)
@@ -607,33 +621,21 @@ class GCSService:
             query = parse_qs(urlsplit(url).query)
             issued = datetime.strptime(query['X-Goog-Date'][0], '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc)
             expires = issued + timedelta(seconds=min(int(query['X-Goog-Expires'][0]), 604800))
-            if expires > refresh_before:
-                return None
         except (KeyError, ValueError, OverflowError):
-            pass
-        return gcs_path
+            return gcs_path
+        return gcs_path if expires <= refresh_before else None
 
     @classmethod
     def sign_screenshot_paths(
         cls,
         paths,
-        deadline: Optional[float] = None,
+        deadline: Optional[MonotonicDeadline] = None,
     ) -> "SignBatch":
-        """Sign screenshot paths, at most SCREENSHOT_SIGN_CONCURRENCY at a time.
-
-        Each distinct path is signed once. ``deadline`` is a ``time.monotonic()``
-        value: signs not started by then are skipped and the batch is marked
-        stopped. Failed paths are counted, never raised.
-        """
         unique = list(dict.fromkeys(p for p in paths if p))
         batch = SignBatch()
         if not unique:
             return batch
-        try:
-            # Refresh the access token once instead of in every worker at the same time.
-            cls._get_credentials()
-        except Exception as e:
-            logger.warning("[GCS] credential refresh before signing failed: %s", type(e).__name__)
+        cls._refresh_signing_token_once()
 
         def sign(path):
             if deadline is not None and time.monotonic() >= deadline:
@@ -667,35 +669,20 @@ class GCSService:
     def refresh_screenshot_urls_in_segments(
         cls,
         segments: list,
-        deadline: Optional[float] = None,
-    ) -> Dict[str, str]:
+        deadline: Optional[MonotonicDeadline] = None,
+    ) -> OldToNewUrl:
         """
-        Refresh screenshot URLs that expire within two days, in place.
+        Refresh screenshot URLs that expire within two days.
 
         The two-day margin lets the daily refresh cron renew links before they
         expire, while reads reuse valid links without making IAM signing calls.
-        URLs are signed in parallel (see sign_screenshot_paths); a URL whose
-        sign failed or didn't start before ``deadline`` is left as it was.
-
-        Returns:
-            The changes as {old_url: new_url}; empty when nothing changed.
         """
-        refresh_before = datetime.now(timezone.utc) + SCREENSHOT_URL_REFRESH_MARGIN
-        stale = {}
-        for seg in segments:
-            if not isinstance(seg, dict):
-                continue
-            url = seg.get('screenshot_url')
-            path = cls.screenshot_path_needing_refresh(url, refresh_before)
-            if path:
-                stale[url] = path
+        stale = stale_segment_paths(segments, datetime.now(timezone.utc) + SCREENSHOT_URL_REFRESH_MARGIN)
         if not stale:
             return {}
         batch = cls.sign_screenshot_paths(stale.values(), deadline=deadline)
         changes = {old: batch.signed[path] for old, path in stale.items() if path in batch.signed}
-        for seg in segments:
-            if isinstance(seg, dict) and seg.get('screenshot_url') in changes:
-                seg['screenshot_url'] = changes[seg['screenshot_url']]
+        apply_screenshot_url_changes(segments, changes)
         return changes
 
     @classmethod
@@ -802,16 +789,14 @@ gcs_service = GCSService
 
 def maybe_refresh_segment_urls(
     result_json: Optional[dict],
-    deadline: Optional[float] = None,
-) -> Dict[str, str]:
+    deadline: Optional[MonotonicDeadline] = None,
+) -> OldToNewUrl:
     """Refresh GCS screenshot URLs in result_json.transcription.segments, in place.
 
     IAM-signed URLs cap at 7 days, so any cached URL older than that 403s. Call this
     on endpoints returning segments to repair expired or soon-expiring links;
     links with more than two days remaining are reused without signing.
     No-ops when GCS is disabled or there are no segments.
-
-    Returns the changes as {old_url: new_url}; empty when nothing changed.
     """
     if not result_json or not settings.ENABLE_GCS_UPLOADS:
         return {}
