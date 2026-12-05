@@ -94,12 +94,17 @@ async def _release(user_id: str, video_hash: str, rows: list[dict]) -> None:
     from services.image_embedding_service import ImageEmbeddingService
     from services.supabase_service import supabase
 
+    try:
+        client = supabase()
+    except Exception as error:
+        print(f"[frame-check] Release skipped: {type(error).__name__}")
+        return
     by_claim: dict = {}
     for row in rows:
         by_claim.setdefault(row.get("frame_claimed_at"), []).append(str(row["image_id"]))
     for claimed_at, ids in by_claim.items():
         await ImageEmbeddingService._release_caption_claims(
-            supabase(), user_id, video_hash, ids, claimed_at, rpc="release_chat_caption_frames"
+            client, user_id, video_hash, ids, claimed_at, rpc="release_chat_caption_frames"
         )
 
 

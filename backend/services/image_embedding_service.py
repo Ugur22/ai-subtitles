@@ -1302,7 +1302,7 @@ class ImageEmbeddingService:
             )
         except Exception as error:
             # The 10-minute lease still frees them; they only lose one of their attempts.
-            print(f"[ImageEmbedding] Releasing {len(image_ids)} untried caption claims failed: {error}")
+            print(f"[ImageEmbedding] Releasing {len(image_ids)} untried caption claims failed: {type(error).__name__}")
 
     def search_images_by_caption(
         self, video_hash: str, query: str, user_id: str, n_results: int = 6

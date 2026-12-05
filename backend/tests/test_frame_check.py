@@ -292,3 +292,27 @@ def test_before_migration_031_the_ingest_count_counts_every_caption_instead_of_n
 
     client = SimpleNamespace(table=lambda _name: Query())
     assert ImageEmbeddingService._count_captioned_frames(client, ALICE, HASH, "m") == 250
+
+
+def test_other_count_errors_are_not_mistaken_for_a_missing_migration():
+    from services.image_embedding_service import ImageEmbeddingService
+
+    class Query:
+        def select(self, *_a, **_kw):
+            return self
+
+        def eq(self, *_a):
+            return self
+
+        def neq(self, *_a):
+            return self
+
+        def limit(self, _n):
+            return self
+
+        def execute(self):
+            raise TimeoutError("read timed out")
+
+    client = SimpleNamespace(table=lambda _name: Query())
+    with pytest.raises(TimeoutError):
+        ImageEmbeddingService._count_captioned_frames(client, ALICE, HASH, "m")
