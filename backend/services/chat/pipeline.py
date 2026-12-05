@@ -100,6 +100,9 @@ class Retrieved:
     # True when frames from visual_ranges are already in image_paths.
     scene_frames_attached: bool = False
     visual_evidence: Optional[str] = None
+    # Search frames the frame check answered "yes" for: kept first when the planner's
+    # read_visuals replaces the screenshots.
+    confirmed_frames: list = field(default_factory=list)
 
     @property
     def next_turn_ranges(self) -> list:
@@ -320,6 +323,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
         followup_ranges=followup_ranges,
         scene_frames_attached=bool(served_ranges),
         visual_evidence=visual_evidence,
+        confirmed_frames=[r for r in image_results if r.get("frame_check") == "yes"],
     )
     if not retrieved.all_sources and not has_user_images:
         response = _no_results(ctx)

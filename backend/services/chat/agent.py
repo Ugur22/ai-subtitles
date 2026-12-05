@@ -11,7 +11,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple, Union
 from models.chat import MAX_VISUAL_RANGE_SECONDS
 from services import feature_flags
 from services.chat.segments import _format_segment_time, _segment_bounds, _segment_text
-from services.chat.query import merge_visual_ranges
+from services.chat.query import _active_visual_ranges, _extract_time_range, merge_visual_ranges
 from services.chat.text_retrieval import _retrieve_text_context
 from services.video_summaries import repository
 from services.video_summaries.generator import TREE_VERSION, Tree
@@ -327,12 +327,23 @@ async def _attach_visual_range_frames(ctx, retrieved, visual_ranges: List[Tuple[
     if not visual_ranges or not getattr(ctx, "include_visuals", False):
         return retrieved
     from services.chat.query import _clean_query_for_retrieval
-    from services.chat.visual_retrieval import _format_visual_results, _frames_for_ranges
+    from services.chat.visual_retrieval import (
+        _MIN_FRAME_SPACING_SECONDS, _format_visual_results, _frame_start, _frames_for_ranges,
+    )
 
     video_hash = ctx.chat_request.video_hash
     n_images = getattr(ctx.chat_request, "n_images", None) or 6
     question = _clean_query_for_retrieval(getattr(retrieved, "question", "") or "")
     frames, _ranked = await _frames_for_ranges(video_hash, ctx.user_id, visual_ranges, n_images, question)
+    confirmed = list(getattr(retrieved, "confirmed_frames", None) or [])[:n_images]
+    if confirmed:
+        # Frames the frame check confirmed answer the question; the read range adds the rest.
+        starts = [_frame_start(frame) for frame in confirmed]
+        extra = [
+            frame for frame in frames
+            if all(abs(_frame_start(frame) - start) >= _MIN_FRAME_SPACING_SECONDS for start in starts)
+        ]
+        frames = confirmed + extra[: n_images - len(confirmed)]
     owned_results, image_paths, visual_context, visual_sources = _format_visual_results(frames, video_hash)
     if not owned_results:
         return retrieved
@@ -392,6 +403,40 @@ def _planner_messages(
     return [{"role": "system", "content": PLANNER_PROMPT}, {"role": "user", "content": "\n".join(parts)}]
 
 
+_PREVIOUS_SCENE_ERROR = (
+    "Error: that range is the previous answer's scene and this question is not about it; "
+    "pick a range from the overview."
+)
+
+
+def _previous_scene_ranges(ctx, question: str) -> List[Tuple[float, float]]:
+    """The previous answer's ranges read_visuals may not reopen: empty when the question is a
+    follow-up about that scene or names its own time range."""
+    request = ctx.chat_request
+    prior = getattr(request, "prior_visual_ranges", None) or []
+    history = getattr(request, "conversation_history", None)
+    if not prior or _extract_time_range(question or "") is not None:
+        return []
+    if _active_visual_ranges(question, history, prior):
+        return []
+    return merge_visual_ranges(prior)
+
+
+def _overlaps_any(bounds: Tuple[float, float], ranges: List[Tuple[float, float]]) -> bool:
+    start, end = bounds
+    return any(start < other_end and other_start < end for other_start, other_end in ranges)
+
+
+def _reads_previous_scene(args: Dict[str, Any], previous_scene: List[Tuple[float, float]]) -> bool:
+    if not previous_scene:
+        return False
+    bounds = _time_range(args, required=True)
+    if isinstance(bounds, str):
+        return False
+    start, end = bounds
+    return _overlaps_any((start, min(end, start + READ_MAX_SECONDS)), previous_scene)
+
+
 def _planner(provider):
     if getattr(provider, "reasoning_effort", None):
         provider = copy.copy(provider)
@@ -418,6 +463,7 @@ async def _run_loop(ctx, provider, tree: Tree, overview: str, retrieved, state: 
         active_ranges=retrieved.visual_ranges,
         frames_attached=retrieved.scene_frames_attached,
     )
+    previous_scene = _previous_scene_ranges(ctx, retrieved.question)
     seen: set = set()
     seen_sources = {(round(s["start"], 2), round(s["end"], 2)) for s in retrieved.sources if "start" in s}
     used_chars = 0
@@ -455,6 +501,8 @@ async def _run_loop(ctx, provider, tree: Tree, overview: str, retrieved, state: 
                 label, output = _list_scenes(tree, call.arguments)
             elif call.name == "read_transcript":
                 label, output, sources = _read_transcript(segments, call.arguments)
+            elif call.name == "read_visuals" and _reads_previous_scene(call.arguments, previous_scene):
+                label, output = "Reading visuals", _PREVIOUS_SCENE_ERROR
             elif call.name == "read_visuals":
                 label, output, visual_range = await asyncio.wait_for(
                     _read_visuals(ctx, call.arguments),
