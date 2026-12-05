@@ -13,9 +13,16 @@ by a checked run can't help a later baseline. It reports per case:
   - how many correct frames sit at selection ranks 5-10, which the check never looks at.
 and a PASS/FAIL line per rule of the pass bar.
 
+Frames are scored as selected, before their URLs are signed, so it runs with user ADC too.
+Before any paid call, a preflight checks that the first case's selection isn't empty and that
+one screenshot downloads. The check gets --check-timeout seconds per case (default 30; a
+laptop downloads screenshots slower than Cloud Run), and the report shows download and
+vision-call time apart. It stops with exit 3 when most checks return no answer (checked after
+the first two cases, then at the end), instead of printing a pass bar from failed calls.
+
 NOT read-only: the checked runs spend the case owner's saved key (at most 4 vision calls per
 case), write rows to chat_vision_usage (counted in the owner's 300 per 24 hours) and may store
-neutral captions. Requires migration 031.
+neutral captions on videos with captions on. Requires migration 031.
 
 Usage (run from backend/):
     python evals/evaluate_frame_check.py --allow-remote --spend-key --cases <cases.json> \\
@@ -44,6 +51,12 @@ DEFAULT_TOP_K = 6
 DEFAULT_TOLERANCE_SECONDS = 10.0
 DEFAULT_MUST_IMPROVE = ("P2", "P4")
 DEFAULT_MUST_NOT_WORSEN = ("P1", "S1", "R1")
+DEFAULT_CHECK_TIMEOUT_SECONDS = 30.0
+ABORT_AFTER_CASES = 2
+
+
+class EvalAborted(Exception):
+    pass
 
 
 def case_code(case: Dict[str, Any]) -> str:
@@ -56,8 +69,11 @@ def frame_hits(starts: List[float], windows: List[List[float]], tolerance: float
 
 def score_run(case: Dict[str, Any], vis: Dict[str, Any], top_k: int, tolerance: float) -> Dict[str, Any]:
     windows = case["expected_windows"]
-    starts = [float(s.get("start") or 0.0) for s in vis.get("visual_sources") or []][:top_k]
     diag = vis.get("visual_diagnostics")
+    chosen = getattr(diag, "_chosen", None)
+    if chosen is None:
+        chosen = vis.get("visual_sources") or []
+    starts = [float(c.get("start") or 0.0) for c in chosen][:top_k]
     check = dict(getattr(diag, "frame_check", None) or {})
     ranked = list(getattr(diag, "_selection_rank_starts", None) or [])
     hits = frame_hits(starts, windows, tolerance) if windows else None
@@ -74,7 +90,7 @@ def score_run(case: Dict[str, Any], vis: Dict[str, Any], top_k: int, tolerance: 
 
 
 def cost(check: Dict[str, Any], price_in: Optional[float], price_out: Optional[float]) -> Optional[float]:
-    if price_in is None or price_out is None:
+    if price_in is None or price_out is None or check.get("calls_without_usage"):
         return None
     return (check.get("input_tokens", 0) * price_in + check.get("output_tokens", 0) * price_out) / 1_000_000
 
@@ -147,8 +163,42 @@ def summarize(rows: List[Dict[str, Any]], top_k: int) -> Dict[str, Any]:
         "cost_usd_total": sum(costs) if costs else None,
         "cost_usd_per_question": mean(costs),
         "check_seconds_max": max((r["checked"]["check"].get("elapsed_ms", 0) for r in rows), default=0) / 1000.0,
+        "download_seconds_max": max((r["checked"]["check"].get("download_ms_max", 0) for r in rows), default=0) / 1000.0,
+        "vision_seconds_max": max((r["checked"]["check"].get("vision_ms_max", 0) for r in rows), default=0) / 1000.0,
+        "checks": sum(r["checked"]["check"].get("checks", 0) for r in rows),
+        "failed_checks": sum(r["checked"]["check"].get("failed", 0) for r in rows),
+        "calls_without_usage": sum(r["checked"]["check"].get("calls_without_usage", 0) for r in rows),
+        "usage_keys": sorted({k for r in rows for k in r["checked"]["check"].get("usage_keys", [])}),
         "correct_at_ranks_5_10": sum(r["checked"]["correct_at_ranks_5_10"] or 0 for r in present),
     }
+
+
+def preflight(
+    cases: List[Dict[str, Any]],
+    retrieve: Callable[[Dict[str, Any]], Dict[str, Any]],
+    download: Callable[[str, str, str], bool],
+) -> Optional[str]:
+    from config import settings
+
+    saved = settings.CHAT_FRAME_CHECK_ENABLED
+    try:
+        settings.CHAT_FRAME_CHECK_ENABLED = False
+        case = cases[0]
+        chosen = getattr(retrieve(case).get("visual_diagnostics"), "_chosen", None) or []
+    finally:
+        settings.CHAT_FRAME_CHECK_ENABLED = saved
+    if not chosen:
+        return f"{case['name']}: the selection came back empty with the check off"
+    if not download(str(chosen[0].get("reference") or ""), case["user_id"], case["video_hash"]):
+        return f"{case['name']}: could not download the first selected screenshot"
+    return None
+
+
+def _check_failures(checked: List[Dict[str, Any]]) -> None:
+    checks = sum(c["check"].get("checks", 0) for c in checked)
+    failed = sum(c["check"].get("failed", 0) for c in checked)
+    if checks and failed * 2 > checks:
+        raise EvalAborted(f"{failed} of {checks} vision checks returned no answer")
 
 
 def run(
@@ -160,17 +210,24 @@ def run(
     price_out: Optional[float] = None,
     must_improve=DEFAULT_MUST_IMPROVE,
     must_not_worsen=DEFAULT_MUST_NOT_WORSEN,
+    check_timeout: float = DEFAULT_CHECK_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
     from config import settings
 
-    saved = settings.CHAT_FRAME_CHECK_ENABLED
+    saved = settings.CHAT_FRAME_CHECK_ENABLED, settings.CHAT_FRAME_CHECK_TIMEOUT_SECONDS
     try:
         settings.CHAT_FRAME_CHECK_ENABLED = False
         baseline = [score_run(c, retrieve(c), top_k, tolerance) for c in cases]
         settings.CHAT_FRAME_CHECK_ENABLED = True
-        checked = [score_run(c, retrieve(c), top_k, tolerance) for c in cases]
+        settings.CHAT_FRAME_CHECK_TIMEOUT_SECONDS = check_timeout
+        checked = []
+        for case in cases:
+            checked.append(score_run(case, retrieve(case), top_k, tolerance))
+            if len(checked) == ABORT_AFTER_CASES:
+                _check_failures(checked)
+        _check_failures(checked)
     finally:
-        settings.CHAT_FRAME_CHECK_ENABLED = saved
+        settings.CHAT_FRAME_CHECK_ENABLED, settings.CHAT_FRAME_CHECK_TIMEOUT_SECONDS = saved
     rows = compare(cases, baseline, checked, price_in, price_out)
     return {
         "summary": summarize(rows, top_k),
@@ -185,6 +242,18 @@ def _retrieve_case(case: Dict[str, Any]) -> Dict[str, Any]:
     return asyncio.run(_retrieve(case))
 
 
+def _download(reference: str, user_id: str, video_hash: str) -> bool:
+    from services.chat import frame_check
+
+    try:
+        path = asyncio.run(frame_check._materialize({"frame_url": reference}, user_id, video_hash))
+    except Exception as error:
+        print(f"  download failed: {type(error).__name__}: {error}")
+        return False
+    frame_check._unlink(path)
+    return bool(path)
+
+
 def _fmt(value, digits: int = 2) -> str:
     return "n/a" if value is None else f"{value:.{digits}f}"
 
@@ -197,8 +266,9 @@ def print_report(report: Dict[str, Any]) -> None:
             f"  {r['name'][:32]:<32} hits {base['hits']} -> {full['hits']}  "
             f"not_found={'yes' if full['not_found'] else 'no'}{' (absent)' if r['absent'] else ''}  "
             f"check={check.get('status')}/{check.get('reason') or '-'} yes={check.get('yes', 0)} "
-            f"no={check.get('no', 0)} unclear={check.get('unclear', 0)}  calls={r['calls']} "
-            f"cost=${_fmt(r['cost_usd'], 4)}  ranks5-10={full['correct_at_ranks_5_10']}"
+            f"no={check.get('no', 0)} unclear={check.get('unclear', 0)} failed={check.get('failed', 0)}  "
+            f"calls={r['calls']} cost=${_fmt(r['cost_usd'], 4)}  ranks5-10={full['correct_at_ranks_5_10']}  "
+            f"download={check.get('download_ms_max', 0) / 1000:.1f}s vision={check.get('vision_ms_max', 0) / 1000:.1f}s"
         )
     s = report["summary"]
     print(
@@ -206,7 +276,10 @@ def print_report(report: Dict[str, Any]) -> None:
         f"  absent not found: {s['absent_not_found']}/{s['absent_cases']}  false not-found: {s['false_not_found']}"
         f"\n  vision calls: {s['vision_calls']} (mean {_fmt(s['mean_vision_calls'], 1)})  cost: "
         f"${_fmt(s['cost_usd_total'], 4)} total, ${_fmt(s['cost_usd_per_question'], 4)} per question  "
-        f"slowest check: {s['check_seconds_max']:.1f} s  correct frames at ranks 5-10: {s['correct_at_ranks_5_10']}"
+        f"slowest check: {s['check_seconds_max']:.1f} s (download {s['download_seconds_max']:.1f} s, "
+        f"vision call {s['vision_seconds_max']:.1f} s)  correct frames at ranks 5-10: {s['correct_at_ranks_5_10']}"
+        f"\n  checks: {s['checks']}, no answer: {s['failed_checks']}, answers without token usage: "
+        f"{s['calls_without_usage']}, usage fields seen: {', '.join(s['usage_keys']) or 'none'}"
     )
     for rule in report["pass_bar"]:
         failing = f"  ({', '.join(rule['failing'])})" if rule["failing"] else ""
@@ -222,6 +295,8 @@ def main() -> int:
     parser.add_argument("--price-out", type=float, help="USD per million output tokens of the caption model")
     parser.add_argument("--must-improve", nargs="*", default=list(DEFAULT_MUST_IMPROVE))
     parser.add_argument("--must-not-worsen", nargs="*", default=list(DEFAULT_MUST_NOT_WORSEN))
+    parser.add_argument("--check-timeout", type=float, default=DEFAULT_CHECK_TIMEOUT_SECONDS,
+                        help="Seconds the frame check may take per case (production: CHAT_FRAME_CHECK_TIMEOUT_SECONDS)")
     parser.add_argument("--out", help="Write the full report to this JSON file")
     parser.add_argument("--allow-remote", action="store_true",
                         help="Required: uses the Supabase project named in the environment")
@@ -239,10 +314,19 @@ def main() -> int:
     if problems:
         print("Invalid cases:\n  - " + "\n  - ".join(problems))
         return 1
-    report = run(
-        cases, _retrieve_case, args.top_k, args.tolerance_seconds, args.price_in, args.price_out,
-        args.must_improve, args.must_not_worsen,
-    )
+    problem = preflight(cases, _retrieve_case, _download)
+    if problem:
+        print(f"Preflight failed, no vision calls made: {problem}", file=sys.stderr)
+        return 2
+    print("Preflight passed: the selection survives and a screenshot downloads.")
+    try:
+        report = run(
+            cases, _retrieve_case, args.top_k, args.tolerance_seconds, args.price_in, args.price_out,
+            args.must_improve, args.must_not_worsen, args.check_timeout,
+        )
+    except EvalAborted as error:
+        print(f"Stopped, results not usable: {error}", file=sys.stderr)
+        return 3
     print_report(report)
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")

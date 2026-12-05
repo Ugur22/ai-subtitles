@@ -1510,13 +1510,16 @@ class VisionReply:
     text: Optional[str] = None
     input_tokens: int = 0
     output_tokens: int = 0
+    usage_keys: tuple = ()
 
 
-def _vision_usage(data: Dict[str, Any]) -> tuple[int, int]:
-    usage = data.get("usage") or {}
-    prompt = usage.get("input_tokens", usage.get("prompt_tokens")) or 0
-    completion = usage.get("output_tokens", usage.get("completion_tokens")) or 0
-    return int(prompt), int(completion)
+def _vision_usage(data: Dict[str, Any]) -> tuple[int, int, tuple]:
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        return 0, 0, ()
+    prompt = usage.get("input_tokens") or usage.get("prompt_tokens") or 0
+    completion = usage.get("output_tokens") or usage.get("completion_tokens") or 0
+    return int(prompt), int(completion), tuple(sorted(usage))
 
 
 async def vision_reply(
@@ -1557,8 +1560,8 @@ async def vision_reply(
         text = _openai_text(data) if data else None
     if not data:
         return VisionReply()
-    input_tokens, output_tokens = _vision_usage(data)
-    return VisionReply(text=text, input_tokens=input_tokens, output_tokens=output_tokens)
+    input_tokens, output_tokens, usage_keys = _vision_usage(data)
+    return VisionReply(text=text, input_tokens=input_tokens, output_tokens=output_tokens, usage_keys=usage_keys)
 
 
 FRAME_CHECK_SYSTEM_PROMPT = (

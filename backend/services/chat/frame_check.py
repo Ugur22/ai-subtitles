@@ -10,6 +10,7 @@ from services.chat.visual_diagnostics import _frame_id as frame_id
 UNCHECKED = "unchecked"
 CHECKED = "checked"
 NOT_FOUND = "not_found_in_checked"
+FAILED = "failed"
 
 TURN_CALLS = 4
 _CHECK_MAX_TOKENS = 64
@@ -28,6 +29,10 @@ class FrameCheck:
     captions_claimed: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    calls_without_usage: int = 0
+    usage_keys: set = field(default_factory=set)
+    download_ms_max: float = 0.0
+    vision_ms_max: float = 0.0
     elapsed_ms: float = 0.0
 
     def summary(self) -> dict:
@@ -39,7 +44,12 @@ class FrameCheck:
             "yes": labels["yes"],
             "no": labels["no"],
             "unclear": labels["unclear"],
+            "failed": self.checks - len(self.answers),
             "checks": self.checks,
+            "calls_without_usage": self.calls_without_usage,
+            "usage_keys": sorted(self.usage_keys),
+            "download_ms_max": round(self.download_ms_max, 1),
+            "vision_ms_max": round(self.vision_ms_max, 1),
             "captions_claimed": self.captions_claimed,
             "captions_stored": self.captions_stored,
             "input_tokens": self.input_tokens,
@@ -186,17 +196,24 @@ async def check_frames(
         async def call(row: dict, system: str, text: str, max_tokens: int):
             path = None
             try:
+                step = time.monotonic()
                 path = await _materialize(row, user_id, video_hash)
+                outcome.download_ms_max = max(outcome.download_ms_max, (time.monotonic() - step) * 1000.0)
                 remaining = deadline - time.monotonic()
                 if not path or remaining <= 0.5:
                     return None
                 sent.add(str(row["image_id"]))
+                step = time.monotonic()
                 reply = await vision_reply(
                     provider, provider_name, path, system=system, prompt=text,
                     max_tokens=max_tokens, timeout_seconds=remaining,
                 )
+                outcome.vision_ms_max = max(outcome.vision_ms_max, (time.monotonic() - step) * 1000.0)
                 outcome.input_tokens += reply.input_tokens
                 outcome.output_tokens += reply.output_tokens
+                outcome.usage_keys.update(reply.usage_keys)
+                if reply.text is not None and not reply.input_tokens:
+                    outcome.calls_without_usage += 1
                 return reply.text
             except Exception as error:
                 print(f"[frame-check] Vision call failed: {type(error).__name__}")
@@ -206,7 +223,8 @@ async def check_frames(
 
         async def check(row: dict) -> None:
             text = await call(row, FRAME_CHECK_SYSTEM_PROMPT, prompt, _CHECK_MAX_TOKENS)
-            outcome.answers[str(row["image_id"])] = parse_yes_no(text)
+            if text is not None:
+                outcome.answers[str(row["image_id"])] = parse_yes_no(text)
 
         async def caption(row: dict) -> None:
             from services.image_embedding_service import _looks_like_refusal, image_embedding_service
@@ -229,4 +247,6 @@ async def check_frames(
         if unsent:
             await _release(user_id, video_hash, unsent)
     outcome.checks = len(check_rows)
+    if not outcome.answers:
+        return done(FAILED, "no_answers")
     return done(verdict(outcome.planned, outcome.answers))

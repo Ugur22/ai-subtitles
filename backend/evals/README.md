@@ -77,6 +77,8 @@ The cases use the visual retrieval format above, and all of them must name the s
 
 It ends with a PASS/FAIL line per rule of the pass bar: `--must-improve` cases (default P2 P4, matched by the first word of the case name) gain hits; absent cases are not found; `--must-not-worsen` cases (default P1 S1 R1) lose none; no present case is not found. It exits 1 when a rule fails.
 
+Frames are scored as selected, before signing, so user ADC works. A free preflight (the first case with the check off, plus one screenshot download) runs before any paid call; `--check-timeout` (default 30 s) gives the check more time than production's 6 s, and the report shows download and vision-call time apart. The run stops with exit 3 when most checks return no answer. Cost shows as n/a when the provider reported no token usage; the report lists the usage fields it saw.
+
 It is **not read-only**: the checked runs spend the case owner's saved caption key (at most 4 vision calls per case), write rows to `chat_vision_usage` (counted in the owner's 300 per 24 hours) and may store neutral captions. It needs migration 031 and both opt-in flags:
 
 ```bash

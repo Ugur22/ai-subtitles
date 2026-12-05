@@ -81,9 +81,10 @@ def test_a_failing_check_keeps_todays_selection(monkeypatch, check):
     assert result["visual_diagnostics"].frame_check["status"] == frame_check.UNCHECKED
 
 
-def test_an_unchecked_turn_keeps_todays_selection(monkeypatch, check):
+@pytest.mark.parametrize("status", [frame_check.UNCHECKED, frame_check.FAILED])
+def test_an_unchecked_or_failed_turn_keeps_todays_selection(monkeypatch, check, status):
     answer_with, _ = check
-    answer_with({}, status=frame_check.UNCHECKED)
+    answer_with({}, status=status)
     result = _run_retrieval(monkeypatch, "show me the police car", _pool(), [])
     assert _starts(result) == [10.0, 20.0, 30.0, 40.0, 50.0, 60.0]
 

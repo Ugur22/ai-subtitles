@@ -102,3 +102,60 @@ def test_correct_frames_only_below_rank_4_give_a_false_not_found_the_bar_catches
     assert row["checked"]["not_found"] and row["checked"]["correct_at_ranks_5_10"] == 3
     status = {r["rule"]: r["status"] for r in report["pass_bar"]}
     assert status["no false not-found on present cases"] == "FAIL"
+
+
+def _vis(starts, check=None, chosen=True):
+    from services.chat.visual_diagnostics import VisualDiagnostics
+
+    diag = VisualDiagnostics()
+    diag.frame_check = check or {}
+    if chosen:
+        diag._chosen = [{"start": t, "reference": f"u/{t}.jpg"} for t in starts]
+    return {"visual_sources": [], "visual_diagnostics": diag}
+
+
+def test_frames_are_scored_as_selected_even_when_signing_dropped_them():
+    case = _case("P1 vault", "visual_action", [[0.0, 30.0]], "show me the vault")
+    scored = ev.score_run(case, _vis([10.0, 20.0, 50.0]), top_k=6, tolerance=0.0)
+    assert (scored["starts"], scored["hits"]) == ([10.0, 20.0, 50.0], 2)
+
+
+def test_preflight_spends_nothing_and_catches_an_empty_selection_or_a_failed_download():
+    from config import settings
+
+    calls = []
+
+    def retrieve(case):
+        calls.append(settings.CHAT_FRAME_CHECK_ENABLED)
+        return _vis([10.0] if case["question"] == "ok" else [])
+
+    ok = _case("P1 a", "visual_action", [[0.0, 1.0]], "ok")
+    empty = _case("P1 b", "visual_action", [[0.0, 1.0]], "empty")
+    assert ev.preflight([ok], retrieve, lambda ref, uid, vh: ref == "u/10.0.jpg") is None
+    assert "empty" in ev.preflight([empty], retrieve, lambda *_: True)
+    assert "download" in ev.preflight([ok], retrieve, lambda *_: False)
+    assert calls == [False, False, False]
+
+
+def test_the_run_stops_when_most_checks_return_no_answer_and_restores_settings():
+    import pytest
+    from config import settings
+
+    failing = {"status": "failed", "checks": 4, "failed": 4}
+    cases = [_case(f"P{i} x", "visual_action", [[0.0, 1.0]], "q") for i in range(5)]
+    seen = []
+
+    def retrieve(case):
+        seen.append(settings.CHAT_FRAME_CHECK_TIMEOUT_SECONDS)
+        return _vis([0.5], check=failing if settings.CHAT_FRAME_CHECK_ENABLED else {})
+
+    before = (settings.CHAT_FRAME_CHECK_ENABLED, settings.CHAT_FRAME_CHECK_TIMEOUT_SECONDS)
+    with pytest.raises(ev.EvalAborted, match="8 of 8"):
+        ev.run(cases, retrieve, 6, 0.0, check_timeout=30.0)
+    assert len(seen) == 5 + 2 and seen[-1] == 30.0
+    assert (settings.CHAT_FRAME_CHECK_ENABLED, settings.CHAT_FRAME_CHECK_TIMEOUT_SECONDS) == before
+
+
+def test_cost_is_unknown_when_the_provider_reported_no_usage():
+    assert ev.cost({"input_tokens": 0, "output_tokens": 4, "calls_without_usage": 4}, 0.2, 0.5) is None
+    assert ev.cost({"input_tokens": 1000, "output_tokens": 4, "calls_without_usage": 0}, 0.2, 0.5) == (200 + 2) / 1e6

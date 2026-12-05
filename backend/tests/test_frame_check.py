@@ -161,11 +161,29 @@ def test_leftover_budget_captions_neutrally_and_stores_the_caption(world):
     assert world.released == []
 
 
-def test_a_check_unanswered_by_the_deadline_is_unclear_never_no(world):
+def test_a_turn_where_no_check_answered_by_the_deadline_is_failed_and_counted(world):
     world.delay = 2.0
     outcome = _run([_frame(1)], to_caption=[_frame(5)], timeout=0.6)
-    assert outcome.answers.get("f1") is None
-    assert outcome.status == frame_check.CHECKED
+    assert "f1" not in outcome.answers
+    assert (outcome.status, outcome.reason) == (frame_check.FAILED, "no_answers")
+    summary = outcome.summary()
+    assert (summary["checks"], summary["failed"], summary["unclear"]) == (1, 1, 0)
+
+
+def test_failed_calls_are_counted_apart_from_unclear_answers(world, monkeypatch):
+    async def reply(provider, name, path, *, system, prompt, max_tokens, timeout_seconds):
+        image_id = path.rsplit("/", 1)[-1].removesuffix(".jpg")
+        text = {"f1": "no", "f2": "a car, maybe"}.get(image_id)
+        return llm_providers.VisionReply(text=text, input_tokens=0 if image_id == "f1" else 900,
+                                         output_tokens=1, usage_keys=("completion_tokens", "prompt_tokens"))
+
+    monkeypatch.setattr(llm_providers, "vision_reply", reply)
+    summary = _run([_frame(i) for i in (1, 2, 3, 4)]).summary()
+    assert (summary["no"], summary["unclear"], summary["failed"]) == (1, 1, 2)
+    assert summary["status"] == frame_check.CHECKED
+    assert summary["calls_without_usage"] == 1
+    assert summary["usage_keys"] == ["completion_tokens", "prompt_tokens"]
+    assert summary["download_ms_max"] >= 0 and summary["vision_ms_max"] >= 0
 
 
 def test_caption_frames_never_sent_are_released(world, monkeypatch):

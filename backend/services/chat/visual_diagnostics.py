@@ -67,6 +67,7 @@ class VisualDiagnostics:
     selected_ids: list = field(default_factory=list)
     frame_check: Optional[dict] = None
     _selection_rank_starts: list = field(default_factory=list)
+    _chosen: list = field(default_factory=list)
     _started: float = field(default_factory=time.monotonic)
 
     @_never_raises
@@ -114,6 +115,13 @@ class VisualDiagnostics:
         ]
         self.selected_ids = [i for i in (_frame_id(r) for r in selected) if i]
         self.temporal = temporal_spread([_start(r) for r in selected])
+
+    @_never_raises
+    def record_chosen(self, chosen: list[dict]) -> None:
+        self._chosen = [
+            {"start": round(_start(r), 2), "reference": r.get("screenshot_url") or r.get("screenshot_path")}
+            for r in chosen
+        ]
 
     @_never_raises
     def record_selection_ranks(self, ranked: list[dict]) -> None:

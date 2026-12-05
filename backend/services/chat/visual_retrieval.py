@@ -732,7 +732,7 @@ async def _apply_frame_check(
     diag.frame_check = outcome.summary()
     if outcome.status == frame_check.NOT_FOUND:
         return None
-    if outcome.status == frame_check.UNCHECKED:
+    if outcome.status in (frame_check.UNCHECKED, frame_check.FAILED):
         return selected
 
     yes, kept, dropped = [], [], 0
@@ -1240,6 +1240,7 @@ async def _retrieve_visual_context_impl(
                 if checked is None:
                     visual_evidence = frame_check.NOT_FOUND
                 image_results = checked or []
+            diag.record_chosen(image_results)
             chosen = len(image_results)
             stage_started = time.monotonic()
             image_results, image_paths, visual_context, visual_sources = _format_visual_results(
