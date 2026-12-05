@@ -100,6 +100,8 @@ def test_correct_frames_only_below_rank_4_give_a_false_not_found_the_bar_catches
     report = ev.run([case], lambda c: _run_retrieval(monkeypatch, c["question"], _pool(), []), 6, 0.0)
     row = report["cases"][0]
     assert row["checked"]["not_found"] and row["checked"]["correct_at_ranks_5_10"] == 3
+    assert row["checked"]["starts"] == [50.0, 60.0, 70.0, 80.0, 90.0, 100.0]
+    assert row["checked"]["hits"] == 3
     status = {r["rule"]: r["status"] for r in report["pass_bar"]}
     assert status["no false not-found on present cases"] == "FAIL"
 

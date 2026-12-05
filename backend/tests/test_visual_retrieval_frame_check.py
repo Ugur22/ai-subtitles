@@ -58,19 +58,32 @@ def test_three_no_and_one_unclear_keep_the_unclear_frame_and_never_say_not_found
     assert len(_starts(result)) == 6
 
 
-def test_four_definite_no_answers_return_no_screenshots_and_a_not_found_note(monkeypatch, check):
+def test_four_definite_no_answers_show_the_unchecked_frames_with_a_not_found_note(monkeypatch, check):
     answer_with, _ = check
     answer_with({f"clip-{t}": False for t in (10, 20, 30, 40)})
 
     result = _run_retrieval(monkeypatch, "show me the police car", _pool(), [])
 
     assert result["visual_evidence"] == "not_found_in_checked"
-    for key in ("image_paths", "visual_sources", "image_results", "followup_ranges"):
-        assert result[key] == []
-    assert result["images_indexed"] is True
-    assert "visual_query_used" in result and "visual_query_variants" in result
+    assert _starts(result) == [50.0, 60.0, 70.0, 80.0, 90.0, 100.0]
+    assert all(s["frame_check"] is None for s in result["visual_sources"])
+    assert len(result["image_paths"]) == 6 and result["followup_ranges"]
+    assert result["visual_context"].startswith("Screenshot check: the 4 screenshots")
     assert "wasn't found in the frames checked" in result["visual_context"]
     assert "absent from the video" in result["visual_context"]
+    assert "Screenshot 1 - Timestamp: 50.00s" in result["visual_context"]
+
+
+def test_four_no_answers_with_nothing_unchecked_left_show_no_screenshots(monkeypatch, check):
+    answer_with, _ = check
+    answer_with({f"clip-{t}": False for t in (10, 20, 30, 40)})
+
+    result = _run_retrieval(monkeypatch, "show me the police car", _pool()[:4], [])
+
+    assert result["visual_evidence"] == "not_found_in_checked"
+    for key in ("image_paths", "visual_sources", "image_results", "followup_ranges"):
+        assert result[key] == []
+    assert result["visual_context"].startswith("Screenshot check: the 4 screenshots")
 
 
 def test_a_failing_check_keeps_todays_selection(monkeypatch, check):

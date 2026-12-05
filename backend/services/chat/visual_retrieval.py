@@ -670,8 +670,9 @@ async def _images_in_ranges(
 
 _FRAME_CHECK_NOT_FOUND_NOTE = (
     "Screenshot check: the {n} screenshots that best matched this request were each checked "
-    "for it, and none shows it. Tell the user it wasn't found in the frames checked; don't "
-    "claim it is absent from the video. Answer the rest of the question from the transcript."
+    "for it, and none shows it; any screenshots below were not checked. Tell the user it wasn't "
+    "found in the frames checked; don't claim it is absent from the video. Answer the rest of the "
+    "question from the transcript and the screenshots below."
 )
 _SELECTION_RANKS_REPORTED = 10
 
@@ -711,7 +712,7 @@ async def _apply_frame_check(
     score_key: Callable[[dict], float],
     vectors: dict,
     diag: VisualDiagnostics,
-) -> Optional[list[dict]]:
+) -> tuple[list[dict], bool]:
     from config import settings
 
     stage_started = time.monotonic()
@@ -726,15 +727,13 @@ async def _apply_frame_check(
         )
     except Exception as error:
         diag.frame_check = {"status": frame_check.UNCHECKED, "reason": f"error:{type(error).__name__}"}
-        return selected
+        return selected, False
     finally:
         diag.timed("frame_check", stage_started)
     diag.frame_check = outcome.summary()
     diag._frame_check_calls = outcome.calls
-    if outcome.status == frame_check.NOT_FOUND:
-        return None
     if outcome.status in (frame_check.UNCHECKED, frame_check.FAILED):
-        return selected
+        return selected, False
 
     yes, kept, dropped = [], [], 0
     for result in selected:
@@ -754,7 +753,7 @@ async def _apply_frame_check(
         pool, kept_all, {_image_result_key(r) for r in selected}, n_images, score_key, vectors
     )
     diag.exclude("frame_check_no", dropped)
-    return kept_all + refills
+    return kept_all + refills, outcome.status == frame_check.NOT_FOUND
 
 
 async def _retrieve_visual_context(
@@ -1234,13 +1233,12 @@ async def _retrieve_visual_context_impl(
                 )
                 if phase_cb is not None:
                     await phase_cb("analyzing_visuals", "Inspecting screenshots")
-                checked = await _apply_frame_check(
+                image_results, not_found = await _apply_frame_check(
                     video_hash, user_id, visual_query, pool, image_results, n_images, score_key,
                     vectors, diag,
                 )
-                if checked is None:
+                if not_found:
                     visual_evidence = frame_check.NOT_FOUND
-                image_results = checked or []
             diag.record_chosen(image_results)
             chosen = len(image_results)
             stage_started = time.monotonic()
@@ -1251,7 +1249,8 @@ async def _retrieve_visual_context_impl(
             diag.exclude("not_owned", chosen - len(image_results))
             diag.record_selection(image_results)
             if visual_evidence == frame_check.NOT_FOUND:
-                visual_context = _FRAME_CHECK_NOT_FOUND_NOTE.format(n=diag.frame_check["planned"])
+                note = _FRAME_CHECK_NOT_FOUND_NOTE.format(n=diag.frame_check["planned"])
+                visual_context = f"{note}\n{visual_context}" if visual_context else note
             print(f"Found {len(image_results)} relevant images")
             print(f"Visual context: {visual_context}")
         else:
