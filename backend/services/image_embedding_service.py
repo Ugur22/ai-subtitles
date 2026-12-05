@@ -980,6 +980,8 @@ class ImageEmbeddingService:
             .eq("user_id", user_id)
             .eq("video_hash", video_hash)
             .eq("caption_embedding_model", model_name)
+            # Chat captions have their own budget (migration 031, ADR 0006).
+            .neq("caption_origin", "chat")
             .limit(1)
             .execute()
         )
@@ -1209,31 +1211,7 @@ class ImageEmbeddingService:
                         pass
 
         async def store(row, caption: str) -> bool:
-            try:
-                sentences = _split_caption_sentences(caption)
-                texts = [caption] + sentences
-                embeddings = await asyncio.to_thread(
-                    lambda: self.caption_embedding_model.encode(texts, convert_to_numpy=True).tolist()
-                )
-                sentence_rows = [
-                    {"sentence": sentence, "embedding": embedding}
-                    for sentence, embedding in zip(sentences, embeddings[1:])
-                ]
-                response = await asyncio.to_thread(
-                    lambda: client.rpc("store_image_caption", {
-                        "p_user_id": user_id,
-                        "target_video_hash": video_hash,
-                        "image_id": row["id"],
-                        "caption_text": caption,
-                        "caption_vector": embeddings[0],
-                        "target_embedding_model": model_name,
-                        "sentence_rows": sentence_rows,
-                    }).execute()
-                )
-                return response.data is True
-            except Exception as error:
-                print(f"[ImageEmbedding] Caption storage failed for {row.get('id')}: {error}")
-                return False
+            return await self.store_caption(user_id, video_hash, row["id"], caption, client=client)
 
         async def caption_one(row) -> None:
             nonlocal done
@@ -1265,6 +1243,41 @@ class ImageEmbeddingService:
                     untried.setdefault(row.get("claimed_at"), []).append(row["id"])
             for claimed_at, image_ids in untried.items():
                 await self._release_caption_claims(client, user_id, video_hash, image_ids, claimed_at)
+
+    async def store_caption(
+        self, user_id: str, video_hash: str, image_id: str, caption: str, client=None
+    ) -> bool:
+        """Embeds a caption and its sentences and stores them on the owner's frame
+        (store_image_caption is owner-scoped). Never raises."""
+        if not user_id:
+            return False
+        model_name = settings.TEXT_EMBEDDING_MODEL
+        try:
+            client = client or supabase()
+            sentences = _split_caption_sentences(caption)
+            texts = [caption] + sentences
+            embeddings = await asyncio.to_thread(
+                lambda: self.caption_embedding_model.encode(texts, convert_to_numpy=True).tolist()
+            )
+            sentence_rows = [
+                {"sentence": sentence, "embedding": embedding}
+                for sentence, embedding in zip(sentences, embeddings[1:])
+            ]
+            response = await asyncio.to_thread(
+                lambda: client.rpc("store_image_caption", {
+                    "p_user_id": user_id,
+                    "target_video_hash": video_hash,
+                    "image_id": image_id,
+                    "caption_text": caption,
+                    "caption_vector": embeddings[0],
+                    "target_embedding_model": model_name,
+                    "sentence_rows": sentence_rows,
+                }).execute()
+            )
+            return response.data is True
+        except Exception as error:
+            print(f"[ImageEmbedding] Caption storage failed for {image_id}: {error}")
+            return False
 
     @staticmethod
     async def _release_caption_claims(

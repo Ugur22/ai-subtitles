@@ -32,6 +32,10 @@ from services.chat.text_retrieval import _retrieve_text_context
 from services.chat.visual_retrieval import _retrieve_visual_context
 
 NO_RESULTS_ANSWER = "I couldn't find relevant information in the video to answer your question."
+NOT_FOUND_IN_CHECKED_ANSWER = (
+    "I didn't find that in the screenshots I checked. I looked at the frames that matched it best, "
+    "so it may still appear elsewhere in the video."
+)
 NOT_INDEXED_MESSAGE = "Video not indexed. Please index it first using /api/index_video/"
 # Proxies drop idle SSE sockets, so long provider calls emit a phase event this often.
 HEARTBEAT_SECONDS = 5.0
@@ -94,6 +98,8 @@ class Retrieved:
     followup_ranges: list = field(default_factory=list)
     # True when frames from visual_ranges are already in image_paths.
     scene_frames_attached: bool = False
+    # "not_found_in_checked" when every screenshot the frame check looked at answered no (ADR 0006).
+    visual_evidence: Optional[str] = None
 
     @property
     def next_turn_ranges(self) -> list:
@@ -260,6 +266,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
     image_results: list = []
     served_ranges: list = []
     followup_ranges: list = []
+    visual_evidence: Optional[str] = None
 
     if ctx.include_visuals:
         # yield is unavailable inside the callback, so phases are queued and drained after.
@@ -290,6 +297,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
             image_results = vis["image_results"]
             served_ranges = vis.get("visual_ranges", [])
             followup_ranges = vis.get("followup_ranges", [])
+            visual_evidence = vis.get("visual_evidence")
 
     if ctx.report_progress and transcript_embedding_service.audio_events_exist(video_hash, ctx.user_id):
         yield phase("analyzing_audio", "Scanning audio events")
@@ -311,7 +319,17 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
         visual_ranges=served_ranges or active_ranges,
         followup_ranges=followup_ranges,
         scene_frames_attached=bool(served_ranges),
+        visual_evidence=visual_evidence,
     )
+    if visual_evidence == "not_found_in_checked" and not retrieved.all_sources and not has_user_images:
+        # Nothing else to answer from: say what the check found, not the generic no-results line.
+        yield EarlyAnswer(
+            response={**_no_results(ctx), "answer": NOT_FOUND_IN_CHECKED_ANSWER},
+            metered=False,
+            visual_query_used=visual_query_used,
+            visual_query_variants=visual_query_variants,
+        )
+        return
     if not retrieved.all_sources and not has_user_images:
         yield EarlyAnswer(
             response=_no_results(ctx),

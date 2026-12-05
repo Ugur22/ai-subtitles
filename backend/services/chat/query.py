@@ -184,6 +184,19 @@ def _has_visual_subject(query: str) -> bool:
     return any(len(token) > 2 and token not in _GENERIC_SCENE_WORDS for token in tokens)
 
 
+_SEEING_REQUEST = re.compile(
+    r"\b(show|shows|showing|see|seen|look|looks|looking|appear|appears|visible|picture|image|frame|"
+    r"screenshot|shot|scene|moment|wear|wears|wearing|holding|holds|hold|carrying|find|where)\b",
+    re.IGNORECASE,
+)
+
+
+def _asks_to_see(query: str) -> bool:
+    """Whether the question asks to see something in the frames (the frame check's gate,
+    ADR 0006), rather than what someone says or why something happens."""
+    return bool(_SEEING_REQUEST.search(query or "")) and _has_visual_subject(query)
+
+
 _FOLLOWUP_REFERENCE = re.compile(
     r"\b(doing it|that|this|there|those|them|same scene|while doing"
     r"|she|her|hers|herself|he|him|his|himself|they|their)\b",

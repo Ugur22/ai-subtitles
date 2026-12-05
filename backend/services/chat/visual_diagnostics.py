@@ -65,6 +65,11 @@ class VisualDiagnostics:
     incomplete: Optional[str] = None
     pool_ids: list = field(default_factory=list)
     selected_ids: list = field(default_factory=list)
+    # The question-specific frame check's counts (ADR 0006); no ids or text.
+    frame_check: Optional[dict] = None
+    # Frame starts of the selection's first 10 ranks before the check, for the eval only:
+    # not logged (they say where in the video the request matched).
+    selection_rank_starts: list = field(default_factory=list)
     _started: float = field(default_factory=time.monotonic)
 
     @_never_raises
@@ -113,10 +118,14 @@ class VisualDiagnostics:
         self.selected_ids = [i for i in (_frame_id(r) for r in selected) if i]
         self.temporal = temporal_spread([_start(r) for r in selected])
 
+    @_never_raises
+    def record_selection_ranks(self, ranked: list[dict]) -> None:
+        self.selection_rank_starts = [round(_start(r), 2) for r in ranked]
+
     def log_dict(self) -> dict:
         logged = {
             name: value for name, value in asdict(self).items()
-            if not name.startswith("_") and not name.endswith("_ids")
+            if not name.startswith("_") and not name.endswith("_ids") and name != "selection_rank_starts"
         }
         logged["timings_ms"]["total"] = round((time.monotonic() - self._started) * 1000.0, 1)
         return logged

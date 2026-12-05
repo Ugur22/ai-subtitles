@@ -8,6 +8,7 @@ from services.image_embedding_service import image_embedding_service
 from services.chat.context import _chat_user_id, _hash_resources_allowed, _run_in_executor, get_transcription_from_any_source
 from services.chat.visual_diagnostics import VisualDiagnostics
 from services.chat.query import (
+    _asks_to_see,
     _has_visual_subject,
     _clean_query_for_retrieval,
     _extract_all_speakers_from_query,
@@ -67,6 +68,7 @@ def _format_visual_results(
             "caption": img_result.get("caption"),
             "caption_similarity": img_result.get("caption_similarity"),
             "source_kind": img_result.get('source') or "clip",
+            "frame_check": img_result.get("frame_check"),
             "evidence_label": (
                 "Time range"
                 if img_result.get("source") == "time_range"
@@ -665,6 +667,106 @@ async def _images_in_ranges(
     return image_embedding_service._evenly_sample(collected, n_images)
 
 
+_FRAME_CHECK_NOT_FOUND_NOTE = (
+    "Screenshot check: the {n} screenshots that best matched this request were each checked "
+    "for it, and none shows it. Tell the user it wasn't found in the frames checked; don't "
+    "claim it is absent from the video. Answer the rest of the question from the transcript."
+)
+_SELECTION_RANKS_REPORTED = 10
+
+
+def _frame_check_label(answer) -> str:
+    return "yes" if answer is True else "no" if answer is False else "unclear"
+
+
+def _refill_after_check(
+    pool: list[dict],
+    kept: list[dict],
+    excluded_keys: set,
+    n_images: int,
+    score_key: Callable[[dict], float],
+    vectors: dict,
+) -> list[dict]:
+    """Frames that fill the slots of frames checked "no": the next pool frames in MMR order,
+    never a frame already kept or answered no, at least the minimum spacing from the rest."""
+    needed = n_images - len(kept)
+    if needed <= 0:
+        return []
+    rest = [r for r in pool if _image_result_key(r) not in excluded_keys]
+    starts = [_frame_start(r) for r in kept]
+    refills: list[dict] = []
+    for item in _mmr_order(rest, score_key, vectors, picked=tuple(kept)):
+        start = _frame_start(item)
+        if any(abs(start - other) < _MIN_FRAME_SPACING_SECONDS for other in starts):
+            continue
+        refills.append(item)
+        starts.append(start)
+        if len(refills) == needed:
+            break
+    return refills
+
+
+async def _apply_frame_check(
+    video_hash: str,
+    user_id: str,
+    check_question: str,
+    pool: list[dict],
+    selected: list[dict],
+    n_images: int,
+    score_key: Callable[[dict], float],
+    vectors: dict,
+    diag: VisualDiagnostics,
+) -> tuple[list[dict], str]:
+    """The selection after the question-specific yes/no check (ADR 0006), and its status.
+
+    Yes frames lead; no frames are dropped and refilled from the pool; unclear and unchecked
+    frames keep their place. Any failure leaves the selection as it was."""
+    from config import settings
+    from services.chat import frame_check
+
+    stage_started = time.monotonic()
+    to_check = selected[:frame_check.TURN_CALLS]
+    checked_keys = {_image_result_key(r) for r in to_check}
+    to_caption = [r for r in selected[frame_check.TURN_CALLS:] + pool
+                  if not r.get("caption") and _image_result_key(r) not in checked_keys]
+    try:
+        outcome = await frame_check.check_frames(
+            video_hash, user_id, check_question, to_check, to_caption,
+            settings.CHAT_FRAME_CHECK_TIMEOUT_SECONDS,
+        )
+    except Exception as error:
+        diag.frame_check = {"status": frame_check.UNCHECKED, "reason": f"error:{type(error).__name__}"}
+        return selected, frame_check.UNCHECKED
+    finally:
+        diag.timed("frame_check", stage_started)
+    diag.frame_check = outcome.summary()
+    if outcome.status == frame_check.UNCHECKED:
+        return selected, outcome.status
+    if outcome.status == frame_check.NOT_FOUND:
+        return [], outcome.status
+
+    def answer(result: dict):
+        return outcome.answers.get(frame_check.frame_id(result) or "")
+
+    yes, kept, dropped = [], [], set()
+    for result in selected:
+        key = _image_result_key(result)
+        if key in checked_keys:
+            result["frame_check"] = _frame_check_label(answer(result))
+        if result.get("frame_check") == "no":
+            dropped.add(key)
+        elif result.get("frame_check") == "yes":
+            yes.append(result)
+        else:
+            kept.append(result)
+    yes.sort(key=score_key, reverse=True)
+    kept_all = yes + kept
+    excluded = {_image_result_key(r) for r in selected}
+    refills = _refill_after_check(pool, kept_all, excluded, n_images, score_key, vectors)
+    diag.exclude("frame_check_no", len(dropped))
+    return kept_all + refills, outcome.status
+
+
 async def _retrieve_visual_context(
     video_hash: str,
     question: str,
@@ -1132,8 +1234,36 @@ async def _retrieve_visual_context_impl(
             stage_started = time.monotonic()
             vectors = await _clip_vectors(video_hash, user_id, image_results, score_key)
             diag.timed("vectors", stage_started)
+            pool = image_results
             image_results = _select_with_caption_cap(image_results, n_images, score_key, vectors=vectors)
             diag.exclude("not_selected", candidate_count - len(image_results))
+            if _asks_to_see(question):
+                diag.record_selection_ranks(
+                    _select_with_caption_cap(pool, _SELECTION_RANKS_REPORTED, score_key, vectors=vectors)
+                )
+                if phase_cb is not None:
+                    await phase_cb("analyzing_visuals", "Inspecting screenshots")
+                image_results, frame_check_status = await _apply_frame_check(
+                    video_hash, user_id, visual_query, pool, image_results, n_images, score_key,
+                    vectors, diag,
+                )
+                if frame_check_status == "not_found_in_checked":
+                    diag.record_selection([])
+                    checked = (diag.frame_check or {}).get("planned", 0)
+                    print(f"Frame check: none of the {checked} checked screenshots shows the request")
+                    return {
+                        "images_indexed": True,
+                        "image_paths": [],
+                        "visual_context": _FRAME_CHECK_NOT_FOUND_NOTE.format(n=checked),
+                        "visual_sources": [],
+                        "visual_query_used": visual_query_used,
+                        "visual_query_variants": query_variants,
+                        "image_results": [],
+                        "face_tags_available": face_tags_available,
+                        "speaker_names": speaker_names,
+                        "followup_ranges": [],
+                        "visual_evidence": "not_found_in_checked",
+                    }
             chosen = len(image_results)
             stage_started = time.monotonic()
             image_results, image_paths, visual_context, visual_sources = _format_visual_results(

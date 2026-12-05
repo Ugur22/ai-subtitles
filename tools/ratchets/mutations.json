@@ -1053,6 +1053,42 @@
         "test_every_frame_lookup_and_update_is_scoped_to_the_owner_and_video"
       ],
       "why": "releasing resets a frame's caption attempts and lease; without the owner filter one user could reset another user's frames of the same video_hash"
+    },
+    {
+      "id": "frame-check-not-found-without-four-planned",
+      "file": "backend/services/chat/frame_check.py",
+      "find": "    if len(planned) < TURN_CALLS or any(answers.get(i) is not False for i in planned):",
+      "replace": "    if any(answers.get(i) is not False for i in planned):",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_frame_check.py",
+        "-k",
+        "test_four_definite_no_answers_are_not_found_and_anything_less_is_not"
+      ],
+      "why": "chat says 'not found in the frames I checked' only after 4 definite no answers (ADR 0006); without the count, 1-3 checked frames (a partial budget grant or a frame without an id) could hide the screenshots"
+    },
+    {
+      "id": "frame-check-not-found-on-unclear-answers",
+      "file": "backend/services/chat/frame_check.py",
+      "find": "    if len(planned) < TURN_CALLS or any(answers.get(i) is not False for i in planned):",
+      "replace": "    if len(planned) < TURN_CALLS or any(answers.get(i) is True for i in planned):",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_frame_check.py",
+        "-k",
+        "test_four_definite_no_answers_are_not_found_and_anything_less_is_not"
+      ],
+      "why": "an unclear reply or a timed-out check is not a no; counting it as one would turn a slow or garbled vision call into 'not found' and drop real screenshots"
     }
   ]
 }

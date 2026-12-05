@@ -1368,8 +1368,9 @@ async def _post_caption_json(
     payload: Dict[str, Any],
     timeout_seconds: float,
     retry_statuses: tuple[int, ...] = (429, 502, 503, 504),
+    attempts: int = 2,
 ) -> Optional[Dict[str, Any]]:
-    for attempt in range(2):
+    for attempt in range(max(1, attempts)):
         try:
             timeout = httpx.Timeout(timeout_seconds, connect=10.0, write=30.0, pool=10.0)
             async with httpx.AsyncClient(timeout=timeout) as client:
@@ -1380,7 +1381,7 @@ async def _post_caption_json(
                 response.raise_for_status()
                 return response.json()
         except (asyncio.TimeoutError, httpx.TimeoutException, httpx.ConnectError):
-            if attempt == 0:
+            if attempt + 1 < attempts:
                 await asyncio.sleep(3)
                 continue
             return None
@@ -1393,12 +1394,13 @@ async def _post_caption_json(
                     getattr(provider, "caption_key_problem", None)
                     or _caption_key_problem(status, e.response)
                 )
-                print(f"Caption request failed ({abort_reason}): {e.response.text[:200]}")
+                # Status only: provider bodies can echo part of the key.
+                print(f"Caption request failed ({abort_reason})")
                 return None
-            if status in retry_statuses and attempt == 0:
+            if status in retry_statuses and attempt + 1 < attempts:
                 await asyncio.sleep(3)
                 continue
-            print(f"Caption request failed ({status}): {e.response.text[:200]}")
+            print(f"Caption request failed ({status})")
             return None
         except Exception as e:
             print(f"Caption request failed: {e}")
@@ -1460,6 +1462,110 @@ async def _caption_openai_compatible(
         return None
     content = (choices[0].get("message") or {}).get("content") or ""
     return content.strip() or None
+
+
+@dataclass
+class VisionReply:
+    """One chat vision call's text and token usage, returned to the caller rather than kept
+    on the provider object."""
+    text: Optional[str] = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+def _vision_usage(data: Dict[str, Any]) -> tuple[int, int]:
+    usage = data.get("usage") or {}
+    prompt = usage.get("input_tokens", usage.get("prompt_tokens")) or 0
+    completion = usage.get("output_tokens", usage.get("completion_tokens")) or 0
+    return int(prompt), int(completion)
+
+
+async def vision_reply(
+    provider: Any,
+    provider_name: str,
+    image_path: str,
+    *,
+    system: str,
+    prompt: str,
+    max_tokens: int,
+    timeout_seconds: float,
+) -> VisionReply:
+    """One request to the ingest caption model of `provider_name` (xai, openai or anthropic)
+    with one image: a single attempt, no retry, so one claimed call is at most one billed
+    request. Never raises; a failure is an empty reply."""
+    from config import settings
+
+    if not getattr(provider, "api_key", None):
+        return VisionReply()
+    loaded = await asyncio.to_thread(_load_image_as_base64, image_path)
+    if not loaded:
+        return VisionReply()
+    encoded_image, media_type = loaded
+    timeout_seconds = max(0.5, float(timeout_seconds))
+
+    if provider_name == "anthropic":
+        payload: Dict[str, Any] = {
+            "model": settings.ANTHROPIC_CAPTION_MODEL,
+            "system": system,
+            "temperature": 0.0,
+            "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": encoded_image}},
+                {"type": "text", "text": prompt},
+            ]}],
+        }
+        data = await _post_caption_json(
+            provider,
+            url=f"{provider.base_url}/messages",
+            headers={"x-api-key": provider.api_key, "anthropic-version": "2023-06-01",
+                     "Content-Type": "application/json"},
+            payload=payload, timeout_seconds=timeout_seconds, attempts=1,
+        )
+        if not data:
+            return VisionReply()
+        text = "".join(b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text")
+    else:
+        model = settings.OPENAI_CAPTION_MODEL if provider_name == "openai" else settings.XAI_CAPTION_MODEL
+        payload = {
+            "model": model,
+            ("max_completion_tokens" if provider_name == "openai" else "max_tokens"): max_tokens,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{encoded_image}"}},
+                ]},
+            ],
+        }
+        if not (provider_name == "openai" and model.lower().startswith(("gpt-5", "o1", "o3", "o4"))):
+            payload["temperature"] = 0.0
+        data = await _post_caption_json(
+            provider,
+            url=f"{provider.base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {provider.api_key}", "Content-Type": "application/json"},
+            payload=payload, timeout_seconds=timeout_seconds, attempts=1,
+        )
+        if not data:
+            return VisionReply()
+        choices = data.get("choices") or []
+        text = ((choices[0].get("message") or {}).get("content") or "") if choices else ""
+    input_tokens, output_tokens = _vision_usage(data)
+    return VisionReply(text=text.strip() or None, input_tokens=input_tokens, output_tokens=output_tokens)
+
+
+FRAME_CHECK_SYSTEM_PROMPT = (
+    "You check one frame of a private, user-owned video against a viewer's request. Answer "
+    "with one word: yes if everything the request asks to see is visible in this frame, no "
+    "if any part of it is missing. Judge only what is visible; do not identify real people."
+)
+
+
+def parse_yes_no(text: Optional[str]) -> Optional[bool]:
+    """True for a reply that starts with yes, False for no, None for anything else."""
+    import re
+
+    match = re.match(r"\W*(yes|no)\b", (text or "").strip().lower())
+    return None if not match else match.group(1) == "yes"
 
 
 # Captions feed a private per-user search index, not user-facing text, so keep them plain and factual.
