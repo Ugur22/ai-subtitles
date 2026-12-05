@@ -972,20 +972,29 @@ class ImageEmbeddingService:
     def _count_captioned_frames(client, user_id: str, video_hash: str, model_name: str) -> int:
         if not user_id:
             raise ValueError("user_id is required for caption indexing")
-        table = client.table("image_embeddings")
-        if not callable(getattr(table, "select", None)):
+        if not callable(getattr(client.table("image_embeddings"), "select", None)):
             return 0
-        result = (
-            table.select("id", count="exact")
-            .eq("user_id", user_id)
-            .eq("video_hash", video_hash)
-            .eq("caption_embedding_model", model_name)
-            # Chat captions have their own budget (migration 031, ADR 0006).
-            .neq("caption_origin", "chat")
-            .limit(1)
-            .execute()
-        )
-        return int(result.count) if result.count is not None else len(result.data or [])
+
+        def count(leave_out_chat: bool) -> int:
+            query = (
+                client.table("image_embeddings").select("id", count="exact")
+                .eq("user_id", user_id)
+                .eq("video_hash", video_hash)
+                .eq("caption_embedding_model", model_name)
+            )
+            if leave_out_chat:
+                # Chat captions have their own budget (migration 031, ADR 0006).
+                query = query.neq("caption_origin", "chat")
+            result = query.limit(1).execute()
+            return int(result.count) if result.count is not None else len(result.data or [])
+
+        try:
+            return count(leave_out_chat=True)
+        except Exception as error:
+            # Before migration 031 the column is missing. Counting every caption keeps the
+            # cap closed; an error here would count as 0 and re-caption up to the full cap.
+            print(f"[ImageEmbedding] Caption count without the chat filter ({type(error).__name__})")
+            return count(leave_out_chat=False)
 
     @staticmethod
     def _video_image_duration(client, user_id: str, video_hash: str) -> Optional[float]:
@@ -1276,7 +1285,7 @@ class ImageEmbeddingService:
             )
             return response.data is True
         except Exception as error:
-            print(f"[ImageEmbedding] Caption storage failed for {image_id}: {error}")
+            print(f"[ImageEmbedding] Caption storage failed for {image_id}: {type(error).__name__}")
             return False
 
     @staticmethod

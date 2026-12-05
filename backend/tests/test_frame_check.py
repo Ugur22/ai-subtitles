@@ -268,3 +268,32 @@ def test_the_ingest_caption_count_leaves_out_chat_captions():
     assert ImageEmbeddingService._count_captioned_frames(client, ALICE, HASH, "m") == 7
     assert ("neq", "caption_origin", "chat") in filters
     assert ("eq", "user_id", ALICE) in filters
+
+
+def test_before_migration_031_the_ingest_count_counts_every_caption_instead_of_none():
+    from services.image_embedding_service import ImageEmbeddingService
+
+    class Query:
+        def __init__(self):
+            self.chat_filter = False
+
+        def select(self, *_a, **_kw):
+            return self
+
+        def eq(self, *_a):
+            return self
+
+        def neq(self, *_a):
+            self.chat_filter = True
+            return self
+
+        def limit(self, _n):
+            return self
+
+        def execute(self):
+            if self.chat_filter:
+                raise RuntimeError("column image_embeddings.caption_origin does not exist")
+            return SimpleNamespace(count=250, data=[])
+
+    client = SimpleNamespace(table=lambda _name: Query())
+    assert ImageEmbeddingService._count_captioned_frames(client, ALICE, HASH, "m") == 250

@@ -1403,7 +1403,7 @@ async def _post_caption_json(
             print(f"Caption request failed ({status})")
             return None
         except Exception as e:
-            print(f"Caption request failed: {e}")
+            print(f"Caption request failed: {type(e).__name__}")
             return None
     return None
 
