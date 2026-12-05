@@ -999,6 +999,60 @@
         "test_the_scan_is_scoped_to_the_owner_and_video_and_exact"
       ],
       "why": "the combined search ranks the frames of one owner's video; without the owner filter on the scan, another user's frames of the same video_hash would be scored and their rows would reach the final join"
+    },
+    {
+      "id": "chat-vision-claim-drops-owner-filter-on-checks",
+      "file": "backend/sql/migrations/031_chat_vision_budget.sql",
+      "find": "      JOIN image_embeddings AS ie ON ie.id = q.rid\n      WHERE ie.user_id = p_user_id AND ie.video_hash = target_video_hash\n        AND ie.screenshot_url IS NOT NULL\n      ORDER BY q.ord\n      LIMIT LEAST(turn_cap, daily_cap - used_today)",
+      "replace": "      JOIN image_embeddings AS ie ON ie.id = q.rid\n      WHERE ie.video_hash = target_video_hash\n        AND ie.screenshot_url IS NOT NULL\n      ORDER BY q.ord\n      LIMIT LEAST(turn_cap, daily_cap - used_today)",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_chat_vision_budget_sql.py",
+        "-k",
+        "test_every_frame_lookup_and_update_is_scoped_to_the_owner_and_video"
+      ],
+      "why": "a check claim returns the frame's screenshot reference for a vision call on the caller's key; without the owner filter a caller passing another user's frame id of the same video_hash would get that user's screenshot sent and logged"
+    },
+    {
+      "id": "chat-vision-claim-captions-ignore-checks-in-turn-cap",
+      "file": "backend/sql/migrations/031_chat_vision_budget.sql",
+      "find": "caption_slots := LEAST(turn_cap - checks_granted,",
+      "replace": "caption_slots := LEAST(turn_cap,",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_chat_vision_budget_sql.py",
+        "-k",
+        "test_checks_and_captions_share_one_turn_and_day_budget"
+      ],
+      "why": "checks and captions share the 4-calls-per-turn budget (ADR 0006); without subtracting the granted checks one turn could pay for 4 checks plus 4 captions on the user's key"
+    },
+    {
+      "id": "chat-vision-release-drops-owner-filter",
+      "file": "backend/sql/migrations/031_chat_vision_budget.sql",
+      "find": "    WHERE p_user_id IS NOT NULL\n      AND ie.user_id = p_user_id AND ie.video_hash = target_video_hash\n      AND ie.id = ANY(COALESCE(image_ids, '{}'::UUID[]))",
+      "replace": "    WHERE p_user_id IS NOT NULL\n      AND ie.video_hash = target_video_hash\n      AND ie.id = ANY(COALESCE(image_ids, '{}'::UUID[]))",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_chat_vision_budget_sql.py",
+        "-k",
+        "test_every_frame_lookup_and_update_is_scoped_to_the_owner_and_video"
+      ],
+      "why": "releasing resets a frame's caption attempts and lease; without the owner filter one user could reset another user's frames of the same video_hash"
     }
   ]
 }
