@@ -128,3 +128,22 @@ def test_a_frame_without_an_id_lowers_the_plan_so_it_can_never_be_not_found():
     planned = [i for i in (frame_check.frame_id(r) for r in frames) if i]
     assert len(planned) == 3
     assert frame_check.verdict(planned, dict.fromkeys(planned, False)) == frame_check.CHECKED
+
+
+def test_after_a_not_found_check_the_unchecked_frames_are_labelled_not_checked(monkeypatch, check):
+    answer_with, _ = check
+    answer_with({f"clip-{t}": False for t in (10, 20, 30, 40)})
+
+    result = _run_retrieval(monkeypatch, "show me the police car", _pool(), [])
+
+    assert result["visual_evidence"] == "not_found_in_checked"
+    assert [s["evidence_label"] for s in result["visual_sources"]] == ["Not checked"] * 6
+
+
+def test_without_a_not_found_check_labels_are_unchanged(monkeypatch, check):
+    answer_with, _ = check
+    answer_with({"clip-10": False, "clip-20": False, "clip-30": True, "clip-40": False})
+
+    result = _run_retrieval(monkeypatch, "show me the police car", _pool(), [])
+
+    assert "Not checked" not in {s["evidence_label"] for s in result["visual_sources"]}
