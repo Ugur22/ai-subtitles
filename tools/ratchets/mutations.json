@@ -1089,6 +1089,24 @@
         "test_four_definite_no_answers_are_not_found_and_anything_less_is_not"
       ],
       "why": "an unclear reply or a timed-out check is not a no; counting it as one would turn a slow or garbled vision call into 'not found' and drop real screenshots"
+    },
+    {
+      "id": "job-open-saves-screenshot-urls-only-for-the-owner",
+      "file": "backend/routers/jobs.py",
+      "find": "                if changes and owner_id and owner_id == user_id:",
+      "replace": "                if changes and owner_id:",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/invariants/test_screenshot_url_save_scope.py",
+        "-k",
+        "test_a_share_token_open_re_signs_for_the_response_and_writes_nothing"
+      ],
+      "why": "share tokens are read-only; without the owner check a share-token holder's open of a job would write the owner's result_json"
     }
   ]
 }
