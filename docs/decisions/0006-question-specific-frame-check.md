@@ -1,6 +1,6 @@
 # 0006. A question-specific yes/no vision check on the top chat screenshots
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-05
 - Applies to: `backend/services/chat/frame_check.py`, the frame check in `backend/services/chat/visual_retrieval.py`, `vision_reply` in `backend/llm_providers.py`, `backend/sql/migrations/031_chat_vision_budget.sql`, `backend/evals/evaluate_frame_check.py`
 - Narrows: 0004 (its rejected alternative "a vision-LLM check of each frame against the question", and its chat caption budget, which the check now shares)
