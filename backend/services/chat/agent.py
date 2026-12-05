@@ -418,29 +418,20 @@ _CITED_RANGE = re.compile(r"\[\s*(\d{1,2}:\d{2}:\d{2})\s*[-–—]\s*(\d{1,2}:\d
 
 
 def _last_answer_cited_ranges(history: Optional[list]) -> List[Tuple[float, float]]:
-    last = next(
-        (m for m in reversed(history or []) if isinstance(m, dict) and m.get("role") == "assistant"),
-        None,
-    )
-    content = last.get("content") if last else None
-    if not isinstance(content, str):
-        return []
-    ranges = []
-    for start_text, end_text in _CITED_RANGE.findall(content):
-        start, end = _parse_time(start_text), _parse_time(end_text)
-        if start is not None and end is not None and end >= start:
-            ranges.append((start, end))
-    return ranges
+    for message in reversed(history or []):
+        if message.get("role") == "assistant":
+            pairs = ((_parse_time(a), _parse_time(b)) for a, b in _CITED_RANGE.findall(message.get("content") or ""))
+            return [(start, end) for start, end in pairs if end >= start]
+    return []
 
 
 def _closed_scene_ranges(ctx, question: str) -> List[Tuple[float, float]]:
-    request = ctx.chat_request
-    history = request.conversation_history
-    previous = [tuple(r) for r in request.prior_visual_ranges or []] + _last_answer_cited_ranges(history)
-    closed = list(dict.fromkeys(previous))
-    if not closed or _extract_time_range(question or "") is not None:
+    if _extract_time_range(question or "") is not None:
         return []
-    if _active_visual_ranges(question, history, closed):
+    request = ctx.chat_request
+    previous = [tuple(r) for r in request.prior_visual_ranges or []]
+    closed = list(dict.fromkeys(previous + _last_answer_cited_ranges(request.conversation_history)))
+    if not closed or _active_visual_ranges(question, request.conversation_history, closed):
         return []
     return closed
 
