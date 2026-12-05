@@ -337,7 +337,10 @@ async def _attach_visual_range_frames(ctx, retrieved, visual_ranges: List[Tuple[
     if not visual_ranges or not getattr(ctx, "include_visuals", False):
         return retrieved
     from services.chat.query import _clean_query_for_retrieval
-    from services.chat.visual_retrieval import _format_visual_results, _frames_for_ranges, _spaced_after
+    from services.chat import frame_check
+    from services.chat.visual_retrieval import (
+        _FRAME_CHECK_NOT_FOUND_NOTE, _format_visual_results, _frames_for_ranges, _spaced_after,
+    )
 
     video_hash = ctx.chat_request.video_hash
     n_images = getattr(ctx.chat_request, "n_images", None) or 6
@@ -351,6 +354,9 @@ async def _attach_visual_range_frames(ctx, retrieved, visual_ranges: List[Tuple[
     owned_results, image_paths, visual_context, visual_sources = _format_visual_results(frames, video_hash)
     if not owned_results:
         return retrieved
+    if retrieved.visual_evidence == frame_check.NOT_FOUND:
+        note = _FRAME_CHECK_NOT_FOUND_NOTE.format(n=retrieved.frames_checked)
+        visual_context = f"{note}\n{visual_context}" if visual_context else note
     return replace(
         retrieved,
         image_paths=image_paths,

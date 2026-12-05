@@ -101,6 +101,7 @@ class Retrieved:
     scene_frames_attached: bool = False
     visual_evidence: Optional[str] = None
     confirmed_frames: list = field(default_factory=list)
+    frames_checked: int = 0
 
     @property
     def next_turn_ranges(self) -> list:
@@ -268,6 +269,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
     served_ranges: list = []
     followup_ranges: list = []
     visual_evidence: Optional[str] = None
+    frames_checked = 0
 
     if ctx.include_visuals:
         # yield is unavailable inside the callback, so phases are queued and drained after.
@@ -299,6 +301,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
             served_ranges = vis.get("visual_ranges", [])
             followup_ranges = vis.get("followup_ranges", [])
             visual_evidence = vis.get("visual_evidence")
+            frames_checked = vis.get("frames_checked", 0)
 
     if ctx.report_progress and transcript_embedding_service.audio_events_exist(video_hash, ctx.user_id):
         yield phase("analyzing_audio", "Scanning audio events")
@@ -322,6 +325,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
         scene_frames_attached=bool(served_ranges),
         visual_evidence=visual_evidence,
         confirmed_frames=[r for r in image_results if r.get("frame_check") == "yes"],
+        frames_checked=frames_checked,
     )
     if not retrieved.all_sources and not has_user_images:
         response = _no_results(ctx)

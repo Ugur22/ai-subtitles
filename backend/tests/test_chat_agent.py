@@ -457,3 +457,17 @@ def test_a_question_naming_its_own_time_can_read_that_range(gate, frames):
     _events, result = run(visual_ctx(question, history=PRIOR_HISTORY, prior=PRIOR_SCENE), planner, retrieved(question))
 
     assert result.visual_ranges == [(150.0, 168.0)]
+
+
+def test_a_not_found_frame_check_still_says_so_when_the_planner_reads_a_range(gate, frames):
+    from services.chat import frame_check
+    from services.chat.visual_retrieval import _FRAME_CHECK_NOT_FOUND_NOTE
+
+    question = "What happens when the police car arrives?"
+    note = _FRAME_CHECK_NOT_FOUND_NOTE.format(n=4)
+    r = replace(retrieved(question), visual_context=note, visual_evidence=frame_check.NOT_FOUND, frames_checked=4)
+
+    _events, result = run(visual_ctx(question), Planner([read_visuals(("05:00", "05:20"))]), r)
+
+    assert result.image_paths and result.visual_context.startswith(note + "\n")
+    assert "Frame 300" in result.visual_context

@@ -1276,6 +1276,7 @@ async def _retrieve_visual_context_impl(
             "speaker_names": speaker_names,
             "followup_ranges": _scene_ranges_around(image_results),
             "visual_evidence": visual_evidence,
+            "frames_checked": (diag.frame_check or {}).get("planned", 0),
         }
 
     except Exception as e:

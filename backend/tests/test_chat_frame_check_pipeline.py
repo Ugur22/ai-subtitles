@@ -93,6 +93,7 @@ def test_frames_the_check_confirmed_are_kept_for_the_planner(chat_env, monkeypat
             "images_indexed": True, "image_paths": ["https://signed/a.jpg", "https://signed/b.jpg", "https://signed/c.jpg"],
             "visual_context": "", "visual_sources": [], "visual_query_used": "police car", "visual_query_variants": [],
             "image_results": [yes, unsure, unchecked], "followup_ranges": [], "visual_evidence": None,
+            "frames_checked": 2,
         }
 
     monkeypatch.setattr(pipeline, "_retrieve_visual_context", visual_context)
@@ -104,3 +105,4 @@ def test_frames_the_check_confirmed_are_kept_for_the_planner(chat_env, monkeypat
     retrieved = asyncio.run(collect())[-1]
     assert isinstance(retrieved, pipeline.Retrieved)
     assert retrieved.confirmed_frames == [yes]
+    assert retrieved.frames_checked == 2
