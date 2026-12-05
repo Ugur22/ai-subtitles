@@ -6,7 +6,7 @@
 - Narrows: 0004 (its rejected alternative "a vision-LLM check of each frame against the question", and its chat caption budget, which the check now shares)
 
 ## Context
-Hand-checked on two episodes (La Casa de Papel S01E05 and S01E09, 9 cases each). The figures below are *Not recorded in repo*: the cases and results live on the maintainer's machine, and `evaluate_frame_check.py` reproduces them there.
+Hand-checked on two episodes (La Casa de Papel S01E05 and S01E09, 9 cases each). The figures below are *Not recorded in repo*: the cases and results live on the maintainer's machine, and the eval added in the follow-up PR (`evaluate_frame_check.py`) is meant to reproduce them there.
 - With CLIP and the production selection at λ=1.0, precision@6 is 0.71 on E05 and 0.64 on E09. Recall is 1.00: the right frames are among CLIP's candidates. What fails is the ordering and the verification.
 - Two things in one frame fail. "Show me the police car" returns officers without a car. "The people in red jumpsuits with the money" returns jumpsuits without money.
 - Scores can't tell when something is absent. Absent questions score as high as real hits (margin under 0.004); on E05 an absent question has the highest top score of all 9 cases (0.319).
@@ -17,7 +17,7 @@ Hand-checked on two episodes (La Casa de Papel S01E05 and S01E09, 9 cases each).
 ADR 0004 rejected a per-frame vision check because it costs one call per question and leaves nothing reusable. Its stored, neutral chat captions were never built: the budget migration was deferred when 029 went to ADR 0005.
 
 ## Decision
-Per-video chat asks the video's caption model, on the owner's saved key, whether each of the top 4 selected screenshots shows what the viewer asked to see. "Yes" frames move to the front and "no" frames are dropped. When all 4 come back a definite no, chat answers that it did not find the thing in the frames it checked. Checks and ADR 0004's neutral chat captions share one per-turn budget that migration 031 enforces in SQL. The maintainer decided this on 2026-12-04 (*Not recorded in repo*).
+Per-video chat asks the video's caption model, on the owner's saved key, whether each of the top 4 selected screenshots shows what the viewer asked to see. "Yes" frames move to the front and "no" frames are dropped. When all 4 come back a definite no, chat answers that it did not find the thing in the frames it checked. Checks share ADR 0004's per-turn budget for neutral chat captions (decided 2026-12-04, *Not recorded in repo*).
 
 ## Alternatives considered
 - **A second image-text model, a combination of models, or splitting the question.** Measured and rejected (see Context).
