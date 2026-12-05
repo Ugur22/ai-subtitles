@@ -272,6 +272,7 @@ def test_vision_reply_makes_one_request_and_returns_usage(monkeypatch, tmp_path)
         anthropic, "anthropic", str(img), system="s", prompt="p", max_tokens=8, timeout_seconds=3,
     ))
     assert (reply.text, reply.input_tokens, reply.output_tokens) == ("no", 812, 1)
+    assert reply.sent_size == (2, 2) and reply.sent_bytes > 0
     assert posts[-1][0].endswith("/messages") and posts[-1][1]["system"] == "s"
 
 
@@ -366,3 +367,14 @@ def test_three_no_and_one_failed_call_is_checked_not_not_found(world, monkeypatc
     outcome = _run([_frame(i) for i in (1, 2, 3, 4)])
     assert outcome.status == frame_check.CHECKED
     assert outcome.summary()["failed"] == 1
+
+
+def test_every_check_records_its_frame_prompt_and_raw_reply(world):
+    world.answers = {"f1": "Yes.", "f2": "no"}
+    outcome = _run([_frame(1), _frame(2)], question="When does someone hold a pistol?")
+    checks = sorted((c for c in outcome.calls if c["kind"] == "check"), key=lambda c: c["image_id"])
+    assert [(c["image_id"], c["start"], c["reply"]) for c in checks] == [("f1", 10.0, "Yes."), ("f2", 20.0, "no")]
+    assert all('"When does someone hold a pistol?"' in c["prompt"] for c in checks)
+    assert all(c["system"] == llm_providers.FRAME_CHECK_SYSTEM_PROMPT for c in checks)
+    assert all(c["reference"] == f"{ALICE}/{c['image_id']}.jpg" for c in checks)
+    assert "calls" not in outcome.summary()

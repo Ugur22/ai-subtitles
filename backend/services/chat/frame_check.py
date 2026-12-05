@@ -34,6 +34,7 @@ class FrameCheck:
     download_ms_max: float = 0.0
     vision_ms_max: float = 0.0
     elapsed_ms: float = 0.0
+    calls: list = field(default_factory=list)
 
     def summary(self) -> dict:
         labels = Counter(label(a) for a in self.answers.values())
@@ -130,6 +131,16 @@ async def _materialize(row: dict, user_id: str, video_hash: str) -> Optional[str
     return await asyncio.to_thread(storage.materialize_screenshot, key, user_id, video_hash, False)
 
 
+def _image_size(path: str) -> tuple:
+    from PIL import Image
+
+    try:
+        with Image.open(path) as image:
+            return image.size
+    except Exception:
+        return ()
+
+
 def _unlink(path: Optional[str]) -> None:
     if path:
         try:
@@ -147,12 +158,14 @@ async def check_frames(
     timeout_seconds: float,
 ) -> FrameCheck:
     from config import settings
-    from llm_providers import CAPTION_SYSTEM_PROMPT, FRAME_CHECK_SYSTEM_PROMPT, parse_yes_no, vision_reply
+    import llm_providers
+    from llm_providers import CAPTION_SYSTEM_PROMPT, parse_yes_no, vision_reply
     from services.chat.context import _run_in_executor
     from services.chat.providers import _get_saved_provider_key
 
     started = time.monotonic()
     outcome = FrameCheck(planned=[i for i in (frame_id(r) for r in to_check[:TURN_CALLS]) if i])
+    starts = {frame_id(r): (r.get("metadata") or {}).get("start") for r in [*to_check, *to_caption]}
     deadline = started + max(0.5, timeout_seconds)
 
     def done(status: str = UNCHECKED, reason: Optional[str] = None) -> FrameCheck:
@@ -195,20 +208,33 @@ async def check_frames(
 
         async def call(row: dict, system: str, text: str, max_tokens: int):
             path = None
+            record = {
+                "image_id": str(row["image_id"]), "kind": row.get("call_kind"),
+                "start": starts.get(str(row["image_id"])), "reference": row.get("frame_url"),
+                "system": system, "prompt": text,
+            }
+            outcome.calls.append(record)
             try:
                 step = time.monotonic()
                 path = await _materialize(row, user_id, video_hash)
-                outcome.download_ms_max = max(outcome.download_ms_max, (time.monotonic() - step) * 1000.0)
+                record["download_ms"] = round((time.monotonic() - step) * 1000.0, 1)
+                outcome.download_ms_max = max(outcome.download_ms_max, record["download_ms"])
                 remaining = deadline - time.monotonic()
                 if not path or remaining <= 0.5:
                     return None
+                record["source_size"] = _image_size(path)
                 sent.add(str(row["image_id"]))
                 step = time.monotonic()
                 reply = await vision_reply(
                     provider, provider_name, path, system=system, prompt=text,
                     max_tokens=max_tokens, timeout_seconds=remaining,
                 )
-                outcome.vision_ms_max = max(outcome.vision_ms_max, (time.monotonic() - step) * 1000.0)
+                record.update(
+                    vision_ms=round((time.monotonic() - step) * 1000.0, 1), reply=reply.text,
+                    sent_size=reply.sent_size, sent_bytes=reply.sent_bytes,
+                    input_tokens=reply.input_tokens, output_tokens=reply.output_tokens,
+                )
+                outcome.vision_ms_max = max(outcome.vision_ms_max, record["vision_ms"])
                 outcome.input_tokens += reply.input_tokens
                 outcome.output_tokens += reply.output_tokens
                 outcome.usage_keys.update(reply.usage_keys)
@@ -222,7 +248,7 @@ async def check_frames(
                 _unlink(path)
 
         async def check(row: dict) -> None:
-            text = await call(row, FRAME_CHECK_SYSTEM_PROMPT, prompt, _CHECK_MAX_TOKENS)
+            text = await call(row, llm_providers.FRAME_CHECK_SYSTEM_PROMPT, prompt, _CHECK_MAX_TOKENS)
             if text is not None:
                 outcome.answers[str(row["image_id"])] = parse_yes_no(text)
 

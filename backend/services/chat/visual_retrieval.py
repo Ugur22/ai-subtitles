@@ -730,6 +730,7 @@ async def _apply_frame_check(
     finally:
         diag.timed("frame_check", stage_started)
     diag.frame_check = outcome.summary()
+    diag._frame_check_calls = outcome.calls
     if outcome.status == frame_check.NOT_FOUND:
         return None
     if outcome.status in (frame_check.UNCHECKED, frame_check.FAILED):

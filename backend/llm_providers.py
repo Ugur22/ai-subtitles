@@ -1511,6 +1511,8 @@ class VisionReply:
     input_tokens: int = 0
     output_tokens: int = 0
     usage_keys: tuple = ()
+    sent_size: tuple = ()
+    sent_bytes: int = 0
 
 
 def _vision_usage(data: Dict[str, Any]) -> tuple[int, int, tuple]:
@@ -1539,6 +1541,9 @@ async def vision_reply(
     loaded = await asyncio.to_thread(_load_image_as_base64, image_path)
     if not loaded:
         return VisionReply()
+    sent = base64.b64decode(loaded[0])
+    with Image.open(io.BytesIO(sent)) as image:
+        sent_size = image.size
     request = dict(
         system=system, prompt=prompt, image=loaded, max_tokens=max_tokens,
         timeout_seconds=max(0.5, float(timeout_seconds)), attempts=1,
@@ -1559,9 +1564,12 @@ async def vision_reply(
         )
         text = _openai_text(data) if data else None
     if not data:
-        return VisionReply()
+        return VisionReply(sent_size=sent_size, sent_bytes=len(sent))
     input_tokens, output_tokens, usage_keys = _vision_usage(data)
-    return VisionReply(text=text, input_tokens=input_tokens, output_tokens=output_tokens, usage_keys=usage_keys)
+    return VisionReply(
+        text=text, input_tokens=input_tokens, output_tokens=output_tokens, usage_keys=usage_keys,
+        sent_size=sent_size, sent_bytes=len(sent),
+    )
 
 
 FRAME_CHECK_SYSTEM_PROMPT = (

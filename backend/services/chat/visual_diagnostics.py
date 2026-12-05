@@ -68,6 +68,7 @@ class VisualDiagnostics:
     frame_check: Optional[dict] = None
     _selection_rank_starts: list = field(default_factory=list)
     _chosen: list = field(default_factory=list)
+    _frame_check_calls: list = field(default_factory=list)
     _started: float = field(default_factory=time.monotonic)
 
     @_never_raises

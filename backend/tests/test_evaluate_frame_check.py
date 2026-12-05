@@ -173,3 +173,32 @@ def test_the_run_stops_when_no_case_was_checked_at_all():
 
     with pytest.raises(ev.EvalAborted, match="no_saved_key"):
         ev.run(cases, retrieve, 6, 0.0)
+
+
+def test_only_selects_cases_by_code():
+    cases = [_case("P2 jumpsuits", "visual_action", [[0.0, 1.0]], "q"),
+             _case("R1 pistol", "visual_action", [[0.0, 1.0]], "q"),
+             _case("P1 gun", "visual_action", [[0.0, 1.0]], "q")]
+    assert [c["name"] for c in ev.select_cases(cases, ["P2", "R1"])] == ["P2 jumpsuits", "R1 pistol"]
+    assert ev.select_cases(cases, None) == cases
+
+
+def test_the_frame_prompt_variant_replaces_the_wording_for_the_eval_only(monkeypatch):
+    import llm_providers
+
+    monkeypatch.setattr(llm_providers, "FRAME_CHECK_SYSTEM_PROMPT", llm_providers.FRAME_CHECK_SYSTEM_PROMPT)
+    monkeypatch.setattr(frame_check, "check_prompt", frame_check.check_prompt)
+    ev.use_check_prompt("current")
+    assert "everything the request asks to see" in llm_providers.FRAME_CHECK_SYSTEM_PROMPT
+    ev.use_check_prompt("frame")
+    assert llm_providers.FRAME_CHECK_SYSTEM_PROMPT == ev.FRAME_PROMPT_SYSTEM
+    assert frame_check.check_prompt("When does someone hold a pistol?").startswith(
+        'The viewer is looking for: "When does someone hold a pistol?"'
+    )
+
+
+def test_per_frame_check_records_reach_the_report():
+    case = _case("R1 pistol", "visual_action", [[0.0, 30.0]], "q")
+    vis = _vis([10.0])
+    vis["visual_diagnostics"]._frame_check_calls = [{"image_id": "f1", "kind": "check", "reply": "No"}]
+    assert ev.score_run(case, vis, 6, 0.0)["calls"] == [{"image_id": "f1", "kind": "check", "reply": "No"}]

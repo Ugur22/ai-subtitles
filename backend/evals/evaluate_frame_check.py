@@ -52,6 +52,19 @@ DEFAULT_TOLERANCE_SECONDS = 10.0
 DEFAULT_MUST_IMPROVE = ("P2", "P4")
 DEFAULT_MUST_NOT_WORSEN = ("P1", "S1", "R1")
 DEFAULT_CHECK_TIMEOUT_SECONDS = 30.0
+FRAME_PROMPT_SYSTEM = (
+    "You look at one still frame from a video and say whether it shows what a viewer is looking "
+    "for. Ignore words about time or order such as \"when\", \"show me\" or \"find\": judge only "
+    "whether the thing described is visible in this frame. One clear instance is enough, even if "
+    "the request uses a plural. Do not identify real people. Answer with one word: yes or no."
+)
+
+
+def frame_prompt(question: str) -> str:
+    return (
+        f'The viewer is looking for: "{question.strip()[:300]}"\n'
+        "Is it visible in this frame? Answer yes or no."
+    )
 ABORT_AFTER_CASES = 2
 
 
@@ -76,6 +89,7 @@ def score_run(case: Dict[str, Any], vis: Dict[str, Any], top_k: int, tolerance: 
     starts = [float(c.get("start") or 0.0) for c in chosen][:top_k]
     check = dict(getattr(diag, "frame_check", None) or {})
     ranked = list(getattr(diag, "_selection_rank_starts", None) or [])
+    calls = list(getattr(diag, "_frame_check_calls", None) or [])
     hits = frame_hits(starts, windows, tolerance) if windows else None
     return {
         "starts": [round(s, 1) for s in starts],
@@ -83,6 +97,7 @@ def score_run(case: Dict[str, Any], vis: Dict[str, Any], top_k: int, tolerance: 
         "precision": (hits / top_k) if hits is not None else None,
         "not_found": vis.get("visual_evidence") == NOT_FOUND,
         "check": check,
+        "calls": calls,
         "correct_at_ranks_5_10": (
             frame_hits(ranked[TURN_CALLS:_SELECTION_RANKS_REPORTED], windows, tolerance) if windows and ranked else None
         ),
@@ -257,6 +272,37 @@ def _download(reference: str, user_id: str, video_hash: str) -> bool:
     return bool(path)
 
 
+def select_cases(cases: List[Dict[str, Any]], only: Optional[List[str]]) -> List[Dict[str, Any]]:
+    if not only:
+        return cases
+    wanted = set(only)
+    return [c for c in cases if case_code(c) in wanted]
+
+
+def use_check_prompt(variant: str) -> None:
+    if variant == "frame":
+        import llm_providers
+        from services.chat import frame_check
+
+        llm_providers.FRAME_CHECK_SYSTEM_PROMPT = FRAME_PROMPT_SYSTEM
+        frame_check.check_prompt = frame_prompt
+
+
+def print_calls(report: Dict[str, Any]) -> None:
+    for r in report["cases"]:
+        for call in r["checked"]["calls"]:
+            if call.get("kind") != "check":
+                continue
+            print(
+                f"    {r['code']} frame {call['image_id']} at {call.get('start')} s  "
+                f"reference={call.get('reference')}  source={call.get('source_size')} "
+                f"sent={call.get('sent_size')} ({call.get('sent_bytes', 0)} bytes)  "
+                f"reply={call.get('reply')!r}  {call.get('vision_ms', '-')} ms"
+            )
+            print(f"      system: {call.get('system')}")
+            print(f"      prompt: {call.get('prompt')!r}")
+
+
 def _fmt(value, digits: int = 2) -> str:
     return "n/a" if value is None else f"{value:.{digits}f}"
 
@@ -300,6 +346,11 @@ def main() -> int:
     parser.add_argument("--must-not-worsen", nargs="*", default=list(DEFAULT_MUST_NOT_WORSEN))
     parser.add_argument("--check-timeout", type=float, default=DEFAULT_CHECK_TIMEOUT_SECONDS,
                         help="Seconds the frame check may take per case (production: CHAT_FRAME_CHECK_TIMEOUT_SECONDS)")
+    parser.add_argument("--only", nargs="*", help="Run only these case codes (the first word of the name), e.g. P2 R1")
+    parser.add_argument("--check-prompt", choices=["current", "frame"], default="current",
+                        help="'frame': an eval-only wording that ignores 'when'/'show me' and accepts one instance")
+    parser.add_argument("--debug", action="store_true",
+                        help="Print every check: frame, image sizes, exact prompt and raw reply (also in --out)")
     parser.add_argument("--out", help="Write the full report to this JSON file")
     parser.add_argument("--allow-remote", action="store_true",
                         help="Required: uses the Supabase project named in the environment")
@@ -317,6 +368,12 @@ def main() -> int:
     if problems:
         print("Invalid cases:\n  - " + "\n  - ".join(problems))
         return 1
+    cases = select_cases(cases, args.only)
+    if not cases:
+        print(f"No case matches --only {' '.join(args.only)}", file=sys.stderr)
+        return 1
+    use_check_prompt(args.check_prompt)
+    print(f"{len(cases)} cases, at most {len(cases) * TURN_CALLS} vision calls, check prompt: {args.check_prompt}")
     problem = preflight(cases, _retrieve_case, _download)
     if problem:
         print(f"Preflight failed, no vision calls made: {problem}", file=sys.stderr)
@@ -330,6 +387,8 @@ def main() -> int:
     except EvalAborted as error:
         print(f"Stopped, results not usable: {error}", file=sys.stderr)
         return 3
+    if args.debug:
+        print_calls(report)
     print_report(report)
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
