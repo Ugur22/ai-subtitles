@@ -29,9 +29,14 @@ from services.chat.providers import (
 )
 from services.chat.query import _active_visual_ranges, _resolve_contextual_visual_question, _user_visual_search_config
 from services.chat.text_retrieval import _retrieve_text_context
+from services.chat import frame_check
 from services.chat.visual_retrieval import _retrieve_visual_context
 
 NO_RESULTS_ANSWER = "I couldn't find relevant information in the video to answer your question."
+NOT_FOUND_IN_CHECKED_ANSWER = (
+    "I didn't find that in the screenshots I checked. I looked at the frames that matched it best, "
+    "so it may still appear elsewhere in the video."
+)
 NOT_INDEXED_MESSAGE = "Video not indexed. Please index it first using /api/index_video/"
 # Proxies drop idle SSE sockets, so long provider calls emit a phase event this often.
 HEARTBEAT_SECONDS = 5.0
@@ -94,6 +99,7 @@ class Retrieved:
     followup_ranges: list = field(default_factory=list)
     # True when frames from visual_ranges are already in image_paths.
     scene_frames_attached: bool = False
+    visual_evidence: Optional[str] = None
 
     @property
     def next_turn_ranges(self) -> list:
@@ -260,6 +266,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
     image_results: list = []
     served_ranges: list = []
     followup_ranges: list = []
+    visual_evidence: Optional[str] = None
 
     if ctx.include_visuals:
         # yield is unavailable inside the callback, so phases are queued and drained after.
@@ -290,6 +297,7 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
             image_results = vis["image_results"]
             served_ranges = vis.get("visual_ranges", [])
             followup_ranges = vis.get("followup_ranges", [])
+            visual_evidence = vis.get("visual_evidence")
 
     if ctx.report_progress and transcript_embedding_service.audio_events_exist(video_hash, ctx.user_id):
         yield phase("analyzing_audio", "Scanning audio events")
@@ -311,10 +319,14 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
         visual_ranges=served_ranges or active_ranges,
         followup_ranges=followup_ranges,
         scene_frames_attached=bool(served_ranges),
+        visual_evidence=visual_evidence,
     )
     if not retrieved.all_sources and not has_user_images:
+        response = _no_results(ctx)
+        if visual_evidence == frame_check.NOT_FOUND:
+            response["answer"] = NOT_FOUND_IN_CHECKED_ANSWER
         yield EarlyAnswer(
-            response=_no_results(ctx),
+            response=response,
             metered=False,
             visual_query_used=visual_query_used,
             visual_query_variants=visual_query_variants,

@@ -45,6 +45,22 @@ def resolve_caption_provider(params: Optional[Dict]) -> Optional[str]:
     return normalized if normalized in CAPTION_PROVIDERS else None
 
 
+def new_caption_provider(name: str, api_key: Optional[str] = None):
+    import llm_providers
+
+    factory = {
+        "xai": llm_providers.GrokProvider,
+        "openai": llm_providers.OpenAIProvider,
+        "anthropic": llm_providers.AnthropicProvider,
+    }.get(_normalized_caption_provider(name))
+    if not factory:
+        return None
+    provider = factory()
+    if api_key:
+        provider.api_key = api_key
+    return provider
+
+
 def _normalized_caption_provider(name: Optional[str]) -> str:
     normalized = (name or "").strip().lower()
     return "xai" if normalized == "grok" else normalized
@@ -972,18 +988,28 @@ class ImageEmbeddingService:
     def _count_captioned_frames(client, user_id: str, video_hash: str, model_name: str) -> int:
         if not user_id:
             raise ValueError("user_id is required for caption indexing")
-        table = client.table("image_embeddings")
-        if not callable(getattr(table, "select", None)):
+        if not callable(getattr(client.table("image_embeddings"), "select", None)):
             return 0
-        result = (
-            table.select("id", count="exact")
-            .eq("user_id", user_id)
-            .eq("video_hash", video_hash)
-            .eq("caption_embedding_model", model_name)
-            .limit(1)
-            .execute()
-        )
-        return int(result.count) if result.count is not None else len(result.data or [])
+
+        def count(leave_out_chat: bool) -> int:
+            query = (
+                client.table("image_embeddings").select("id", count="exact")
+                .eq("user_id", user_id)
+                .eq("video_hash", video_hash)
+                .eq("caption_embedding_model", model_name)
+            )
+            if leave_out_chat:
+                query = query.neq("caption_origin", "chat")
+            result = query.limit(1).execute()
+            return int(result.count) if result.count is not None else len(result.data or [])
+
+        try:
+            return count(leave_out_chat=True)
+        except Exception as error:
+            if "caption_origin" not in str(error):
+                raise
+            print("[ImageEmbedding] caption_origin is missing (migration 031 not applied); counting every caption")
+            return count(leave_out_chat=False)
 
     @staticmethod
     def _video_image_duration(client, user_id: str, video_hash: str) -> Optional[float]:
@@ -1074,23 +1100,9 @@ class ImageEmbeddingService:
             return
         if require_user_key and not api_key:
             return
-        import llm_providers
-
-        normalized_provider = _normalized_caption_provider(caption_provider)
-        provider_factories = {
-            "xai": lambda: llm_providers.GrokProvider(),
-            "openai": lambda: llm_providers.OpenAIProvider(),
-            "anthropic": lambda: llm_providers.AnthropicProvider(),
-        }
-        factory = provider_factories.get(normalized_provider)
-        if not factory:
-            return
-
         # Checked before claiming: a claim spends one of the frame's attempts.
-        provider = factory()
-        if api_key:
-            provider.api_key = api_key
-        if not provider.is_available():
+        provider = new_caption_provider(caption_provider, api_key)
+        if not provider or not provider.is_available():
             return
 
         model_name = settings.TEXT_EMBEDDING_MODEL
@@ -1208,33 +1220,6 @@ class ImageEmbeddingService:
                     except OSError:
                         pass
 
-        async def store(row, caption: str) -> bool:
-            try:
-                sentences = _split_caption_sentences(caption)
-                texts = [caption] + sentences
-                embeddings = await asyncio.to_thread(
-                    lambda: self.caption_embedding_model.encode(texts, convert_to_numpy=True).tolist()
-                )
-                sentence_rows = [
-                    {"sentence": sentence, "embedding": embedding}
-                    for sentence, embedding in zip(sentences, embeddings[1:])
-                ]
-                response = await asyncio.to_thread(
-                    lambda: client.rpc("store_image_caption", {
-                        "p_user_id": user_id,
-                        "target_video_hash": video_hash,
-                        "image_id": row["id"],
-                        "caption_text": caption,
-                        "caption_vector": embeddings[0],
-                        "target_embedding_model": model_name,
-                        "sentence_rows": sentence_rows,
-                    }).execute()
-                )
-                return response.data is True
-            except Exception as error:
-                print(f"[ImageEmbedding] Caption storage failed for {row.get('id')}: {error}")
-                return False
-
         async def caption_one(row) -> None:
             nonlocal done
             async with semaphore:
@@ -1244,7 +1229,7 @@ class ImageEmbeddingService:
                     # Stored per frame, before progress_cb (which can raise JobCancelled),
                     # so a cancel or timeout keeps every frame already paid for.
                     caption = await generate(row)
-                    if caption and await store(row, caption):
+                    if caption and await self.store_caption(user_id, video_hash, row["id"], caption, client=client):
                         run.stored += 1
                 finally:
                     done += 1
@@ -1266,15 +1251,49 @@ class ImageEmbeddingService:
             for claimed_at, image_ids in untried.items():
                 await self._release_caption_claims(client, user_id, video_hash, image_ids, claimed_at)
 
+    async def store_caption(
+        self, user_id: str, video_hash: str, image_id: str, caption: str, client=None
+    ) -> bool:
+        if not user_id:
+            return False
+        model_name = settings.TEXT_EMBEDDING_MODEL
+        try:
+            client = client or supabase()
+            sentences = _split_caption_sentences(caption)
+            texts = [caption] + sentences
+            embeddings = await asyncio.to_thread(
+                lambda: self.caption_embedding_model.encode(texts, convert_to_numpy=True).tolist()
+            )
+            sentence_rows = [
+                {"sentence": sentence, "embedding": embedding}
+                for sentence, embedding in zip(sentences, embeddings[1:])
+            ]
+            response = await asyncio.to_thread(
+                lambda: client.rpc("store_image_caption", {
+                    "p_user_id": user_id,
+                    "target_video_hash": video_hash,
+                    "image_id": image_id,
+                    "caption_text": caption,
+                    "caption_vector": embeddings[0],
+                    "target_embedding_model": model_name,
+                    "sentence_rows": sentence_rows,
+                }).execute()
+            )
+            return response.data is True
+        except Exception as error:
+            print(f"[ImageEmbedding] Caption storage failed for {image_id}: {type(error).__name__}")
+            return False
+
     @staticmethod
     async def _release_caption_claims(
-        client, user_id: str, video_hash: str, image_ids: List[str], claimed_at: Optional[str]
+        client, user_id: str, video_hash: str, image_ids: List[str], claimed_at: Optional[str],
+        rpc: str = "release_caption_frames",
     ) -> None:
         if not claimed_at:
             return
         try:
             await asyncio.to_thread(
-                lambda: client.rpc("release_caption_frames", {
+                lambda: client.rpc(rpc, {
                     "p_user_id": user_id,
                     "target_video_hash": video_hash,
                     "image_ids": image_ids,
@@ -1283,7 +1302,7 @@ class ImageEmbeddingService:
             )
         except Exception as error:
             # The 10-minute lease still frees them; they only lose one of their attempts.
-            print(f"[ImageEmbedding] Releasing {len(image_ids)} untried caption claims failed: {error}")
+            print(f"[ImageEmbedding] Releasing {len(image_ids)} untried caption claims failed: {type(error).__name__}")
 
     def search_images_by_caption(
         self, video_hash: str, query: str, user_id: str, n_results: int = 6

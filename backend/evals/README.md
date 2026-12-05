@@ -67,6 +67,27 @@ python evals/compare_visual_models.py --allow-remote --cases <cases.json> \
 
 The cases use the visual retrieval format above, and all of them must name the same `user_id` and `video_hash`. The summary per model gives precision and recall at k, mean reciprocal rank, the median rank of the first hit, and whether the top score separates present cases from absent ones.
 
+### Frame check (ADR 0006)
+
+`evaluate_frame_check.py` runs the chat's screenshot retrieval for each case twice: first every case with the frame check off (the CLIP baseline), then every case with it on (CLIP, captions and the yes/no check). It reports, per case and in total:
+- hits and precision@k against the baseline (hits / k, so dropping frames can't raise it by itself);
+- whether absent cases (`insufficient_evidence`, `expected_windows: []`) come back "not found in the checked frames", and any present case that wrongly does;
+- the vision calls made, their tokens, and their cost at the prices you pass;
+- how many correct frames sit at selection ranks 5–10, which the check never looks at.
+
+It ends with a PASS/FAIL line per rule of the pass bar: `--must-improve` cases (default P2 P4, matched by the first word of the case name) gain hits; absent cases are not found; `--must-not-worsen` cases (default P1 S1 R1) lose none; no present case is not found. It exits 1 when a rule fails.
+
+Frames are scored as selected, before signing, so user ADC works. A free preflight (the first case with the check off, plus one screenshot download) runs before any paid call; `--check-timeout` (default 30 s) gives the check more time than production's 6 s, and the report shows download and vision-call time apart. The run stops with exit 3 when most checks return no answer. Cost shows as n/a when the provider reported no token usage; the report lists the usage fields it saw.
+
+Frames are scored by the screenshot's own time (from its file name), not the segment start: a segment's screenshot can come from later in the segment. `--only P2 R1` reruns chosen cases; `--debug` prints every check's frame, image sizes, exact prompt and raw reply (always in `--out`); `--check-prompt current|strict|frame` compares production's wording with the earlier strict one and a lenient one on the same frames.
+
+It is **not read-only**: the checked runs spend the case owner's saved caption key (at most 4 vision calls per case), write rows to `chat_vision_usage` (counted in the owner's 300 per 24 hours) and may store neutral captions. It needs migration 031 and both opt-in flags:
+
+```bash
+python evals/evaluate_frame_check.py --allow-remote --spend-key --cases <cases.json> \
+  --price-in <USD per million input tokens> --price-out <USD per million output tokens> --out frame_check.json
+```
+
 ## Candidate generation
 
 ```bash

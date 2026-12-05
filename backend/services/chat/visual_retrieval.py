@@ -6,8 +6,10 @@ from typing import Awaitable, Callable, Optional
 from models.chat import MAX_VISUAL_RANGE_SECONDS
 from services.image_embedding_service import image_embedding_service
 from services.chat.context import _chat_user_id, _hash_resources_allowed, _run_in_executor, get_transcription_from_any_source
+from services.chat import frame_check
 from services.chat.visual_diagnostics import VisualDiagnostics
 from services.chat.query import (
+    _asks_to_see,
     _has_visual_subject,
     _clean_query_for_retrieval,
     _extract_all_speakers_from_query,
@@ -67,6 +69,7 @@ def _format_visual_results(
             "caption": img_result.get("caption"),
             "caption_similarity": img_result.get("caption_similarity"),
             "source_kind": img_result.get('source') or "clip",
+            "frame_check": img_result.get("frame_check"),
             "evidence_label": (
                 "Time range"
                 if img_result.get("source") == "time_range"
@@ -665,6 +668,94 @@ async def _images_in_ranges(
     return image_embedding_service._evenly_sample(collected, n_images)
 
 
+_FRAME_CHECK_NOT_FOUND_NOTE = (
+    "Screenshot check: the {n} screenshots that best matched this request were each checked "
+    "for it, and none shows it; any screenshots below were not checked. Tell the user it wasn't "
+    "found in the frames checked; don't claim it is absent from the video. Answer the rest of the "
+    "question from the transcript and the screenshots below."
+)
+_SELECTION_RANKS_REPORTED = 10
+
+
+def _refill_after_check(
+    pool: list[dict],
+    kept: list[dict],
+    excluded_keys: set,
+    n_images: int,
+    score_key: Callable[[dict], float],
+    vectors: dict,
+) -> list[dict]:
+    needed = n_images - len(kept)
+    if needed <= 0:
+        return []
+    rest = [r for r in pool if _image_result_key(r) not in excluded_keys]
+    starts = [_frame_start(r) for r in kept]
+    refills: list[dict] = []
+    for item in _mmr_order(rest, score_key, vectors, picked=tuple(kept)):
+        start = _frame_start(item)
+        if any(abs(start - other) < _MIN_FRAME_SPACING_SECONDS for other in starts):
+            continue
+        refills.append(item)
+        starts.append(start)
+        if len(refills) == needed:
+            break
+    return refills
+
+
+async def _apply_frame_check(
+    video_hash: str,
+    user_id: str,
+    check_question: str,
+    pool: list[dict],
+    selected: list[dict],
+    n_images: int,
+    score_key: Callable[[dict], float],
+    vectors: dict,
+    diag: VisualDiagnostics,
+) -> tuple[list[dict], bool]:
+    from config import settings
+
+    stage_started = time.monotonic()
+    to_check = selected[:frame_check.TURN_CALLS]
+    checked_keys = {_image_result_key(r) for r in to_check}
+    to_caption = [r for r in selected[frame_check.TURN_CALLS:] + pool
+                  if not r.get("caption") and _image_result_key(r) not in checked_keys]
+    try:
+        outcome = await frame_check.check_frames(
+            video_hash, user_id, check_question, to_check, to_caption,
+            settings.CHAT_FRAME_CHECK_TIMEOUT_SECONDS,
+        )
+    except Exception as error:
+        diag.frame_check = {"status": frame_check.UNCHECKED, "reason": f"error:{type(error).__name__}"}
+        return selected, False
+    finally:
+        diag.timed("frame_check", stage_started)
+    diag.frame_check = outcome.summary()
+    diag._frame_check_calls = outcome.calls
+    if outcome.status in (frame_check.UNCHECKED, frame_check.FAILED):
+        return selected, False
+
+    yes, kept, dropped = [], [], 0
+    for result in selected:
+        if _image_result_key(result) not in checked_keys:
+            kept.append(result)
+            continue
+        result["frame_check"] = frame_check.label(outcome.answers.get(frame_check.frame_id(result) or ""))
+        if result["frame_check"] == "no":
+            dropped += 1
+        elif result["frame_check"] == "yes":
+            yes.append(result)
+        else:
+            kept.append(result)
+    yes.sort(key=score_key, reverse=True)
+    kept_all = yes + kept
+    refills = _refill_after_check(
+        pool, kept_all, {_image_result_key(r) for r in selected}, n_images, score_key, vectors
+    )
+    diag.exclude("frame_check_no", dropped)
+    return kept_all + refills, outcome.status == frame_check.NOT_FOUND
+
+
 async def _retrieve_visual_context(
     video_hash: str,
     question: str,
@@ -1120,6 +1211,7 @@ async def _retrieve_visual_context_impl(
         image_paths = []
         visual_context = ""
         visual_sources = []
+        visual_evidence = None
 
         if image_results:
             score_key = (
@@ -1132,8 +1224,22 @@ async def _retrieve_visual_context_impl(
             stage_started = time.monotonic()
             vectors = await _clip_vectors(video_hash, user_id, image_results, score_key)
             diag.timed("vectors", stage_started)
+            pool = image_results
             image_results = _select_with_caption_cap(image_results, n_images, score_key, vectors=vectors)
             diag.exclude("not_selected", candidate_count - len(image_results))
+            if _asks_to_see(question):
+                diag.record_selection_ranks(
+                    _select_with_caption_cap(pool, _SELECTION_RANKS_REPORTED, score_key, vectors=vectors)
+                )
+                if phase_cb is not None:
+                    await phase_cb("analyzing_visuals", "Inspecting screenshots")
+                image_results, not_found = await _apply_frame_check(
+                    video_hash, user_id, visual_query, pool, image_results, n_images, score_key,
+                    vectors, diag,
+                )
+                if not_found:
+                    visual_evidence = frame_check.NOT_FOUND
+            diag.record_chosen(image_results)
             chosen = len(image_results)
             stage_started = time.monotonic()
             image_results, image_paths, visual_context, visual_sources = _format_visual_results(
@@ -1142,6 +1248,9 @@ async def _retrieve_visual_context_impl(
             diag.timed("sign", stage_started)
             diag.exclude("not_owned", chosen - len(image_results))
             diag.record_selection(image_results)
+            if visual_evidence == frame_check.NOT_FOUND:
+                note = _FRAME_CHECK_NOT_FOUND_NOTE.format(n=diag.frame_check["planned"])
+                visual_context = f"{note}\n{visual_context}" if visual_context else note
             print(f"Found {len(image_results)} relevant images")
             print(f"Visual context: {visual_context}")
         else:
@@ -1160,6 +1269,7 @@ async def _retrieve_visual_context_impl(
             "face_tags_available": face_tags_available,
             "speaker_names": speaker_names,
             "followup_ranges": _scene_ranges_around(image_results),
+            "visual_evidence": visual_evidence,
         }
 
     except Exception as e:
