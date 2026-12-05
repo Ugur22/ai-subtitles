@@ -65,12 +65,14 @@ def verdict(planned: list[str], answers: dict) -> str:
     return NOT_FOUND
 
 
-def _caption_provider_name(video_hash: str, user_id: str) -> Optional[str]:
+def _video_caption_settings(video_hash: str, user_id: str) -> tuple[Optional[str], bool]:
     from services.image_embedding_service import resolve_caption_provider
     from services.transcription_repository import transcription_repository
 
     params = transcription_repository.get_job_params(video_hash, user_id)
-    return None if params is None else resolve_caption_provider(params)
+    if params is None:
+        return None, False
+    return resolve_caption_provider(params), params.get("caption_frames", True) is not False
 
 
 def _claim(user_id: str, video_hash: str, check_ids: list[str], caption_ids: list[str]) -> list[dict]:
@@ -153,7 +155,7 @@ async def check_frames(
     if not user_id or not outcome.planned:
         return done(reason="nothing_to_check")
     try:
-        provider_name = await _run_in_executor(_caption_provider_name, video_hash, user_id)
+        provider_name, captions_on = await _run_in_executor(_video_caption_settings, video_hash, user_id)
     except Exception as error:
         return done(reason=f"job_lookup_failed:{type(error).__name__}")
     if not provider_name:
@@ -161,7 +163,9 @@ async def check_frames(
     api_key = await _get_saved_provider_key(user_id, provider_name)
     if not api_key:
         return done(reason="no_saved_key")
-    caption_ids = [i for i in (frame_id(r) for r in to_caption) if i and i not in outcome.planned]
+    caption_ids = [
+        i for i in (frame_id(r) for r in to_caption) if i and i not in outcome.planned
+    ] if captions_on else []
     try:
         claimed = await _run_in_executor(_claim, user_id, video_hash, outcome.planned, caption_ids)
     except Exception as error:

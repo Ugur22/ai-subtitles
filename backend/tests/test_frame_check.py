@@ -21,15 +21,15 @@ def world(monkeypatch, tmp_path):
     from services.image_embedding_service import image_embedding_service
 
     state = SimpleNamespace(
-        provider="xai", key="saved-key", claims=[], released=[], calls=[], answers={},
+        provider="xai", captions_on=True, key="saved-key", claims=[], released=[], calls=[], answers={},
         claim_error=None, grant=None, lookups=[], stored=[], delay=0.0,
     )
     monkeypatch.setattr(settings, "CHAT_FRAME_CHECK_ENABLED", True)
     monkeypatch.setattr(settings, "ENABLE_VISION_CAPTIONS", True)
 
-    def provider_name(video_hash, user_id):
+    def caption_settings(video_hash, user_id):
         state.lookups.append(("job", video_hash, user_id))
-        return state.provider
+        return state.provider, state.captions_on
 
     async def saved_key(user_id, name):
         state.lookups.append(("key", user_id, name))
@@ -67,7 +67,7 @@ def world(monkeypatch, tmp_path):
         state.stored.append((user_id, image_id, caption))
         return True
 
-    monkeypatch.setattr(frame_check, "_caption_provider_name", provider_name)
+    monkeypatch.setattr(frame_check, "_video_caption_settings", caption_settings)
     monkeypatch.setattr(providers, "_get_saved_provider_key", saved_key)
     monkeypatch.setattr(frame_check, "_claim", claim)
     monkeypatch.setattr(frame_check, "_release", release)
@@ -184,8 +184,29 @@ def test_another_users_video_has_no_job_so_no_key_or_claim(monkeypatch, world):
     monkeypatch.undo()
     params = {(HASH, ALICE): {"caption_provider": "openai"}}
     monkeypatch.setattr(transcription_repository, "get_job_params", lambda vh, uid: params.get((vh, uid)))
-    assert frame_check._caption_provider_name(HASH, ALICE) == "openai"
-    assert frame_check._caption_provider_name(HASH, BOB) is None
+    assert frame_check._video_caption_settings(HASH, ALICE) == ("openai", True)
+    assert frame_check._video_caption_settings(HASH, BOB) == (None, False)
+
+
+def test_captions_off_with_a_null_provider_still_checks_with_xai(monkeypatch):
+    from services.transcription_repository import transcription_repository
+
+    params = {"caption_frames": False, "caption_provider": None}
+    monkeypatch.setattr(transcription_repository, "get_job_params", lambda vh, uid: params)
+    assert frame_check._video_caption_settings(HASH, ALICE) == ("xai", False)
+
+
+def test_on_a_video_with_captions_off_checks_run_but_no_caption_is_claimed_or_stored(world):
+    world.captions_on = False
+    world.answers = {"f1": "yes"}
+
+    outcome = _run([_frame(1), _frame(2)], to_caption=[_frame(5), _frame(6)])
+
+    assert world.claims == [(ALICE, HASH, ["f1", "f2"], [])]
+    assert len(world.calls) == 2
+    assert all(c[2] == llm_providers.FRAME_CHECK_SYSTEM_PROMPT for c in world.calls)
+    assert world.stored == [] and world.released == []
+    assert (outcome.answers["f1"], outcome.captions_claimed, outcome.captions_stored) == (True, 0, 0)
 
 
 def test_vision_reply_makes_one_request_and_returns_usage(monkeypatch, tmp_path):
