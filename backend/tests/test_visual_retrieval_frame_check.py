@@ -1,5 +1,3 @@
-"""Chat screenshot retrieval with the frame check (ADR 0006): yes frames lead, no frames are
-dropped and refilled, four definite no answers mean not found, and failures change nothing."""
 import pytest
 
 from services.chat import frame_check
@@ -7,7 +5,6 @@ from test_visual_retrieval_fusion import _clip_frame, _run_retrieval
 
 
 def _pool():
-    # Ten CLIP frames 30 s apart, best first; ids clip-10 ... clip-100.
     return [_clip_frame(10.0 * (i + 1), similarity=0.33 - 0.005 * i) for i in range(10)]
 
 
@@ -107,8 +104,8 @@ def test_captioned_frames_are_not_offered_for_captioning_and_ranks_are_recorded(
     result = _run_retrieval(monkeypatch, "show me the police car", pool, [])
     assert "clip-60" not in calls[0]["to_caption"]
     assert "clip-50" in calls[0]["to_caption"]
-    assert result["visual_diagnostics"].selection_rank_starts == [10.0 * (i + 1) for i in range(10)]
-    assert "selection_rank_starts" not in result["visual_diagnostics"].log_dict()
+    assert result["visual_diagnostics"]._selection_rank_starts == [10.0 * (i + 1) for i in range(10)]
+    assert "_selection_rank_starts" not in result["visual_diagnostics"].log_dict()
 
 
 def test_a_frame_without_an_id_lowers_the_plan_so_it_can_never_be_not_found():

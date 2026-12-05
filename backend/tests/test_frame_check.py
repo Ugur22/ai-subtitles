@@ -1,5 +1,3 @@
-"""The question-specific frame check (ADR 0006): budget claim first, owner's key and job,
-single-attempt vision calls, release of unsent caption frames, and the not-found verdict."""
 import asyncio
 from types import SimpleNamespace
 
@@ -18,7 +16,6 @@ def _frame(i: int, caption=None) -> dict:
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
-    """Fakes for everything check_frames reaches; `state` records what it did."""
     from config import settings
     from services.chat import providers
     from services.image_embedding_service import image_embedding_service
@@ -51,7 +48,7 @@ def world(monkeypatch, tmp_path):
                   "frame_claimed_at": "t0"} for i in caption_ids[:left]]
         return rows
 
-    def release(user_id, video_hash, rows):
+    async def release(user_id, video_hash, rows):
         state.released.append((user_id, video_hash, sorted(str(r["image_id"]) for r in rows)))
 
     async def materialize(row, user_id, video_hash):
@@ -164,11 +161,9 @@ def test_leftover_budget_captions_neutrally_and_stores_the_caption(world):
     assert world.released == []
 
 
-def test_frames_not_sent_by_the_deadline_are_released_and_count_as_unclear(world):
+def test_a_check_unanswered_by_the_deadline_is_unclear_never_no(world):
     world.delay = 2.0
     outcome = _run([_frame(1)], to_caption=[_frame(5)], timeout=0.6)
-    # Both calls start before the deadline, so both were sent and nothing is released;
-    # the unanswered check is unclear, never a no.
     assert outcome.answers.get("f1") is None
     assert outcome.status == frame_check.CHECKED
 
@@ -187,8 +182,8 @@ def test_another_users_video_has_no_job_so_no_key_or_claim(monkeypatch, world):
     from services.transcription_repository import transcription_repository
 
     monkeypatch.undo()
-    jobs = {(HASH, ALICE): {"params": {"caption_provider": "openai"}}}
-    monkeypatch.setattr(transcription_repository, "get_job", lambda vh, uid: jobs.get((vh, uid)))
+    params = {(HASH, ALICE): {"caption_provider": "openai"}}
+    monkeypatch.setattr(transcription_repository, "get_job_params", lambda vh, uid: params.get((vh, uid)))
     assert frame_check._caption_provider_name(HASH, ALICE) == "openai"
     assert frame_check._caption_provider_name(HASH, BOB) is None
 

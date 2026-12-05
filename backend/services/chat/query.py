@@ -192,8 +192,6 @@ _SEEING_REQUEST = re.compile(
 
 
 def _asks_to_see(query: str) -> bool:
-    """Whether the question asks to see something in the frames (the frame check's gate,
-    ADR 0006), rather than what someone says or why something happens."""
     return bool(_SEEING_REQUEST.search(query or "")) and _has_visual_subject(query)
 
 

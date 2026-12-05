@@ -145,9 +145,6 @@ class Settings(BaseSettings):
     CAPTION_BACKFILL_MAX_FRAMES: int = 32
     CAPTION_BACKFILL_TIMEOUT_SECONDS: float = 180
     CAPTION_MIN_SIMILARITY: float = 0.30
-    # Question-specific yes/no check of the top chat screenshots on the owner's key (ADR 0006).
-    # Budgets are enforced by claim_chat_vision_calls (migration 031); until it is applied the
-    # claim fails and chat keeps its unchecked ranking.
     CHAT_FRAME_CHECK_ENABLED: bool = True
     CHAT_FRAME_CHECK_TIMEOUT_SECONDS: float = 6.0
     DENSE_FRAME_INTERVAL_SECONDS: float = 10

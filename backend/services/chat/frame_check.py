@@ -1,26 +1,16 @@
-"""Question-time evidence for chat screenshots (ADR 0006, narrowing ADR 0004).
-
-Per chat turn, a few of the selected frames go to the video's caption model on the owner's
-saved key with one question each: does this frame show what the viewer asked for? Yes moves
-a frame up, no removes it. When every frame checked comes back a definite no, chat says it
-did not find the thing in the frames it checked. Budget left in the turn captions
-uncaptioned candidates neutrally, stored and reused like ingest captions.
-
-All calls are claimed first through claim_chat_vision_calls (migration 031), which scopes
-the frames to the owner and enforces the per-turn, per-user and per-video budgets in SQL.
-Anything that fails (no key, no claim, timeout) leaves the turn unchecked: today's ranking.
-"""
 import asyncio
 import os
 import time
+from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Optional
+
+from services.chat.visual_diagnostics import _frame_id as frame_id
 
 UNCHECKED = "unchecked"
 CHECKED = "checked"
 NOT_FOUND = "not_found_in_checked"
 
-# The same maxima migration 031 clamps to; the SQL is what enforces them.
 TURN_CALLS = 4
 _CHECK_MAX_TOKENS = 64
 _CAPTION_MAX_TOKENS = 250
@@ -41,14 +31,14 @@ class FrameCheck:
     elapsed_ms: float = 0.0
 
     def summary(self) -> dict:
-        """Counts for the [visual-diag] line and the eval; no ids, URLs or question text."""
+        labels = Counter(label(a) for a in self.answers.values())
         return {
             "status": self.status,
             "reason": self.reason,
             "planned": len(self.planned),
-            "yes": sum(1 for a in self.answers.values() if a is True),
-            "no": sum(1 for a in self.answers.values() if a is False),
-            "unclear": sum(1 for a in self.answers.values() if a is None),
+            "yes": labels["yes"],
+            "no": labels["no"],
+            "unclear": labels["unclear"],
             "checks": self.checks,
             "captions_claimed": self.captions_claimed,
             "captions_stored": self.captions_stored,
@@ -58,9 +48,8 @@ class FrameCheck:
         }
 
 
-def frame_id(result: dict) -> Optional[str]:
-    image_id = (result.get("metadata") or {}).get("image_embedding_id")
-    return str(image_id) if image_id else None
+def label(answer: Optional[bool]) -> str:
+    return "yes" if answer is True else "no" if answer is False else "unclear"
 
 
 def check_prompt(question: str) -> str:
@@ -71,8 +60,6 @@ def check_prompt(question: str) -> str:
 
 
 def verdict(planned: list[str], answers: dict) -> str:
-    """not_found only when every planned frame got a definite no; a single unclear answer,
-    a call that never happened or fewer than TURN_CALLS planned frames leave it checked."""
     if len(planned) < TURN_CALLS or any(answers.get(i) is not False for i in planned):
         return CHECKED
     return NOT_FOUND
@@ -82,25 +69,8 @@ def _caption_provider_name(video_hash: str, user_id: str) -> Optional[str]:
     from services.image_embedding_service import resolve_caption_provider
     from services.transcription_repository import transcription_repository
 
-    job = transcription_repository.get_job(video_hash, user_id)
-    if not job:
-        # No completed job owned by the caller: no provider, so no key is ever loaded.
-        return None
-    return resolve_caption_provider(job.get("params"))
-
-
-def _provider(provider_name: str, api_key: str) -> Any:
-    import llm_providers
-
-    factories = {
-        "xai": llm_providers.GrokProvider,
-        "openai": llm_providers.OpenAIProvider,
-        "anthropic": llm_providers.AnthropicProvider,
-    }
-    # A new instance per turn: the HTTP helpers keep abort flags on it.
-    provider = factories[provider_name]()
-    provider.api_key = api_key
-    return provider
+    params = transcription_repository.get_job_params(video_hash, user_id)
+    return None if params is None else resolve_caption_provider(params)
 
 
 def _claim(user_id: str, video_hash: str, check_ids: list[str], caption_ids: list[str]) -> list[dict]:
@@ -120,23 +90,17 @@ def _claim(user_id: str, video_hash: str, check_ids: list[str], caption_ids: lis
     return list(response.data or [])
 
 
-def _release(user_id: str, video_hash: str, rows: list[dict]) -> None:
+async def _release(user_id: str, video_hash: str, rows: list[dict]) -> None:
+    from services.image_embedding_service import ImageEmbeddingService
     from services.supabase_service import supabase
 
     by_claim: dict = {}
     for row in rows:
         by_claim.setdefault(row.get("frame_claimed_at"), []).append(str(row["image_id"]))
     for claimed_at, ids in by_claim.items():
-        if not claimed_at:
-            continue
-        try:
-            supabase().rpc("release_chat_caption_frames", {
-                "p_user_id": user_id, "target_video_hash": video_hash,
-                "image_ids": ids, "p_claimed_at": claimed_at,
-            }).execute()
-        except Exception as error:
-            # The lease frees them after 10 minutes; they only lose one attempt.
-            print(f"[frame-check] Releasing {len(ids)} unsent caption frames failed: {type(error).__name__}")
+        await ImageEmbeddingService._release_caption_claims(
+            supabase(), user_id, video_hash, ids, claimed_at, rpc="release_chat_caption_frames"
+        )
 
 
 async def _materialize(row: dict, user_id: str, video_hash: str) -> Optional[str]:
@@ -165,8 +129,6 @@ async def check_frames(
     to_caption: list[dict],
     timeout_seconds: float,
 ) -> FrameCheck:
-    """Claims this turn's calls, asks the yes/no question about each frame in to_check and
-    captions frames from to_caption with what the turn has left, within timeout_seconds."""
     from config import settings
     from llm_providers import CAPTION_SYSTEM_PROMPT, FRAME_CHECK_SYSTEM_PROMPT, parse_yes_no, vision_reply
     from services.chat.context import _run_in_executor
@@ -207,7 +169,9 @@ async def check_frames(
     try:
         if not check_rows:
             return done(reason="budget_exhausted")
-        provider = _provider(provider_name, api_key)
+        from services.image_embedding_service import new_caption_provider
+
+        provider = new_caption_provider(provider_name, api_key)
         prompt = check_prompt(question)
 
         async def call(row: dict, system: str, text: str, max_tokens: int):
@@ -251,13 +215,9 @@ async def check_frames(
         for task in tasks:
             if not task.done():
                 task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         unsent = [r for r in caption_rows if str(r["image_id"]) not in sent]
         if unsent:
-            try:
-                await _run_in_executor(_release, user_id, video_hash, unsent)
-            except Exception as error:
-                print(f"[frame-check] Release failed: {type(error).__name__}")
+            await _release(user_id, video_hash, unsent)
     outcome.checks = len(check_rows)
-    return done(verdict(outcome.planned, outcome.answers), None)
+    return done(verdict(outcome.planned, outcome.answers))

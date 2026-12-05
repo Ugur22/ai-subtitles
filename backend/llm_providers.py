@@ -641,7 +641,7 @@ class OpenAIProvider(OpenAIToolsMixin, BaseLLMProvider):
         from config import settings
         caption_model = settings.OPENAI_CAPTION_MODEL
         request_timeout = float(os.getenv("OPENAI_VISION_TIMEOUT_SECONDS", "45"))
-        supports_temp = not caption_model.lower().startswith(("gpt-5", "o1", "o3", "o4"))
+        supports_temp = _supports_temperature(caption_model)
         return await _caption_openai_compatible(
             self,
             image_path=image_path,
@@ -966,51 +966,19 @@ class AnthropicProvider(BaseLLMProvider):
         loaded = await asyncio.to_thread(_load_image_as_base64, image_path)
         if not loaded:
             return None
-        encoded_image, media_type = loaded
 
         from config import settings
-        caption_model = settings.ANTHROPIC_CAPTION_MODEL
-        request_timeout = float(os.getenv("ANTHROPIC_VISION_TIMEOUT_SECONDS", "45"))
-
-        payload = {
-            "model": caption_model,
-            "system": CAPTION_SYSTEM_PROMPT,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "image",
-                            "source": {
-                                "type": "base64",
-                                "media_type": media_type,
-                                "data": encoded_image,
-                            },
-                        },
-                        {"type": "text", "text": prompt},
-                    ],
-                },
-            ],
-        }
-        data = await _post_caption_json(
+        data = await _anthropic_vision_request(
             self,
-            url=f"{self.base_url}/messages",
-            headers={
-                "x-api-key": self.api_key,
-                "anthropic-version": "2023-06-01",
-                "Content-Type": "application/json",
-            },
-            payload=payload,
-            timeout_seconds=request_timeout,
-            retry_statuses=(429, 502, 503, 504, 529),
+            model=settings.ANTHROPIC_CAPTION_MODEL,
+            system=CAPTION_SYSTEM_PROMPT,
+            prompt=prompt,
+            image=loaded,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            timeout_seconds=float(os.getenv("ANTHROPIC_VISION_TIMEOUT_SECONDS", "45")),
         )
-        if not data:
-            return None
-        blocks = data.get("content") or []
-        content = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
-        return content or None
+        return _anthropic_text(data) if data else None
 
 
 class GrokProvider(OpenAIToolsMixin, BaseLLMProvider):
@@ -1423,40 +1391,65 @@ async def _caption_openai_compatible(
     loaded = await asyncio.to_thread(_load_image_as_base64, image_path)
     if not loaded:
         return None
-    encoded_image, media_type = loaded
+    data = await _openai_vision_request(
+        provider,
+        model=caption_model,
+        system=CAPTION_SYSTEM_PROMPT,
+        prompt=prompt,
+        image=loaded,
+        max_tokens=max_tokens,
+        max_tokens_key=max_tokens_key,
+        temperature=temperature if include_temperature else None,
+        timeout_seconds=timeout_seconds,
+    )
+    return _openai_text(data) if data else None
 
+
+def _supports_temperature(model: str) -> bool:
+    return not model.lower().startswith(("gpt-5", "o1", "o3", "o4"))
+
+
+async def _openai_vision_request(
+    provider: Any,
+    *,
+    model: str,
+    system: str,
+    prompt: str,
+    image: tuple[str, str],
+    max_tokens: int,
+    max_tokens_key: str,
+    temperature: Optional[float],
+    timeout_seconds: float,
+    attempts: int = 2,
+) -> Optional[Dict[str, Any]]:
+    encoded_image, media_type = image
     payload: Dict[str, Any] = {
-        "model": caption_model,
+        "model": model,
         max_tokens_key: max_tokens,
         "messages": [
-            {"role": "system", "content": CAPTION_SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {
                 "role": "user",
                 "content": [
                     {"type": "text", "text": prompt},
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": f"data:{media_type};base64,{encoded_image}"},
-                    },
+                    {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{encoded_image}"}},
                 ],
             },
         ],
     }
-    if include_temperature:
+    if temperature is not None:
         payload["temperature"] = temperature
-
-    data = await _post_caption_json(
+    return await _post_caption_json(
         provider,
         url=f"{provider.base_url}/chat/completions",
-        headers={
-            "Authorization": f"Bearer {provider.api_key}",
-            "Content-Type": "application/json",
-        },
+        headers={"Authorization": f"Bearer {provider.api_key}", "Content-Type": "application/json"},
         payload=payload,
         timeout_seconds=timeout_seconds,
+        attempts=attempts,
     )
-    if not data:
-        return None
+
+
+def _openai_text(data: Dict[str, Any]) -> Optional[str]:
     choices = data.get("choices") or []
     if not choices:
         return None
@@ -1464,10 +1457,56 @@ async def _caption_openai_compatible(
     return content.strip() or None
 
 
+async def _anthropic_vision_request(
+    provider: Any,
+    *,
+    model: str,
+    system: str,
+    prompt: str,
+    image: tuple[str, str],
+    max_tokens: int,
+    temperature: float,
+    timeout_seconds: float,
+    attempts: int = 2,
+) -> Optional[Dict[str, Any]]:
+    encoded_image, media_type = image
+    payload = {
+        "model": model,
+        "system": system,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": encoded_image}},
+                    {"type": "text", "text": prompt},
+                ],
+            },
+        ],
+    }
+    return await _post_caption_json(
+        provider,
+        url=f"{provider.base_url}/messages",
+        headers={
+            "x-api-key": provider.api_key,
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+        },
+        payload=payload,
+        timeout_seconds=timeout_seconds,
+        retry_statuses=(429, 502, 503, 504, 529),
+        attempts=attempts,
+    )
+
+
+def _anthropic_text(data: Dict[str, Any]) -> Optional[str]:
+    blocks = data.get("content") or []
+    return "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip() or None
+
+
 @dataclass
 class VisionReply:
-    """One chat vision call's text and token usage, returned to the caller rather than kept
-    on the provider object."""
     text: Optional[str] = None
     input_tokens: int = 0
     output_tokens: int = 0
@@ -1490,9 +1529,6 @@ async def vision_reply(
     max_tokens: int,
     timeout_seconds: float,
 ) -> VisionReply:
-    """One request to the ingest caption model of `provider_name` (xai, openai or anthropic)
-    with one image: a single attempt, no retry, so one claimed call is at most one billed
-    request. Never raises; a failure is an empty reply."""
     from config import settings
 
     if not getattr(provider, "api_key", None):
@@ -1500,57 +1536,29 @@ async def vision_reply(
     loaded = await asyncio.to_thread(_load_image_as_base64, image_path)
     if not loaded:
         return VisionReply()
-    encoded_image, media_type = loaded
-    timeout_seconds = max(0.5, float(timeout_seconds))
-
+    request = dict(
+        system=system, prompt=prompt, image=loaded, max_tokens=max_tokens,
+        timeout_seconds=max(0.5, float(timeout_seconds)), attempts=1,
+    )
     if provider_name == "anthropic":
-        payload: Dict[str, Any] = {
-            "model": settings.ANTHROPIC_CAPTION_MODEL,
-            "system": system,
-            "temperature": 0.0,
-            "max_tokens": max_tokens,
-            "messages": [{"role": "user", "content": [
-                {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": encoded_image}},
-                {"type": "text", "text": prompt},
-            ]}],
-        }
-        data = await _post_caption_json(
-            provider,
-            url=f"{provider.base_url}/messages",
-            headers={"x-api-key": provider.api_key, "anthropic-version": "2023-06-01",
-                     "Content-Type": "application/json"},
-            payload=payload, timeout_seconds=timeout_seconds, attempts=1,
+        data = await _anthropic_vision_request(
+            provider, model=settings.ANTHROPIC_CAPTION_MODEL, temperature=0.0, **request
         )
-        if not data:
-            return VisionReply()
-        text = "".join(b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text")
+        text = _anthropic_text(data) if data else None
     else:
-        model = settings.OPENAI_CAPTION_MODEL if provider_name == "openai" else settings.XAI_CAPTION_MODEL
-        payload = {
-            "model": model,
-            ("max_completion_tokens" if provider_name == "openai" else "max_tokens"): max_tokens,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": [
-                    {"type": "text", "text": prompt},
-                    {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{encoded_image}"}},
-                ]},
-            ],
-        }
-        if not (provider_name == "openai" and model.lower().startswith(("gpt-5", "o1", "o3", "o4"))):
-            payload["temperature"] = 0.0
-        data = await _post_caption_json(
-            provider,
-            url=f"{provider.base_url}/chat/completions",
-            headers={"Authorization": f"Bearer {provider.api_key}", "Content-Type": "application/json"},
-            payload=payload, timeout_seconds=timeout_seconds, attempts=1,
+        openai = provider_name == "openai"
+        model = settings.OPENAI_CAPTION_MODEL if openai else settings.XAI_CAPTION_MODEL
+        data = await _openai_vision_request(
+            provider, model=model,
+            max_tokens_key="max_completion_tokens" if openai else "max_tokens",
+            temperature=0.0 if _supports_temperature(model) or not openai else None,
+            **request,
         )
-        if not data:
-            return VisionReply()
-        choices = data.get("choices") or []
-        text = ((choices[0].get("message") or {}).get("content") or "") if choices else ""
+        text = _openai_text(data) if data else None
+    if not data:
+        return VisionReply()
     input_tokens, output_tokens = _vision_usage(data)
-    return VisionReply(text=text.strip() or None, input_tokens=input_tokens, output_tokens=output_tokens)
+    return VisionReply(text=text, input_tokens=input_tokens, output_tokens=output_tokens)
 
 
 FRAME_CHECK_SYSTEM_PROMPT = (
@@ -1561,7 +1569,6 @@ FRAME_CHECK_SYSTEM_PROMPT = (
 
 
 def parse_yes_no(text: Optional[str]) -> Optional[bool]:
-    """True for a reply that starts with yes, False for no, None for anything else."""
     import re
 
     match = re.match(r"\W*(yes|no)\b", (text or "").strip().lower())

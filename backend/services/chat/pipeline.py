@@ -29,6 +29,7 @@ from services.chat.providers import (
 )
 from services.chat.query import _active_visual_ranges, _resolve_contextual_visual_question, _user_visual_search_config
 from services.chat.text_retrieval import _retrieve_text_context
+from services.chat import frame_check
 from services.chat.visual_retrieval import _retrieve_visual_context
 
 NO_RESULTS_ANSWER = "I couldn't find relevant information in the video to answer your question."
@@ -98,7 +99,6 @@ class Retrieved:
     followup_ranges: list = field(default_factory=list)
     # True when frames from visual_ranges are already in image_paths.
     scene_frames_attached: bool = False
-    # "not_found_in_checked" when every screenshot the frame check looked at answered no (ADR 0006).
     visual_evidence: Optional[str] = None
 
     @property
@@ -321,18 +321,12 @@ async def retrieve(ctx: ChatContext) -> AsyncIterator[Union[dict, EarlyAnswer, R
         scene_frames_attached=bool(served_ranges),
         visual_evidence=visual_evidence,
     )
-    if visual_evidence == "not_found_in_checked" and not retrieved.all_sources and not has_user_images:
-        # Nothing else to answer from: say what the check found, not the generic no-results line.
-        yield EarlyAnswer(
-            response={**_no_results(ctx), "answer": NOT_FOUND_IN_CHECKED_ANSWER},
-            metered=False,
-            visual_query_used=visual_query_used,
-            visual_query_variants=visual_query_variants,
-        )
-        return
     if not retrieved.all_sources and not has_user_images:
+        response = _no_results(ctx)
+        if visual_evidence == frame_check.NOT_FOUND:
+            response["answer"] = NOT_FOUND_IN_CHECKED_ANSWER
         yield EarlyAnswer(
-            response=_no_results(ctx),
+            response=response,
             metered=False,
             visual_query_used=visual_query_used,
             visual_query_variants=visual_query_variants,

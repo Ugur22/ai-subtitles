@@ -36,6 +36,20 @@ class TranscriptionRepository:
         response = query.order("created_at", desc=True).limit(1).execute()
         return response.data[0] if response.data else None
 
+    def get_job_params(self, video_hash: str, user_id: str) -> Optional[dict[str, Any]]:
+        response = (
+            self._client_factory()
+            .table("jobs")
+            .select("params")
+            .eq("video_hash", video_hash)
+            .eq("user_id", user_id)
+            .eq("status", "completed")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        return (response.data[0].get("params") or {}) if response.data else None
+
     def get_job_by_media_key(
         self,
         media_key: str,

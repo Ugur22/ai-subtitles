@@ -37,18 +37,16 @@ from typing import Any, Callable, Dict, List, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from evals.evaluate_visual_retrieval import load_cases, validate_case, window_hits  # noqa: E402
+from services.chat.frame_check import NOT_FOUND, TURN_CALLS  # noqa: E402
+from services.chat.visual_retrieval import _SELECTION_RANKS_REPORTED  # noqa: E402
 
 DEFAULT_TOP_K = 6
 DEFAULT_TOLERANCE_SECONDS = 10.0
-NOT_FOUND = "not_found_in_checked"
-CHECKED_RANKS = 4
-REPORTED_RANKS = 10
 DEFAULT_MUST_IMPROVE = ("P2", "P4")
 DEFAULT_MUST_NOT_WORSEN = ("P1", "S1", "R1")
 
 
 def case_code(case: Dict[str, Any]) -> str:
-    """The short id a case name starts with ("P2 people in red jumpsuits" -> "P2")."""
     return str(case["name"]).split()[0]
 
 
@@ -57,12 +55,11 @@ def frame_hits(starts: List[float], windows: List[List[float]], tolerance: float
 
 
 def score_run(case: Dict[str, Any], vis: Dict[str, Any], top_k: int, tolerance: float) -> Dict[str, Any]:
-    """One retrieval of one case, measured against its expected windows."""
     windows = case["expected_windows"]
     starts = [float(s.get("start") or 0.0) for s in vis.get("visual_sources") or []][:top_k]
     diag = vis.get("visual_diagnostics")
     check = dict(getattr(diag, "frame_check", None) or {})
-    ranked = list(getattr(diag, "selection_rank_starts", None) or [])
+    ranked = list(getattr(diag, "_selection_rank_starts", None) or [])
     hits = frame_hits(starts, windows, tolerance) if windows else None
     return {
         "starts": [round(s, 1) for s in starts],
@@ -71,7 +68,7 @@ def score_run(case: Dict[str, Any], vis: Dict[str, Any], top_k: int, tolerance: 
         "not_found": vis.get("visual_evidence") == NOT_FOUND,
         "check": check,
         "correct_at_ranks_5_10": (
-            frame_hits(ranked[CHECKED_RANKS:REPORTED_RANKS], windows, tolerance) if windows and ranked else None
+            frame_hits(ranked[TURN_CALLS:_SELECTION_RANKS_REPORTED], windows, tolerance) if windows and ranked else None
         ),
     }
 
@@ -109,7 +106,6 @@ def pass_bar(
     must_improve=DEFAULT_MUST_IMPROVE,
     must_not_worsen=DEFAULT_MUST_NOT_WORSEN,
 ) -> List[Dict[str, Any]]:
-    """The pass bar from the frame-check brief; a rule with no matching case is n/a, not a pass."""
     by_code = {r["code"]: r for r in rows}
     results = []
 
@@ -165,8 +161,6 @@ def run(
     must_improve=DEFAULT_MUST_IMPROVE,
     must_not_worsen=DEFAULT_MUST_NOT_WORSEN,
 ) -> Dict[str, Any]:
-    """retrieve(case) returns _retrieve_visual_context's result for the case under the current
-    CHAT_FRAME_CHECK_ENABLED setting; run() switches it off for the baselines, then on."""
     from config import settings
 
     saved = settings.CHAT_FRAME_CHECK_ENABLED

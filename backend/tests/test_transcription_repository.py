@@ -90,6 +90,18 @@ def test_reads_are_isolated_by_owner():
     assert repository.get_transcription("shared-hash", "unknown-user") is None
 
 
+def test_job_params_are_read_for_the_owners_completed_job_only():
+    jobs = rows()
+    jobs[1]["params"] = {"caption_provider": "openai"}
+    repository = TranscriptionRepository(lambda: Client(jobs))
+
+    assert repository.get_job_params("shared-hash", "user-b") == {"caption_provider": "openai"}
+    assert repository.get_job_params("shared-hash", "user-a") == {}
+    assert repository.get_job_params("shared-hash", "unknown-user") is None
+    jobs[1]["status"] = "processing"
+    assert repository.get_job_params("shared-hash", "user-b") is None
+
+
 def test_update_and_delete_are_isolated_by_owner():
     records = rows()
     repository = TranscriptionRepository(lambda: Client(records))

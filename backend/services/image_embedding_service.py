@@ -45,6 +45,22 @@ def resolve_caption_provider(params: Optional[Dict]) -> Optional[str]:
     return normalized if normalized in CAPTION_PROVIDERS else None
 
 
+def new_caption_provider(name: str, api_key: Optional[str] = None):
+    import llm_providers
+
+    factory = {
+        "xai": llm_providers.GrokProvider,
+        "openai": llm_providers.OpenAIProvider,
+        "anthropic": llm_providers.AnthropicProvider,
+    }.get(_normalized_caption_provider(name))
+    if not factory:
+        return None
+    provider = factory()
+    if api_key:
+        provider.api_key = api_key
+    return provider
+
+
 def _normalized_caption_provider(name: Optional[str]) -> str:
     normalized = (name or "").strip().lower()
     return "xai" if normalized == "grok" else normalized
@@ -983,7 +999,6 @@ class ImageEmbeddingService:
                 .eq("caption_embedding_model", model_name)
             )
             if leave_out_chat:
-                # Chat captions have their own budget (migration 031, ADR 0006).
                 query = query.neq("caption_origin", "chat")
             result = query.limit(1).execute()
             return int(result.count) if result.count is not None else len(result.data or [])
@@ -991,9 +1006,9 @@ class ImageEmbeddingService:
         try:
             return count(leave_out_chat=True)
         except Exception as error:
-            # Before migration 031 the column is missing. Counting every caption keeps the
-            # cap closed; an error here would count as 0 and re-caption up to the full cap.
-            print(f"[ImageEmbedding] Caption count without the chat filter ({type(error).__name__})")
+            if "caption_origin" not in str(error):
+                raise
+            print("[ImageEmbedding] caption_origin is missing (migration 031 not applied); counting every caption")
             return count(leave_out_chat=False)
 
     @staticmethod
@@ -1085,23 +1100,9 @@ class ImageEmbeddingService:
             return
         if require_user_key and not api_key:
             return
-        import llm_providers
-
-        normalized_provider = _normalized_caption_provider(caption_provider)
-        provider_factories = {
-            "xai": lambda: llm_providers.GrokProvider(),
-            "openai": lambda: llm_providers.OpenAIProvider(),
-            "anthropic": lambda: llm_providers.AnthropicProvider(),
-        }
-        factory = provider_factories.get(normalized_provider)
-        if not factory:
-            return
-
         # Checked before claiming: a claim spends one of the frame's attempts.
-        provider = factory()
-        if api_key:
-            provider.api_key = api_key
-        if not provider.is_available():
+        provider = new_caption_provider(caption_provider, api_key)
+        if not provider or not provider.is_available():
             return
 
         model_name = settings.TEXT_EMBEDDING_MODEL
@@ -1219,9 +1220,6 @@ class ImageEmbeddingService:
                     except OSError:
                         pass
 
-        async def store(row, caption: str) -> bool:
-            return await self.store_caption(user_id, video_hash, row["id"], caption, client=client)
-
         async def caption_one(row) -> None:
             nonlocal done
             async with semaphore:
@@ -1231,7 +1229,7 @@ class ImageEmbeddingService:
                     # Stored per frame, before progress_cb (which can raise JobCancelled),
                     # so a cancel or timeout keeps every frame already paid for.
                     caption = await generate(row)
-                    if caption and await store(row, caption):
+                    if caption and await self.store_caption(user_id, video_hash, row["id"], caption, client=client):
                         run.stored += 1
                 finally:
                     done += 1
@@ -1256,8 +1254,6 @@ class ImageEmbeddingService:
     async def store_caption(
         self, user_id: str, video_hash: str, image_id: str, caption: str, client=None
     ) -> bool:
-        """Embeds a caption and its sentences and stores them on the owner's frame
-        (store_image_caption is owner-scoped). Never raises."""
         if not user_id:
             return False
         model_name = settings.TEXT_EMBEDDING_MODEL
@@ -1290,13 +1286,14 @@ class ImageEmbeddingService:
 
     @staticmethod
     async def _release_caption_claims(
-        client, user_id: str, video_hash: str, image_ids: List[str], claimed_at: Optional[str]
+        client, user_id: str, video_hash: str, image_ids: List[str], claimed_at: Optional[str],
+        rpc: str = "release_caption_frames",
     ) -> None:
         if not claimed_at:
             return
         try:
             await asyncio.to_thread(
-                lambda: client.rpc("release_caption_frames", {
+                lambda: client.rpc(rpc, {
                     "p_user_id": user_id,
                     "target_video_hash": video_hash,
                     "image_ids": image_ids,

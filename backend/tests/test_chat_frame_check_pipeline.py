@@ -1,4 +1,3 @@
-"""The chat pipeline when the frame check (ADR 0006) found nothing in the screenshots it checked."""
 import asyncio
 
 from models import ChatRequest
@@ -6,7 +5,6 @@ from routers import chat
 from services.chat import pipeline
 from test_chat_pipeline import ANSWER, TEXT_SOURCES, _of_type, _request, _stream_events
 
-# The chat_env fixture: retrieval and the provider faked as in test_chat_pipeline.py.
 pytest_plugins = ["test_chat_pipeline"]
 
 NOTE = "Screenshot check: none of the checked screenshots shows it."
