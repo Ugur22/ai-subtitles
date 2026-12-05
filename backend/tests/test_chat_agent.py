@@ -420,7 +420,6 @@ def test_confirmed_frames_stay_first_when_the_planner_reads_a_range(gate, frames
     _events, result = run(visual_ctx(question, n_images=3), Planner([read_visuals(("05:00", "05:20"))]), r)
 
     assert result.image_paths[:2] == [f["screenshot_url"] for f in confirmed]
-    # The range's frame at 300 s repeats a confirmed one; the one at 310 s fills the last slot.
     assert len(result.image_paths) == 3 and result.image_paths[2].endswith("/310.00.jpg")
     assert [s["frame_check"] for s in result.visual_sources] == ["yes", "yes", None]
 

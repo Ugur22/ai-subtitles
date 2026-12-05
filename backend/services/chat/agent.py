@@ -291,13 +291,23 @@ def _get_images_in_range(
     )
 
 
-async def _read_visuals(ctx, args: Dict[str, Any]) -> Tuple[str, str, Optional[Tuple[float, float]]]:
+_PREVIOUS_SCENE_ERROR = (
+    "Error: that range is the previous answer's scene and this question is not about it; "
+    "pick a range from the overview."
+)
+
+
+async def _read_visuals(
+    ctx, args: Dict[str, Any], closed_ranges: List[Tuple[float, float]]
+) -> Tuple[str, str, Optional[Tuple[float, float]]]:
     bounds = _time_range(args, required=True)
     if isinstance(bounds, str):
         return "Reading visuals", bounds, None
     start, end = bounds
     end = min(end, start + READ_MAX_SECONDS)
     label = f"Reading visuals {_range_label(start, end)}"
+    if any(start < closed_end and closed_start < end for closed_start, closed_end in closed_ranges):
+        return label, _PREVIOUS_SCENE_ERROR, None
     rows = await asyncio.to_thread(
         _get_images_in_range,
         ctx.chat_request.video_hash,
@@ -327,23 +337,17 @@ async def _attach_visual_range_frames(ctx, retrieved, visual_ranges: List[Tuple[
     if not visual_ranges or not getattr(ctx, "include_visuals", False):
         return retrieved
     from services.chat.query import _clean_query_for_retrieval
-    from services.chat.visual_retrieval import (
-        _MIN_FRAME_SPACING_SECONDS, _format_visual_results, _frame_start, _frames_for_ranges,
-    )
+    from services.chat.visual_retrieval import _format_visual_results, _frames_for_ranges, _spaced_after
 
     video_hash = ctx.chat_request.video_hash
     n_images = getattr(ctx.chat_request, "n_images", None) or 6
     question = _clean_query_for_retrieval(getattr(retrieved, "question", "") or "")
-    frames, _ranked = await _frames_for_ranges(video_hash, ctx.user_id, visual_ranges, n_images, question)
-    confirmed = list(getattr(retrieved, "confirmed_frames", None) or [])[:n_images]
+    confirmed = retrieved.confirmed_frames[:n_images]
+    frames: list = []
+    if len(confirmed) < n_images:
+        frames, _ranked = await _frames_for_ranges(video_hash, ctx.user_id, visual_ranges, n_images, question)
     if confirmed:
-        # Frames the frame check confirmed answer the question; the read range adds the rest.
-        starts = [_frame_start(frame) for frame in confirmed]
-        extra = [
-            frame for frame in frames
-            if all(abs(_frame_start(frame) - start) >= _MIN_FRAME_SPACING_SECONDS for start in starts)
-        ]
-        frames = confirmed + extra[: n_images - len(confirmed)]
+        frames = confirmed + _spaced_after(confirmed, frames, n_images)
     owned_results, image_paths, visual_context, visual_sources = _format_visual_results(frames, video_hash)
     if not owned_results:
         return retrieved
@@ -403,38 +407,14 @@ def _planner_messages(
     return [{"role": "system", "content": PLANNER_PROMPT}, {"role": "user", "content": "\n".join(parts)}]
 
 
-_PREVIOUS_SCENE_ERROR = (
-    "Error: that range is the previous answer's scene and this question is not about it; "
-    "pick a range from the overview."
-)
-
-
-def _previous_scene_ranges(ctx, question: str) -> List[Tuple[float, float]]:
-    """The previous answer's ranges read_visuals may not reopen: empty when the question is a
-    follow-up about that scene or names its own time range."""
+def _closed_scene_ranges(ctx, question: str) -> List[Tuple[float, float]]:
     request = ctx.chat_request
-    prior = getattr(request, "prior_visual_ranges", None) or []
-    history = getattr(request, "conversation_history", None)
+    prior = request.prior_visual_ranges or []
     if not prior or _extract_time_range(question or "") is not None:
         return []
-    if _active_visual_ranges(question, history, prior):
+    if _active_visual_ranges(question, request.conversation_history, prior):
         return []
     return merge_visual_ranges(prior)
-
-
-def _overlaps_any(bounds: Tuple[float, float], ranges: List[Tuple[float, float]]) -> bool:
-    start, end = bounds
-    return any(start < other_end and other_start < end for other_start, other_end in ranges)
-
-
-def _reads_previous_scene(args: Dict[str, Any], previous_scene: List[Tuple[float, float]]) -> bool:
-    if not previous_scene:
-        return False
-    bounds = _time_range(args, required=True)
-    if isinstance(bounds, str):
-        return False
-    start, end = bounds
-    return _overlaps_any((start, min(end, start + READ_MAX_SECONDS)), previous_scene)
 
 
 def _planner(provider):
@@ -463,7 +443,7 @@ async def _run_loop(ctx, provider, tree: Tree, overview: str, retrieved, state: 
         active_ranges=retrieved.visual_ranges,
         frames_attached=retrieved.scene_frames_attached,
     )
-    previous_scene = _previous_scene_ranges(ctx, retrieved.question)
+    closed_ranges = _closed_scene_ranges(ctx, retrieved.question)
     seen: set = set()
     seen_sources = {(round(s["start"], 2), round(s["end"], 2)) for s in retrieved.sources if "start" in s}
     used_chars = 0
@@ -501,11 +481,9 @@ async def _run_loop(ctx, provider, tree: Tree, overview: str, retrieved, state: 
                 label, output = _list_scenes(tree, call.arguments)
             elif call.name == "read_transcript":
                 label, output, sources = _read_transcript(segments, call.arguments)
-            elif call.name == "read_visuals" and _reads_previous_scene(call.arguments, previous_scene):
-                label, output = "Reading visuals", _PREVIOUS_SCENE_ERROR
             elif call.name == "read_visuals":
                 label, output, visual_range = await asyncio.wait_for(
-                    _read_visuals(ctx, call.arguments),
+                    _read_visuals(ctx, call.arguments, closed_ranges),
                     timeout=max(deadline - time.monotonic(), 0.1),
                 )
             elif call.name == "search_transcript":

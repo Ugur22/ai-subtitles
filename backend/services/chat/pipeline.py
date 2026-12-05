@@ -100,8 +100,6 @@ class Retrieved:
     # True when frames from visual_ranges are already in image_paths.
     scene_frames_attached: bool = False
     visual_evidence: Optional[str] = None
-    # Search frames the frame check answered "yes" for: kept first when the planner's
-    # read_visuals replaces the screenshots.
     confirmed_frames: list = field(default_factory=list)
 
     @property
