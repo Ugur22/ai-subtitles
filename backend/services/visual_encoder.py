@@ -34,26 +34,6 @@ def combined_scores(clip_scores, siglip_scores, siglip_weight: float):
     return (1.0 - siglip_weight) * clip_scores + siglip_weight * on_clip_scale(siglip_scores)
 
 
-def zscore(scores):
-    import numpy as np
-
-    scores = np.asarray(scores, dtype=np.float32)
-    std = scores.std(axis=0, keepdims=True)
-    return (scores - scores.mean(axis=0, keepdims=True)) / np.where(std == 0, 1.0, std)
-
-
-def weakest_part(part_scores):
-    return part_scores.min(axis=1)
-
-
-def weakest_part_z(part_scores):
-    return zscore(part_scores).min(axis=1)
-
-
-def whole_and_weakest_part_z(whole_scores, part_scores):
-    return 0.5 * zscore(whole_scores) + 0.5 * weakest_part_z(part_scores)
-
-
 def _siglip_classes():
     from transformers import AutoProcessor, SiglipModel
 
