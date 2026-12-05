@@ -369,3 +369,32 @@ def test_attach_visual_range_frames_evenly_samples_across_multiple_ranges(monkey
     assert any("100.00.jpg" in p for p in updated.image_paths)
     assert any("2010.00.jpg" in p for p in updated.image_paths)
 
+
+
+@pytest.mark.parametrize("evidence, label", [("not_found_in_checked", "Not checked"), (None, "Time range")])
+def test_agent_range_frames_after_a_not_found_check_are_labelled_not_checked(monkeypatch, evidence, label):
+    monkeypatch.setattr(visual_retrieval, "_owner_scoped_screenshot_url", lambda ref, vh: ref)
+
+    def fake_get_images(video_hash, user_id, start, end, limit=None, sign_urls=True):
+        return [{
+            "screenshot_url": f"https://signed/{start + offset:.2f}.jpg",
+            "metadata": {"video_hash": video_hash, "segment_id": f"s{offset}", "image_embedding_id": f"i{offset}",
+                         "start": start + offset, "end": start + offset + 5.0, "speaker": "VISUAL"},
+            "similarity": 1.0, "caption": "Frame", "source": "time_range",
+        } for offset in (0.0, 10.0)]
+
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "get_images_in_range", fake_get_images)
+    ctx = SimpleNamespace(
+        chat_request=ChatRequest(question="q", video_hash=HASH, provider="openai", include_visuals=True),
+        user_id=USER_A,
+        include_visuals=True,
+    )
+    initial = Retrieved(
+        question="q", context="", sources=[], image_paths=[], visual_context="", visual_sources=[],
+        visual_query_used=None, visual_query_variants=[], audio_context="", audio_sources=[],
+        visual_evidence=evidence,
+    )
+
+    updated = asyncio.run(agent._attach_visual_range_frames(ctx, initial, [(300.0, 320.0)]))
+
+    assert [s["evidence_label"] for s in updated.visual_sources] == [label, label]

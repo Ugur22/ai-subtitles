@@ -86,6 +86,15 @@ def _format_visual_results(
     return owned_image_results, image_paths, "\n".join(visual_parts), visual_sources
 
 
+NOT_CHECKED_LABEL = "Not checked"
+
+
+def _label_unchecked(visual_sources: list[dict]) -> None:
+    for source in visual_sources:
+        if not source.get("frame_check"):
+            source["evidence_label"] = NOT_CHECKED_LABEL
+
+
 _NON_PERSON_SPEAKERS = frozenset({"", "unknown", "visual", "ambient", "silent", "none"})
 
 
@@ -1255,6 +1264,7 @@ async def _retrieve_visual_context_impl(
             diag.exclude("not_owned", chosen - len(image_results))
             diag.record_selection(image_results)
             if visual_evidence == frame_check.NOT_FOUND:
+                _label_unchecked(visual_sources)
                 note = _FRAME_CHECK_NOT_FOUND_NOTE.format(n=diag.frame_check["planned"])
                 visual_context = f"{note}\n{visual_context}" if visual_context else note
             print(f"Found {len(image_results)} relevant images")
