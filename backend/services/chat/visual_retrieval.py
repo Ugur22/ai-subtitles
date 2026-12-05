@@ -2,7 +2,7 @@
 import asyncio
 import math
 import time
-from typing import Awaitable, Callable, Optional
+from typing import Awaitable, Callable, Iterable, Optional
 from models.chat import MAX_VISUAL_RANGE_SECONDS
 from services.image_embedding_service import image_embedding_service
 from services.chat.context import _chat_user_id, _hash_resources_allowed, _run_in_executor, get_transcription_from_any_source
@@ -685,21 +685,27 @@ def _refill_after_check(
     score_key: Callable[[dict], float],
     vectors: dict,
 ) -> list[dict]:
+    if len(kept) >= n_images:
+        return []
+    rest = [r for r in pool if _image_result_key(r) not in excluded_keys]
+    return _spaced_after(kept, _mmr_order(rest, score_key, vectors, picked=tuple(kept)), n_images)
+
+
+def _spaced_after(kept: list[dict], candidates: Iterable[dict], n_images: int) -> list[dict]:
     needed = n_images - len(kept)
     if needed <= 0:
         return []
-    rest = [r for r in pool if _image_result_key(r) not in excluded_keys]
     starts = [_frame_start(r) for r in kept]
-    refills: list[dict] = []
-    for item in _mmr_order(rest, score_key, vectors, picked=tuple(kept)):
+    added: list[dict] = []
+    for item in candidates:
         start = _frame_start(item)
         if any(abs(start - other) < _MIN_FRAME_SPACING_SECONDS for other in starts):
             continue
-        refills.append(item)
+        added.append(item)
         starts.append(start)
-        if len(refills) == needed:
+        if len(added) == needed:
             break
-    return refills
+    return added
 
 
 async def _apply_frame_check(
@@ -1270,6 +1276,7 @@ async def _retrieve_visual_context_impl(
             "speaker_names": speaker_names,
             "followup_ranges": _scene_ranges_around(image_results),
             "visual_evidence": visual_evidence,
+            "frames_checked": (diag.frame_check or {}).get("planned", 0),
         }
 
     except Exception as e:

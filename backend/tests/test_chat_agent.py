@@ -364,3 +364,110 @@ def test_lookups_over_the_budget_add_no_sources_or_chips(gate, monkeypatch):
     _events, result = run(ctx(), planner)
     assert result.tool_calls == [] and result.sources == CLASSIC_SOURCES
     assert "EXTRA LOOKUPS" not in result.overview_context
+
+
+PRIOR_SCENE = [(150.0, 168.0)]
+PRIOR_HISTORY = [
+    {"role": "user", "content": "What does she pick up?"},
+    {"role": "assistant", "content": "She picks up the keys from the table."},
+]
+
+
+def _frame(start, source="time_range", **extra):
+    return {
+        "screenshot_url": f"https://signed/screenshots/{USER}/{HASH}/{start:.2f}.jpg",
+        "metadata": {"video_hash": HASH, "segment_id": f"s{start}", "image_embedding_id": f"i{start}",
+                     "start": start, "end": start + 5.0, "speaker": "VISUAL"},
+        "similarity": 1.0, "caption": f"Frame {start:.0f}", "source": source, **extra,
+    }
+
+
+@pytest.fixture
+def frames(monkeypatch):
+    from services.chat import visual_retrieval
+
+    def get_images(video_hash, user_id, start, end, limit=None, sign_urls=True):
+        starts = [start, start + 10.0]
+        if not sign_urls:
+            return [{"start_time": s, "end_time": s + 5.0, "caption": f"Frame {s:.0f}"} for s in starts]
+        return [_frame(s) for s in starts][: limit or None]
+
+    monkeypatch.setattr(visual_retrieval, "_owner_scoped_screenshot_url", lambda ref, vh: ref)
+    monkeypatch.setattr(visual_retrieval.image_embedding_service, "get_images_in_range", get_images)
+
+
+def visual_ctx(question, history=None, prior=None, n_images=6):
+    context = ctx(history=history)
+    context.chat_request = ChatRequest(
+        question=question, video_hash=HASH, provider="openai", include_visuals=True, n_images=n_images,
+        conversation_history=history, prior_visual_ranges=prior,
+    )
+    context.include_visuals = True
+    return context
+
+
+def read_visuals(*ranges):
+    return ToolTurn(text="", tool_calls=[
+        ToolCall(str(i), "read_visuals", {"start": start, "end": end}) for i, (start, end) in enumerate(ranges)
+    ])
+
+
+def test_confirmed_frames_stay_first_when_the_planner_reads_a_range(gate, frames):
+    question = "What happens when the car arrives?"
+    confirmed = [_frame(300.0, source="clip", frame_check="yes"), _frame(900.0, source="clip", frame_check="yes")]
+    r = replace(retrieved(question), image_paths=[f["screenshot_url"] for f in confirmed], confirmed_frames=confirmed)
+
+    _events, result = run(visual_ctx(question, n_images=3), Planner([read_visuals(("05:00", "05:20"))]), r)
+
+    assert result.image_paths[:2] == [f["screenshot_url"] for f in confirmed]
+    assert len(result.image_paths) == 3 and result.image_paths[2].endswith("/310.00.jpg")
+    assert [s["frame_check"] for s in result.visual_sources] == ["yes", "yes", None]
+
+
+def test_a_followup_about_the_previous_scene_can_read_it_again(gate, frames):
+    question = "What happens there?"
+    r = replace(retrieved(question), visual_ranges=list(PRIOR_SCENE))
+
+    _events, result = run(
+        visual_ctx(question, history=PRIOR_HISTORY, prior=PRIOR_SCENE), Planner([read_visuals(("150", "168"))]), r
+    )
+
+    assert [c["name"] for c in result.tool_calls] == ["read_visuals"]
+    assert (150.0, 168.0) in result.visual_ranges
+    assert any(p.endswith("/150.00.jpg") for p in result.image_paths)
+
+
+def test_a_new_question_cannot_reopen_the_previous_scene(gate, frames):
+    question = "Why does the driver leave the garage?"
+    planner = Planner([read_visuals(("150", "168"), ("300", "320"))])
+
+    _events, result = run(visual_ctx(question, history=PRIOR_HISTORY, prior=PRIOR_SCENE), planner, retrieved(question))
+
+    tool_outputs = [m["content"] for m in planner.seen_messages[1] if m["role"] == "tool"]
+    assert tool_outputs[0] == agent._PREVIOUS_SCENE_ERROR
+    assert result.visual_ranges == [(300.0, 320.0)]
+    assert [c["label"] for c in result.tool_calls] == ["Reading visuals 00:05:00-00:05:20"]
+    assert result.image_paths and not any("/150.00.jpg" in p or "/160.00.jpg" in p for p in result.image_paths)
+
+
+def test_a_question_naming_its_own_time_can_read_that_range(gate, frames):
+    question = "Why does the driver leave at 02:30?"
+    planner = Planner([read_visuals(("150", "168"))])
+
+    _events, result = run(visual_ctx(question, history=PRIOR_HISTORY, prior=PRIOR_SCENE), planner, retrieved(question))
+
+    assert result.visual_ranges == [(150.0, 168.0)]
+
+
+def test_a_not_found_frame_check_still_says_so_when_the_planner_reads_a_range(gate, frames):
+    from services.chat import frame_check
+    from services.chat.visual_retrieval import _FRAME_CHECK_NOT_FOUND_NOTE
+
+    question = "What happens when the police car arrives?"
+    note = _FRAME_CHECK_NOT_FOUND_NOTE.format(n=4)
+    r = replace(retrieved(question), visual_context=note, visual_evidence=frame_check.NOT_FOUND, frames_checked=4)
+
+    _events, result = run(visual_ctx(question), Planner([read_visuals(("05:00", "05:20"))]), r)
+
+    assert result.image_paths and result.visual_context.startswith(note + "\n")
+    assert "Frame 300" in result.visual_context

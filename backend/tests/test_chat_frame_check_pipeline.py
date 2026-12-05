@@ -81,3 +81,28 @@ def test_attached_user_images_still_reach_the_model(chat_env, monkeypatch):
     retrieved = items[-1]
     assert isinstance(retrieved, pipeline.Retrieved)
     assert retrieved.visual_evidence == "not_found_in_checked"
+
+
+def test_frames_the_check_confirmed_are_kept_for_the_planner(chat_env, monkeypatch):
+    yes = {"screenshot_url": "https://signed/a.jpg", "metadata": {"start": 10.0, "end": 15.0}, "frame_check": "yes"}
+    unsure = {"screenshot_url": "https://signed/b.jpg", "metadata": {"start": 40.0, "end": 45.0}, "frame_check": "unsure"}
+    unchecked = {"screenshot_url": "https://signed/c.jpg", "metadata": {"start": 70.0, "end": 75.0}}
+
+    async def visual_context(_video, _question, _n, **_kwargs):
+        return {
+            "images_indexed": True, "image_paths": ["https://signed/a.jpg", "https://signed/b.jpg", "https://signed/c.jpg"],
+            "visual_context": "", "visual_sources": [], "visual_query_used": "police car", "visual_query_variants": [],
+            "image_results": [yes, unsure, unchecked], "followup_ranges": [], "visual_evidence": None,
+            "frames_checked": 2,
+        }
+
+    monkeypatch.setattr(pipeline, "_retrieve_visual_context", visual_context)
+    ctx = pipeline.ChatContext(request=_request(), chat_request=_visual_request(), user_id="owner-1", owned_transcription={})
+
+    async def collect():
+        return [item async for item in pipeline.retrieve(ctx)]
+
+    retrieved = asyncio.run(collect())[-1]
+    assert isinstance(retrieved, pipeline.Retrieved)
+    assert retrieved.confirmed_frames == [yes]
+    assert retrieved.frames_checked == 2
