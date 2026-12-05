@@ -471,3 +471,41 @@ def test_a_not_found_frame_check_still_says_so_when_the_planner_reads_a_range(ga
 
     assert result.image_paths and result.visual_context.startswith(note + "\n")
     assert "Frame 300" in result.visual_context
+
+
+CITED_HISTORY = [
+    {"role": "user", "content": "How do they get into the vault?"},
+    {"role": "assistant", "content": "They cut through the floor [00:06:12-00:06:24] and open the door."},
+]
+AGENT_RANGE = [(1194.0, 1342.0)]
+
+
+def test_a_new_question_cannot_reopen_the_scene_the_last_answer_cited(gate, frames):
+    question = "Why does the driver leave the garage?"
+    planner = Planner([read_visuals(("05:00", "07:00"))])
+
+    _events, result = run(visual_ctx(question, history=CITED_HISTORY, prior=AGENT_RANGE), planner, retrieved(question))
+
+    tool_outputs = [m["content"] for m in planner.seen_messages[1] if m["role"] == "tool"]
+    assert tool_outputs == [agent._PREVIOUS_SCENE_ERROR]
+    assert result.visual_ranges == [] and result.image_paths == [] and result.tool_calls == []
+
+
+@pytest.mark.parametrize("question", ["What happens there?", "Why does the driver leave at 00:06:12?"])
+def test_followups_and_explicit_times_can_read_the_cited_scene(gate, frames, question):
+    planner = Planner([read_visuals(("05:00", "07:00"))])
+
+    _events, result = run(visual_ctx(question, history=CITED_HISTORY, prior=AGENT_RANGE), planner, retrieved(question))
+
+    assert (300.0, 420.0) in result.visual_ranges
+
+
+def test_only_ranges_cited_in_the_last_answer_are_closed():
+    history = [
+        {"role": "assistant", "content": "Earlier [00:01:00-00:01:10]."},
+        {"role": "user", "content": "And then?"},
+        {"role": "assistant", "content": "Two cuts [ 00:06:12 – 00:06:24 ] and [01:02:03-01:02:13], at [00:07:00]."},
+    ]
+    assert agent._last_answer_cited_ranges(history) == [(372.0, 384.0), (3723.0, 3733.0)]
+    assert agent._last_answer_cited_ranges([{"role": "user", "content": "[00:00:01-00:00:02]"}]) == []
+    assert agent._last_answer_cited_ranges(None) == []

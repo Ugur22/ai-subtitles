@@ -414,14 +414,35 @@ def _planner_messages(
     return [{"role": "system", "content": PLANNER_PROMPT}, {"role": "user", "content": "\n".join(parts)}]
 
 
+_CITED_RANGE = re.compile(r"\[\s*(\d{1,2}:\d{2}:\d{2})\s*[-–—]\s*(\d{1,2}:\d{2}:\d{2})\s*\]")
+
+
+def _last_answer_cited_ranges(history: Optional[list]) -> List[Tuple[float, float]]:
+    last = next(
+        (m for m in reversed(history or []) if isinstance(m, dict) and m.get("role") == "assistant"),
+        None,
+    )
+    content = last.get("content") if last else None
+    if not isinstance(content, str):
+        return []
+    ranges = []
+    for start_text, end_text in _CITED_RANGE.findall(content):
+        start, end = _parse_time(start_text), _parse_time(end_text)
+        if start is not None and end is not None and end >= start:
+            ranges.append((start, end))
+    return ranges
+
+
 def _closed_scene_ranges(ctx, question: str) -> List[Tuple[float, float]]:
     request = ctx.chat_request
-    prior = request.prior_visual_ranges or []
-    if not prior or _extract_time_range(question or "") is not None:
+    history = request.conversation_history
+    previous = [tuple(r) for r in request.prior_visual_ranges or []] + _last_answer_cited_ranges(history)
+    closed = list(dict.fromkeys(previous))
+    if not closed or _extract_time_range(question or "") is not None:
         return []
-    if _active_visual_ranges(question, request.conversation_history, prior):
+    if _active_visual_ranges(question, history, closed):
         return []
-    return merge_visual_ranges(prior)
+    return closed
 
 
 def _planner(provider):
