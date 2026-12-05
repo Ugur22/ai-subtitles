@@ -195,6 +195,9 @@ def preflight(
 
 
 def _check_failures(checked: List[Dict[str, Any]]) -> None:
+    if not any(c["check"].get("status") in ("checked", NOT_FOUND, "failed") for c in checked):
+        reasons = sorted({str(c["check"].get("reason")) for c in checked})
+        raise EvalAborted(f"no case was checked ({', '.join(reasons)})")
     checks = sum(c["check"].get("checks", 0) for c in checked)
     failed = sum(c["check"].get("failed", 0) for c in checked)
     if checks and failed * 2 > checks:

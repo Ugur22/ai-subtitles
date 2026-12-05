@@ -159,3 +159,17 @@ def test_the_run_stops_when_most_checks_return_no_answer_and_restores_settings()
 def test_cost_is_unknown_when_the_provider_reported_no_usage():
     assert ev.cost({"input_tokens": 0, "output_tokens": 4, "calls_without_usage": 4}, 0.2, 0.5) is None
     assert ev.cost({"input_tokens": 1000, "output_tokens": 4, "calls_without_usage": 0}, 0.2, 0.5) == (200 + 2) / 1e6
+
+
+def test_the_run_stops_when_no_case_was_checked_at_all():
+    import pytest
+    from config import settings
+
+    cases = [_case(f"P{i} x", "visual_action", [[0.0, 1.0]], "q") for i in range(3)]
+    unchecked = {"status": "unchecked", "reason": "no_saved_key", "checks": 0}
+
+    def retrieve(case):
+        return _vis([0.5], check=unchecked if settings.CHAT_FRAME_CHECK_ENABLED else {})
+
+    with pytest.raises(ev.EvalAborted, match="no_saved_key"):
+        ev.run(cases, retrieve, 6, 0.0)

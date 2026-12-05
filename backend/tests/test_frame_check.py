@@ -355,3 +355,14 @@ def test_other_count_errors_are_not_mistaken_for_a_missing_migration():
     client = SimpleNamespace(table=lambda _name: Query())
     with pytest.raises(TimeoutError):
         ImageEmbeddingService._count_captioned_frames(client, ALICE, HASH, "m")
+
+
+def test_three_no_and_one_failed_call_is_checked_not_not_found(world, monkeypatch):
+    async def reply(provider, name, path, *, system, prompt, max_tokens, timeout_seconds):
+        image_id = path.rsplit("/", 1)[-1].removesuffix(".jpg")
+        return llm_providers.VisionReply(text=None if image_id == "f4" else "no", input_tokens=900, output_tokens=1)
+
+    monkeypatch.setattr(llm_providers, "vision_reply", reply)
+    outcome = _run([_frame(i) for i in (1, 2, 3, 4)])
+    assert outcome.status == frame_check.CHECKED
+    assert outcome.summary()["failed"] == 1
