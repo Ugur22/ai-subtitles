@@ -42,6 +42,40 @@ async def _run_in_executor(func: Callable, *args, **kwargs) -> Any:
 
 router = APIRouter(prefix="/api/jobs", tags=["Jobs"])
 
+READ_REFRESH_SECONDS = 15.0
+SCHEDULER_ATTEMPT_DEADLINE_SECONDS = 300.0
+CRON_REFRESH_SECONDS = SCHEDULER_ATTEMPT_DEADLINE_SECONDS - 60.0
+
+
+def merge_resigned_screenshot_urls(client, job_id: str, owner_id: str, changes: dict) -> bool:
+    from services.gcs_service import apply_screenshot_url_changes
+
+    if not owner_id or not changes:
+        return False
+    resp = (
+        client.table("jobs")
+        .select("result_json")
+        .eq("id", job_id)
+        .eq("user_id", owner_id)
+        .limit(1)
+        .execute()
+    )
+    rows = resp.data or []
+    result_json = rows[0].get("result_json") if rows else None
+    if not isinstance(result_json, dict):
+        return False
+    segments = (result_json.get("transcription") or {}).get("segments") or []
+    if not apply_screenshot_url_changes(segments, changes):
+        return False
+    (
+        client.table("jobs")
+        .update({"result_json": result_json})
+        .eq("id", job_id)
+        .eq("user_id", owner_id)
+        .execute()
+    )
+    return True
+
 
 # =============================================================================
 # Pydantic Models
@@ -153,6 +187,7 @@ class RefreshUrlsResponse(BaseModel):
     skipped: int
     failed: int
     cutoff_days: int
+    stopped_early: bool = False
 
 
 class BackfillFacePresenceResponse(BaseModel):
@@ -463,17 +498,26 @@ async def get_job_status(
     try:
         result_json = job.get('result_json')
 
-        # Re-sign per-segment screenshot URLs before responding. V4 IAM URLs cap
-        # at 7 days; the daily refresh-screenshot-urls cron keeps DB URLs fresh,
-        # but this handler is the user-visible read path so we also self-heal
-        # here. Runs in an executor to keep N IAM signBlob calls off the loop.
         # Not added to list_jobs — that path's bulk refresh caused 504s.
         if result_json and settings.ENABLE_GCS_UPLOADS:
             try:
                 from services.gcs_service import maybe_refresh_segment_urls
-                await _run_in_executor(maybe_refresh_segment_urls, result_json)
-            except Exception:
-                logger.exception("[Jobs] per-request segment URL refresh failed for job %s", job_id)
+                changes = await asyncio.to_thread(
+                    maybe_refresh_segment_urls,
+                    result_json,
+                    deadline=time.monotonic() + READ_REFRESH_SECONDS,
+                )
+                owner_id = job.get('user_id')
+                if changes and owner_id and owner_id == user_id:
+                    from services.supabase_service import supabase
+                    await _run_in_executor(
+                        merge_resigned_screenshot_urls, supabase(), job_id, owner_id, changes
+                    )
+            except Exception as e:
+                logger.warning(
+                    "[Jobs] per-request segment URL refresh failed for job %s: %s",
+                    job_id, type(e).__name__,
+                )
 
         # Map database fields to response model
         return JobStatusResponse(
@@ -988,24 +1032,13 @@ async def refresh_screenshot_urls(request: Request):
             cutoff_days=cutoff_days,
         )
 
-    from services.gcs_service import maybe_refresh_segment_urls, gcs_service
+    from services.gcs_service import gcs_service, stale_segment_paths, SCREENSHOT_URL_REFRESH_MARGIN
     from services.supabase_service import supabase
-    import time
 
     cutoff = (datetime.now(timezone.utc) - timedelta(days=cutoff_days)).isoformat()
     batch_size = settings.URL_REFRESH_BATCH_SIZE
 
-    # Stop well before Cloud Scheduler's 300s attempt-deadline so the run always
-    # returns a clean summary (and the next daily run picks up any remainder)
-    # instead of being killed mid-flight.
-    deadline = time.monotonic() + 240.0
-
-    # Refresh signing credentials once up front so each signBlob call reuses a valid
-    # access token instead of risking a refresh race per URL.
-    try:
-        gcs_service._get_credentials()
-    except Exception:
-        logger.exception("[Jobs] refresh-screenshot-urls: credential refresh failed")
+    deadline = time.monotonic() + CRON_REFRESH_SECONDS
 
     client = supabase()
     refreshed_jobs = 0
@@ -1013,86 +1046,115 @@ async def refresh_screenshot_urls(request: Request):
     skipped = 0
     failed = 0
     stopped_early = False
-    owned_video_hashes: set[tuple[str, str]] = set()
 
-    # 1. Refresh jobs.result_json segments
-    try:
-        resp = await _run_in_executor(
+    def out_of_time() -> bool:
+        return time.monotonic() >= deadline
+
+    async def refresh_job(job_id: str) -> None:
+        nonlocal refreshed_jobs, refreshed_image_rows, skipped, failed, stopped_early
+        job_resp = await _run_in_executor(
             lambda: client.table("jobs")
             .select("id, user_id, video_hash, result_json")
-            .eq("status", "completed")
-            .gte("completed_at", cutoff)
-            .not_.is_("result_json", "null")
-            .order("completed_at", desc=False)
-            .limit(batch_size)
+            .eq("id", job_id)
+            .limit(1)
             .execute()
         )
-        for job in resp.data or []:
-            if time.monotonic() > deadline:
-                stopped_early = True
-                break
-            result_json = job.get("result_json")
-            if not result_json:
-                skipped += 1
-                continue
-            try:
-                maybe_refresh_segment_urls(result_json)  # Mutates in place
-                job_id = job["id"]
-                await _run_in_executor(
-                    lambda jid=job_id, rj=result_json: client.table("jobs")
-                    .update({"result_json": rj})
-                    .eq("id", jid)
-                    .execute()
-                )
-                refreshed_jobs += 1
-                vh = job.get("video_hash")
-                owner_id = job.get("user_id")
-                if vh and owner_id:
-                    owned_video_hashes.add((owner_id, vh))
-            except Exception:
-                logger.exception("[Jobs] refresh-screenshot-urls failed for job %s", job.get("id"))
-                failed += 1
-    except Exception:
-        logger.exception("[Jobs] refresh-screenshot-urls: jobs query failed")
+        job = (job_resp.data or [None])[0]
+        owner_id = (job or {}).get("user_id")
+        result_json = (job or {}).get("result_json")
+        if not owner_id or not isinstance(result_json, dict):
+            skipped += 1
+            return
+        video_hash = job.get("video_hash")
+        refresh_before = datetime.now(timezone.utc) + SCREENSHOT_URL_REFRESH_MARGIN
 
-    # 2. Refresh image_embeddings.screenshot_url for the same video_hashes
-    for owner_id, vh in owned_video_hashes:
-        if time.monotonic() > deadline:
-            stopped_early = True
-            break
-        try:
+        segments = (result_json.get("transcription") or {}).get("segments") or []
+        segment_paths = stale_segment_paths(segments, refresh_before)
+
+        image_paths = {}
+        if video_hash:
             rows_resp = await _run_in_executor(
-                lambda uid=owner_id, v=vh: client.table("image_embeddings")
+                lambda: client.table("image_embeddings")
                 .select("id, screenshot_url")
-                .eq("user_id", uid)
-                .eq("video_hash", v)
+                .eq("user_id", owner_id)
+                .eq("video_hash", video_hash)
                 .execute()
             )
             for row in rows_resp.data or []:
-                url = row.get("screenshot_url")
-                if not url or not url.startswith("https://storage.googleapis.com"):
-                    continue
-                gcs_path = gcs_service.extract_gcs_path_from_signed_url(url)
-                if not gcs_path:
-                    continue
+                path = gcs_service.screenshot_path_needing_refresh(row.get("screenshot_url"), refresh_before)
+                if path:
+                    image_paths[row["id"]] = path
+
+        if not segment_paths and not image_paths:
+            skipped += 1
+            return
+
+        batch = await _run_in_executor(
+            gcs_service.sign_screenshot_paths,
+            list(segment_paths.values()) + list(image_paths.values()),
+            deadline=deadline,
+        )
+        failed += batch.failed
+        stopped_early = stopped_early or batch.stopped
+
+        changes = {old: batch.signed[p] for old, p in segment_paths.items() if p in batch.signed}
+        if changes and not out_of_time():
+            if await _run_in_executor(merge_resigned_screenshot_urls, client, job_id, owner_id, changes):
+                refreshed_jobs += 1
+        elif changes:
+            stopped_early = True
+
+        for row_id, path in image_paths.items():
+            new_url = batch.signed.get(path)
+            if not new_url:
+                continue
+            if out_of_time():
+                stopped_early = True
+                break
+            await _run_in_executor(
+                lambda rid=row_id, u=new_url: client.table("image_embeddings")
+                .update({"screenshot_url": u})
+                .eq("user_id", owner_id)
+                .eq("id", rid)
+                .execute()
+            )
+            refreshed_image_rows += 1
+
+    offset = 0
+    try:
+        while True:
+            if out_of_time():
+                stopped_early = True
+                break
+            page = await _run_in_executor(
+                lambda start=offset: client.table("jobs")
+                .select("id")
+                .eq("status", "completed")
+                .gte("completed_at", cutoff)
+                .not_.is_("result_json", "null")
+                .not_.is_("user_id", "null")
+                .order("completed_at", desc=False)
+                .order("id", desc=False)
+                .range(start, start + batch_size - 1)
+                .execute()
+            )
+            job_ids = [row["id"] for row in page.data or []]
+            for job_id in job_ids:
+                if out_of_time():
+                    stopped_early = True
+                    break
                 try:
-                    new_url = gcs_service.generate_download_signed_url_resilient(
-                        gcs_path, expiry_seconds=settings.GCS_SCREENSHOT_URL_EXPIRY
+                    await refresh_job(job_id)
+                except Exception as e:
+                    logger.warning(
+                        "[Jobs] refresh-screenshot-urls failed for job %s: %s", job_id, type(e).__name__
                     )
-                    row_id = row["id"]
-                    await _run_in_executor(
-                        lambda uid=owner_id, rid=row_id, u=new_url: client.table("image_embeddings")
-                        .update({"screenshot_url": u})
-                        .eq("user_id", uid)
-                        .eq("id", rid)
-                        .execute()
-                    )
-                    refreshed_image_rows += 1
-                except Exception:
-                    logger.exception("[Jobs] image_embeddings refresh failed for path %s", gcs_path)
                     failed += 1
-        except Exception:
-            logger.exception("[Jobs] image_embeddings query failed for video_hash %s", vh)
+            if len(job_ids) < batch_size:
+                break
+            offset += batch_size
+    except Exception as e:
+        logger.warning("[Jobs] refresh-screenshot-urls: jobs query failed: %s", type(e).__name__)
 
     logger.info(
         "[Jobs] refresh-screenshot-urls done: jobs=%d image_rows=%d skipped=%d failed=%d "
@@ -1106,6 +1168,7 @@ async def refresh_screenshot_urls(request: Request):
         skipped=skipped,
         failed=failed,
         cutoff_days=cutoff_days,
+        stopped_early=stopped_early,
     )
 
 

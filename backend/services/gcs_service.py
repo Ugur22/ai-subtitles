@@ -9,6 +9,7 @@ import os
 import re
 import tempfile
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple, Dict
 from urllib.parse import parse_qs, urlsplit
@@ -26,6 +27,38 @@ GCS_SCREENSHOT_WORKERS = 16
 # requests' default pool of 10 discards the extra connections ("Connection pool is full")
 # and reopens TLS each time.
 GCS_HTTP_POOL_SIZE = 2 * GCS_SCREENSHOT_WORKERS
+SCREENSHOT_SIGN_CONCURRENCY = 8
+SCREENSHOT_URL_REFRESH_MARGIN = timedelta(days=2)
+GCS_SIGN_EXECUTOR_WORKERS = 2 * SCREENSHOT_SIGN_CONCURRENCY
+
+MonotonicDeadline = float
+OldToNewUrl = Dict[str, str]
+
+
+@dataclass
+class SignBatch:
+    signed: Dict[str, str] = field(default_factory=dict)
+    failed: int = 0
+    stopped: bool = False
+
+
+def stale_segment_paths(segments: list, refresh_before: datetime) -> Dict[str, str]:
+    stale = {}
+    for seg in segments:
+        url = seg.get('screenshot_url') if isinstance(seg, dict) else None
+        path = GCSService.screenshot_path_needing_refresh(url, refresh_before)
+        if path:
+            stale[url] = path
+    return stale
+
+
+def apply_screenshot_url_changes(segments: list, changes: OldToNewUrl) -> int:
+    replaced = 0
+    for seg in segments:
+        if isinstance(seg, dict) and seg.get('screenshot_url') in changes:
+            seg['screenshot_url'] = changes[seg['screenshot_url']]
+            replaced += 1
+    return replaced
 
 
 class GCSService:
@@ -374,7 +407,7 @@ class GCSService:
     def _get_sign_executor(cls) -> "concurrent.futures.ThreadPoolExecutor":
         if cls._sign_executor is None:
             cls._sign_executor = concurrent.futures.ThreadPoolExecutor(
-                max_workers=4, thread_name_prefix="gcs-sign"
+                max_workers=GCS_SIGN_EXECUTOR_WORKERS, thread_name_prefix="gcs-sign"
             )
         return cls._sign_executor
 
@@ -385,6 +418,7 @@ class GCSService:
         expiry_seconds: Optional[int] = None,
         attempts: int = 3,
         per_attempt_timeout: float = 20.0,
+        deadline: Optional[MonotonicDeadline] = None,
     ) -> str:
         """Signed URL with bounded per-attempt timeout and fast retries.
 
@@ -395,11 +429,17 @@ class GCSService:
         """
         last_err: Optional[Exception] = None
         for attempt in range(1, attempts + 1):
+            timeout = per_attempt_timeout
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise last_err if last_err else TimeoutError("signing deadline passed")
+                timeout = min(timeout, remaining)
             fut = cls._get_sign_executor().submit(
                 cls.generate_download_signed_url, gcs_path, expiry_seconds
             )
             try:
-                return fut.result(timeout=per_attempt_timeout)
+                return fut.result(timeout=timeout)
             except Exception as e:  # TimeoutError or signing/network error
                 last_err = e
                 # Don't wait on a hung future; let it drain in the background pool.
@@ -564,44 +604,86 @@ class GCSService:
             return None
 
     @classmethod
-    def refresh_screenshot_urls_in_segments(cls, segments: list) -> list:
+    def _refresh_signing_token_once(cls) -> None:
+        try:
+            cls._get_credentials()
+        except Exception as e:
+            logger.warning("[GCS] credential refresh before signing failed: %s", type(e).__name__)
+
+    @classmethod
+    def screenshot_path_needing_refresh(cls, url, refresh_before: datetime) -> Optional[str]:
+        if not isinstance(url, str) or not url.startswith('https://storage.googleapis.com'):
+            return None
+        gcs_path = cls.extract_gcs_path_from_signed_url(url)
+        if not gcs_path:
+            return None
+        try:
+            query = parse_qs(urlsplit(url).query)
+            issued = datetime.strptime(query['X-Goog-Date'][0], '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc)
+            expires = issued + timedelta(seconds=min(int(query['X-Goog-Expires'][0]), 604800))
+        except (KeyError, ValueError, OverflowError):
+            return gcs_path
+        return gcs_path if expires <= refresh_before else None
+
+    @classmethod
+    def sign_screenshot_paths(
+        cls,
+        paths,
+        deadline: Optional[MonotonicDeadline] = None,
+    ) -> "SignBatch":
+        unique = list(dict.fromkeys(p for p in paths if p))
+        batch = SignBatch()
+        if not unique:
+            return batch
+        cls._refresh_signing_token_once()
+
+        def sign(path):
+            if deadline is not None and time.monotonic() >= deadline:
+                return path, None, True
+            try:
+                return path, cls.generate_download_signed_url_resilient(
+                    path,
+                    expiry_seconds=settings.GCS_SCREENSHOT_URL_EXPIRY,
+                    deadline=deadline,
+                ), False
+            except Exception as e:
+                if deadline is not None and time.monotonic() >= deadline:
+                    return path, None, True
+                logger.warning("[GCS] Failed to sign screenshot %s: %s", path, type(e).__name__)
+                return path, None, False
+
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(SCREENSHOT_SIGN_CONCURRENCY, len(unique)),
+            thread_name_prefix="gcs-sign-batch",
+        ) as pool:
+            for path, url, skipped in pool.map(sign, unique):
+                if url:
+                    batch.signed[path] = url
+                elif skipped:
+                    batch.stopped = True
+                else:
+                    batch.failed += 1
+        return batch
+
+    @classmethod
+    def refresh_screenshot_urls_in_segments(
+        cls,
+        segments: list,
+        deadline: Optional[MonotonicDeadline] = None,
+    ) -> OldToNewUrl:
         """
         Refresh screenshot URLs that expire within two days.
 
         The two-day margin lets the daily refresh cron renew links before they
         expire, while reads reuse valid links without making IAM signing calls.
-
-        Args:
-            segments: List of transcript segment dicts (each may have screenshot_url)
-
-        Returns:
-            The same list with refreshed screenshot_url values
         """
-        refresh_before = datetime.now(timezone.utc) + timedelta(days=2)
-        for seg in segments:
-            url = seg.get('screenshot_url')
-            if not url or not url.startswith('https://storage.googleapis.com'):
-                continue
-            gcs_path = cls.extract_gcs_path_from_signed_url(url)
-            if not gcs_path:
-                continue
-            try:
-                query = parse_qs(urlsplit(url).query)
-                issued = datetime.strptime(query['X-Goog-Date'][0], '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc)
-                expires = issued + timedelta(seconds=min(int(query['X-Goog-Expires'][0]), 604800))
-                if expires > refresh_before:
-                    continue
-            except (KeyError, ValueError, OverflowError):
-                pass
-            try:
-                new_url = cls.generate_download_signed_url_resilient(
-                    gcs_path,
-                    expiry_seconds=settings.GCS_SCREENSHOT_URL_EXPIRY
-                )
-                seg['screenshot_url'] = new_url
-            except Exception:
-                logger.exception("[GCS] Failed to refresh screenshot URL for %s", gcs_path)
-        return segments
+        stale = stale_segment_paths(segments, datetime.now(timezone.utc) + SCREENSHOT_URL_REFRESH_MARGIN)
+        if not stale:
+            return {}
+        batch = cls.sign_screenshot_paths(stale.values(), deadline=deadline)
+        changes = {old: batch.signed[path] for old, path in stale.items() if path in batch.signed}
+        apply_screenshot_url_changes(segments, changes)
+        return changes
 
     @classmethod
     def delete_file(cls, gcs_path: str) -> bool:
@@ -705,7 +787,10 @@ class GCSService:
 gcs_service = GCSService
 
 
-def maybe_refresh_segment_urls(result_json: Optional[dict]) -> None:
+def maybe_refresh_segment_urls(
+    result_json: Optional[dict],
+    deadline: Optional[MonotonicDeadline] = None,
+) -> OldToNewUrl:
     """Refresh GCS screenshot URLs in result_json.transcription.segments, in place.
 
     IAM-signed URLs cap at 7 days, so any cached URL older than that 403s. Call this
@@ -714,10 +799,11 @@ def maybe_refresh_segment_urls(result_json: Optional[dict]) -> None:
     No-ops when GCS is disabled or there are no segments.
     """
     if not result_json or not settings.ENABLE_GCS_UPLOADS:
-        return
+        return {}
     try:
         segments = (result_json.get('transcription') or {}).get('segments') or []
         if segments:
-            gcs_service.refresh_screenshot_urls_in_segments(segments)
-    except Exception:
-        logger.exception("[GCS] maybe_refresh_segment_urls failed")
+            return gcs_service.refresh_screenshot_urls_in_segments(segments, deadline=deadline)
+    except Exception as e:
+        logger.warning("[GCS] maybe_refresh_segment_urls failed: %s", type(e).__name__)
+    return {}
