@@ -835,7 +835,7 @@ AS $$
       AND ie.id = ANY ((COALESCE(image_ids, '{}'::UUID[]))[1:5000])
       AND ie.embedding IS NOT NULL
   ),
-  -- <=> is NaN for a zero vector on either side; NULLIF turns it into NULL, which is dropped.
+  -- <=> is NaN for a zero vector on either side.
   scored AS (
     SELECT q.query_index, c.id,
            NULLIF(1 - (c.embedding <=> q.embedding), 'NaN'::FLOAT8) AS similarity
@@ -890,7 +890,7 @@ AS $$
       AND ie.caption_embedding_model = target_embedding_model
       AND ie.caption_embedding IS NOT NULL
   ),
-  -- <=> is NaN for a zero vector on either side; NULLIF turns it into NULL, which is dropped.
+  -- <=> is NaN for a zero vector on either side.
   scored AS (
     SELECT c.id, NULLIF(1 - (c.caption_embedding <=> query_embedding), 'NaN'::FLOAT8) AS similarity
     FROM candidates AS c
