@@ -324,22 +324,30 @@ def _scene_frame_ids(frames: list[dict], spans: list[tuple[float, float]]) -> li
 
 
 async def _person_scene_frames(
-    video_hash: str, user_id: str, speaker_names: list[str]
+    video_hash: str, user_id: str, speaker_names: list[str], diag: VisualDiagnostics,
 ) -> tuple[Optional[tuple], list[str]]:
+    started = time.monotonic()
     face_embeddings = _load_speaker_face_embeddings(video_hash, speaker_names)
+    diag.timed("person.face_tags", started)
     if not face_embeddings:
         return None, []
+    started = time.monotonic()
     presence = await _load_face_presence(video_hash, face_embeddings)
+    diag.timed("person.face_matches", started)
     face_matched_ids = sorted(presence[0])
-    spans = _person_scene_spans(presence[1])
-    if not spans:
-        return (face_embeddings, presence), face_matched_ids
+    started = time.monotonic()
     try:
-        frames = await _run_in_executor(image_embedding_service.frame_times, video_hash, user_id)
-    except Exception as e:
-        print(f"  Person scene frame lookup failed (using face-matched frames): {e}")
-        return (face_embeddings, presence), face_matched_ids
-    return (face_embeddings, presence), _scene_frame_ids(frames, spans)
+        spans = _person_scene_spans(presence[1])
+        if not spans:
+            return (face_embeddings, presence), face_matched_ids
+        try:
+            frames = await _run_in_executor(image_embedding_service.frame_times, video_hash, user_id)
+        except Exception as e:
+            print(f"  Person scene frame lookup failed (using face-matched frames): {e}")
+            return (face_embeddings, presence), face_matched_ids
+        return (face_embeddings, presence), _scene_frame_ids(frames, spans)
+    finally:
+        diag.timed("person.scene_frames", started)
 
 
 def _frame_start(result: dict) -> float:
@@ -916,19 +924,24 @@ async def _retrieve_visual_context_impl(
             if speaker_names:
                 stage_started = time.monotonic()
                 preloaded_presence, scene_ids = await _person_scene_frames(
-                    video_hash, user_id, speaker_names
+                    video_hash, user_id, speaker_names, diag
                 )
                 if scene_ids:
+                    searches_started = time.monotonic()
                     clip_hits, caption_hits = await asyncio.gather(
                         _run_in_executor(
                             image_embedding_service.search_images_within_many,
                             video_hash, query_variants, user_id, scene_ids, pool_size,
+                            timed=lambda step, started: diag.timed(f"person.clip.{step}", started),
                         ),
                         _run_in_executor(
                             image_embedding_service.search_images_by_caption_within,
                             video_hash, caption_query, user_id, scene_ids, caption_limit,
+                            timed=lambda step, started: diag.timed(f"person.caption.{step}", started),
                         ),
                     )
+                    diag.timed("person.searches", searches_started)
+                    diag.count("person.scene_frames", len(scene_ids))
                     for query_variant, variant_results in zip(query_variants, clip_hits):
                         _merge_clip_candidates(
                             variant_results, query_variant, seen_image_paths, image_results, diag, "person_clip"
@@ -1075,6 +1088,7 @@ async def _retrieve_visual_context_impl(
                         ]
                         print(f"  Speaker '{name}': {len(speaker_timelines[name])} voice segments")
 
+                overlap_started = time.monotonic()
                 for result in image_results:
                     img_start = float(result['metadata'].get('start', 0) or 0)
                     img_end = float(result['metadata'].get('end', 0) or 0)
@@ -1122,6 +1136,8 @@ async def _retrieve_visual_context_impl(
                     result['overlap_score'] = overlap_score
                     result['likely_speakers'] = overlapping_speakers
                     result['presence_proximity'] = proximity
+                diag.timed("overlap", overlap_started)
+                diag.count("overlap.pairs", len(image_results) * sum(map(len, speaker_timelines.values())))
 
                 # Sub-stage: face re-ranking (only if face tags exist)
                 if face_tags_available:
