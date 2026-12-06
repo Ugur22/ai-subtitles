@@ -1,7 +1,7 @@
 """Chooses which two appearances best answer a comparison question."""
 import re
 from typing import Optional
-from services.chat.comparison.appearances import _comparison_appearance_key
+from services.chat.comparison.appearances import STRONGEST_APPEARANCES_PAIRED, _comparison_appearance_key
 from services.chat.visual_refs import _cosine_similarity
 
 
@@ -90,7 +90,7 @@ def _select_boundary_state_pair(
         appearances,
         key=lambda row: row.get("similarity", 0.0),
         reverse=True,
-    )[:200]
+    )[:STRONGEST_APPEARANCES_PAIRED]
     by_time = sorted(reliable, key=lambda row: float(row.get("start_time") or 0.0))
     if len(by_time) < 2:
         return None

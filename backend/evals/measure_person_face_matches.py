@@ -79,6 +79,11 @@ def main() -> None:
     parser.add_argument("--user-id", required=True)
     parser.add_argument("--video-hash", required=True)
     parser.add_argument("--person", required=True)
+    parser.add_argument(
+        "--threshold", type=float,
+        help="face similarity threshold (default FACE_PRESENCE_SIMILARITY_THRESHOLD; the comparison path uses "
+             "FACE_PRESENCE_COMPARISON_THRESHOLD, 0.38)",
+    )
     parser.add_argument("--vectors", action="store_true", help="also measure the scene frames' vector download")
     parser.add_argument("--out")
     args = parser.parse_args()
@@ -100,7 +105,7 @@ def main() -> None:
     if not reference:
         raise SystemExit(f"No face-tag reference embedding for {args.person!r} in this video.")
     client = supabase()
-    threshold = settings.FACE_PRESENCE_SIMILARITY_THRESHOLD
+    threshold = args.threshold if args.threshold is not None else settings.FACE_PRESENCE_SIMILARITY_THRESHOLD
     frames = image_embedding_service.frame_times(args.video_hash, args.user_id)
 
     def old():
