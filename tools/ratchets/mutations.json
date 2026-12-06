@@ -1143,6 +1143,42 @@
         "test_another_owners_screenshot_is_never_kept_or_signed"
       ],
       "why": "comparison appearances carry object keys that are signed later; without the owner check another user's screenshot key from a row or a face tag would be kept and signed"
+    },
+    {
+      "id": "person-clip-ranking-drops-owner-filter",
+      "file": "backend/sql/migrations/032_person_scene_ranking.sql",
+      "find": "      AND ie.user_id = p_user_id\n      AND ie.video_hash = target_video_hash\n      AND ie.id = ANY ((COALESCE(image_ids, '{}'::UUID[]))[1:5000])\n      AND ie.embedding IS NOT NULL",
+      "replace": "      AND ie.video_hash = target_video_hash\n      AND ie.id = ANY ((COALESCE(image_ids, '{}'::UUID[]))[1:5000])\n      AND ie.embedding IS NOT NULL",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_person_scene_ranking_sql.py",
+        "-k",
+        "test_candidates_are_the_owners_frames_of_the_video_among_the_given_ids and clip"
+      ],
+      "why": "person-scoped chat passes frame ids to the CLIP ranking; without the owner filter another user's frames with the same video_hash among those ids would be ranked and returned with their screenshot keys"
+    },
+    {
+      "id": "person-caption-ranking-drops-owner-filter",
+      "file": "backend/sql/migrations/032_person_scene_ranking.sql",
+      "find": "      AND ie.user_id = p_user_id\n      AND ie.video_hash = target_video_hash\n      AND ie.id = ANY ((COALESCE(image_ids, '{}'::UUID[]))[1:5000])\n      AND ie.caption_embedding_model = target_embedding_model",
+      "replace": "      AND ie.video_hash = target_video_hash\n      AND ie.id = ANY ((COALESCE(image_ids, '{}'::UUID[]))[1:5000])\n      AND ie.caption_embedding_model = target_embedding_model",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_person_scene_ranking_sql.py",
+        "-k",
+        "test_candidates_are_the_owners_frames_of_the_video_among_the_given_ids and caption"
+      ],
+      "why": "person-scoped chat passes frame ids to the caption ranking; without the owner filter another user's frames and captions with the same video_hash among those ids would be returned"
     }
   ]
 }
