@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-06
-- Applies to: `_all_face_matches` and `_load_face_presence` in `backend/services/chat/visual_retrieval.py`, `match_faces_by_embedding` (`backend/sql/migrations/009_owner_scoped_visual_embeddings.sql`), `backend/evals/measure_person_face_matches.py`
+- Applies to: `face_matches` in `backend/services/image_embedding_service.py`, `_load_face_presence` in `backend/services/chat/visual_retrieval.py`, `match_faces_by_embedding` (`backend/sql/migrations/009_owner_scoped_visual_embeddings.sql`), `backend/evals/measure_person_face_matches.py`
 
 ## Context
 For a question that names a tagged person, chat works in this order:
@@ -29,7 +29,7 @@ A read-only run by the maintainer (2026-12-06; *Not recorded in repo*) measured 
 - In the function, `LIMIT GREATEST(match_limit, 0)` turns a NULL limit into `LIMIT 0`.
 
 ## Decision
-`_all_face_matches` passes the largest integer as `match_limit`, so the function's `LIMIT` never cuts. It reads the rows through PostgREST in pages of 1,000, ordered by `similarity DESC, image_embedding_id`, until a page comes back empty. The loop stops after 10 pages and logs a warning when it does. Thresholds, padding, reference embeddings and everything after step 1 are unchanged. There is no migration.
+`image_embedding_service.face_matches` passes the largest integer as `match_limit`, so the function's `LIMIT` never cuts. It reads the rows through PostgREST in pages of 1,000, ordered by `similarity DESC, image_embedding_id`, until a page comes back empty. The loop stops after 10 pages and logs a warning when it does. Thresholds, padding, reference embeddings and everything after step 1 are unchanged. There is no migration.
 
 ## Alternatives considered
 - **Raise `match_limit`.** Rejected: the 1,000-row cap truncates silently.
@@ -41,15 +41,11 @@ A read-only run by the maintainer (2026-12-06; *Not recorded in repo*) measured 
 Step 3 already ranks every frame of the person's scenes and limits only afterwards, so a complete step 1 is all that ranking by the question needs. Paging adds one round trip per 1,000 faces, plus a final empty page that guards against a server cap below the page size. Each page re-runs the function, which is cheap at 17 ms.
 
 ## Consequences and limitations
-- **Exactness depends on the planner.** HNSW stops at `ef_search` (200) rows, so if the planner ever used it, matches would be lost without any error.
-  - Migration 028 records exactly this happening in production for the CLIP search, which has the same ORDER BY distance + LIMIT shape.
-  - pgvector's HNSW cost barely grows with table size, so the risk grows as `image_face_presence` grows.
-  - PL/pgSQL can switch a pooled session to a generic plan, in which the limit is unknown.
-  - `test_face_matching_with_the_largest_limit_returns_every_match_despite_the_hnsw_index` (Postgres, in CI) runs the function under a custom and a generic plan on a 3,100-row table. It also shows, with a forced HNSW plan, that this data would expose the loss. It cannot show what production picks.
-  - **Production checks:**
-    - Before merge, in the SQL editor, the function's row count must equal a direct exact count for job `1b4f168e`, under a custom and under a forced generic plan.
-    - After deploy, `measure_person_face_matches.py` must return every match.
-  - If either check fails, or the table grows several-fold, the next step is the exact-scan function (a materialized CTE as in 028) rejected above.
+- **Exactness depends on the planner.** An HNSW plan stops at `ef_search` (200) rows without any error. Migration 028 records this happening in production for the CLIP search, which has the same shape. The risk grows with `image_face_presence`, and under a generic plan the limit is unknown.
+- **Checks:**
+  - **CI:** two Postgres tests on a 3,100-row table. The function returns every match under a custom and a generic plan, and a forced HNSW plan would lose matches on the same data.
+  - **Production:** before merge, the function's count must equal an exact count for job `1b4f168e` under both plans; after deploy, `measure_person_face_matches.py` must return every match.
+  - If a check fails, or the table grows several-fold, the next step is the exact-scan function (a materialized CTE as in 028) rejected above.
 - **Page bound:** 10 pages, i.e. 10,000 faces, ordered strongest first. Hitting the bound is logged, not silent.
 - **Cost moves to step 3.** More matches mean more scene frames, and `search_images_within_many` and `search_images_by_caption_within` download a CLIP and a caption vector for each, 100 ids per request. The `person` stage already took 9–10 s for 1,066 frames (visual-diag, 2026-12-05; *Not recorded in repo*). `measure_person_face_matches.py --vectors` measures the bytes and time before and after. **Revisit** with database-side ranking when that stage dominates turn latency.
 - **Comparison path:** `backend/services/chat/comparison/appearances.py` still passes `match_limit` 500 at the 0.38 threshold. It is a follow-up, because loading vectors for every match there needs its own selection rule.

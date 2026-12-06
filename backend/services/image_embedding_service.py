@@ -33,6 +33,9 @@ _REFUSAL_PATTERN = re.compile(
 
 
 CAPTION_PROVIDERS = ("xai", "openai", "anthropic")
+_INT4_MAX = 2_147_483_647
+_SUPABASE_MAX_ROWS = 1000
+FACE_MATCH_MAX_PAGES = 10
 
 
 def resolve_caption_provider(params: Optional[Dict]) -> Optional[str]:
@@ -1486,6 +1489,35 @@ class ImageEmbeddingService:
         except Exception as error:
             print(f"[ImageEmbedding] Time-range image lookup failed: {error}")
             return []
+
+    def face_matches(self, video_hash: str, user_id: str, embedding, threshold: float) -> List[Dict]:
+        """Pages until an empty page, not a short one, so a server cap below the page size
+        can't end the loop early."""
+        if not user_id:
+            raise ValueError("user_id is required for face matching")
+        client = supabase()
+        rows: List[Dict] = []
+        for _ in range(FACE_MATCH_MAX_PAGES):
+            page = client.rpc(
+                "match_faces_by_embedding",
+                {
+                    "p_user_id": user_id,
+                    "target_video_hash": video_hash,
+                    "query_embedding": embedding,
+                    "similarity_threshold": threshold,
+                    "match_limit": _INT4_MAX,
+                },
+            ).order("similarity", desc=True).order("image_embedding_id").range(
+                len(rows), len(rows) + _SUPABASE_MAX_ROWS - 1
+            ).execute().data or []
+            if not page:
+                return rows
+            rows.extend(page)
+        print(
+            f"[ImageEmbedding] WARNING: face matching stopped at {FACE_MATCH_MAX_PAGES} pages "
+            f"({len(rows)} faces); the weakest matches beyond them are not used"
+        )
+        return rows
 
     def frame_times(self, video_hash: str, user_id: str) -> List[Dict]:
         if not user_id:

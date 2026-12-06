@@ -332,12 +332,10 @@ def test_face_matching_returns_only_the_callers_own_frames(faces):
     assert _match_faces(db, alice, video_hash="other-hash") == []
 
 
-def test_face_matching_with_the_largest_limit_returns_every_match_despite_the_hnsw_index(faces):
-    """Person retrieval passes match_limit 2147483647 and pages the rows. With the production
-    indexes in place, the function must not answer through HNSW, which stops at ef_search (200),
-    under a custom or a generic plan. This shows the function can return every match on this
-    table; what the planner picks with production statistics is checked in production (ADR 0007)."""
-    db = faces
+FACE_REFERENCE = str(_vector(512, 0))
+
+
+def _with_1100_matching_faces_and_hnsw(db):
     alice, _ = db.owners
     db.connection.execute("""
         CREATE INDEX ON image_face_presence (user_id, video_hash);
@@ -356,29 +354,35 @@ def test_face_matching_with_the_largest_limit_returns_every_match_despite_the_hn
             VALUES (%s, %s, %s, %s, %s, %s::vector)
         """, rows)
     db.connection.execute("ANALYZE image_face_presence")
+    return alice
 
-    reference = str(_vector(512, 0))
+
+def test_face_matching_with_the_largest_limit_returns_every_match_despite_the_hnsw_index(faces):
+    """With the production indexes in place, the function must not answer through HNSW, which
+    stops at ef_search (200), under a custom or a generic plan."""
+    alice = _with_1100_matching_faces_and_hnsw(faces)
 
     def matches():
-        return [row[0] for row in db.connection.execute(
-            "SELECT start_time FROM match_faces_by_embedding(%s, 'same-hash', %s::vector, 0.5, 2147483647)",
-            (alice, reference),
-        ).fetchall()]
+        return faces.connection.execute(
+            "SELECT count(*) FROM match_faces_by_embedding(%s, 'same-hash', %s::vector, 0.5, 2147483647)",
+            (alice, FACE_REFERENCE),
+        ).fetchone()[0]
 
-    starts = matches()
-    assert len(starts) == 1100
-    assert max(starts) == 1099.0
-    db.connection.execute("SET LOCAL plan_cache_mode = force_generic_plan")
-    assert len(matches()) == 1100
+    assert matches() == 1100
+    faces.connection.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+    assert matches() == 1100
 
-    # Control: this data does expose the loss when the query is answered through HNSW.
-    db.connection.execute("""
+
+def test_an_hnsw_plan_would_lose_face_matches_on_this_data(faces):
+    alice = _with_1100_matching_faces_and_hnsw(faces)
+    faces.connection.execute("""
         SET LOCAL hnsw.ef_search = 200;
         SET LOCAL enable_seqscan = off;
         SET LOCAL enable_bitmapscan = off;
         SET LOCAL enable_sort = off
     """)
-    through_hnsw = db.connection.execute("""
+
+    through_hnsw = faces.connection.execute("""
         SELECT count(*) FROM (
           SELECT 1 FROM image_face_presence
           WHERE user_id = %s AND video_hash = 'same-hash'
@@ -386,7 +390,8 @@ def test_face_matching_with_the_largest_limit_returns_every_match_despite_the_hn
           ORDER BY face_embedding <=> %s::vector
           LIMIT 2147483647
         ) AS hits
-    """, (alice, reference, reference)).fetchone()[0]
+    """, (alice, FACE_REFERENCE, FACE_REFERENCE)).fetchone()[0]
+
     assert through_hnsw < 1100
 
 
