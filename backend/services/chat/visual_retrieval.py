@@ -214,6 +214,45 @@ async def _face_tag_image_results(
         return []
 
 
+# match_faces_by_embedding (009) ends in LIMIT GREATEST(match_limit, 0): NULL would mean
+# LIMIT 0, so "no limit" is the largest INTEGER. PostgREST returns at most 1,000 rows per
+# response, so the rows are read in pages. Each page re-runs the function, so the order is
+# total enough to be the same on every page: two faces of one image with equal similarity
+# can still swap, which changes nothing (same image, same score).
+_FACE_MATCH_NO_LIMIT = 2_147_483_647
+_FACE_MATCH_PAGE_ROWS = 1000
+_FACE_MATCH_MAX_PAGES = 10
+
+
+def _all_face_matches(client, user_id: str, video_hash: str, embedding, threshold: float) -> list[dict]:
+    """Every face of the owner's video at or above `threshold`, up to 10 pages.
+
+    Pages until an empty page, not a short one, so a server cap below the page size
+    can't end the loop early. Hitting the page bound is logged, never silent."""
+    rows: list[dict] = []
+    for _ in range(_FACE_MATCH_MAX_PAGES):
+        page = client.rpc(
+            "match_faces_by_embedding",
+            {
+                "p_user_id": user_id,
+                "target_video_hash": video_hash,
+                "query_embedding": embedding,
+                "similarity_threshold": threshold,
+                "match_limit": _FACE_MATCH_NO_LIMIT,
+            },
+        ).order("similarity", desc=True).order("image_embedding_id").range(
+            len(rows), len(rows) + _FACE_MATCH_PAGE_ROWS - 1
+        ).execute().data or []
+        if not page:
+            return rows
+        rows.extend(page)
+    print(
+        f"  WARNING: face matching stopped at {_FACE_MATCH_MAX_PAGES} pages ({len(rows)} faces); "
+        "the weakest matches beyond them are not used"
+    )
+    return rows
+
+
 async def _load_face_presence(
     video_hash: str,
     speaker_face_embeddings: dict[str, list[float]],
@@ -241,18 +280,11 @@ async def _load_face_presence(
         if not user_id:
             return face_presence_by_image, presence_timelines
         for speaker, embedding in speaker_face_embeddings.items():
-            response = await _run_in_executor(
-                lambda emb=embedding: face_client.rpc(
-                    "match_faces_by_embedding",
-                    {
-                        "p_user_id": user_id,
-                        "target_video_hash": video_hash,
-                        "query_embedding": emb,
-                        "similarity_threshold": settings.FACE_PRESENCE_SIMILARITY_THRESHOLD,
-                    },
-                ).execute()
+            matches = await _run_in_executor(
+                _all_face_matches, face_client, user_id, video_hash, embedding,
+                settings.FACE_PRESENCE_SIMILARITY_THRESHOLD,
             )
-            for row in response.data or []:
+            for row in matches:
                 image_id = str(row.get("image_embedding_id") or "")
                 if not image_id:
                     continue

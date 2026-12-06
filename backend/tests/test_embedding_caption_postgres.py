@@ -332,6 +332,38 @@ def test_face_matching_returns_only_the_callers_own_frames(faces):
     assert _match_faces(db, alice, video_hash="other-hash") == []
 
 
+def test_face_matching_with_the_largest_limit_returns_every_match_despite_the_hnsw_index(faces):
+    """Person retrieval passes match_limit 2147483647 and pages the rows. With the production
+    indexes in place, the function must not answer through HNSW, which stops at ef_search (200)."""
+    db = faces
+    alice, _ = db.owners
+    db.connection.execute("""
+        CREATE INDEX ON image_face_presence (user_id, video_hash);
+        CREATE INDEX ON image_face_presence USING hnsw (face_embedding vector_cosine_ops)
+    """)
+    frame = _image(db, alice, "alice")
+    rows = []
+    for i in range(3100):
+        vector = _vector(512, 0)
+        vector[1 + i % 500] = 0.2 + (i % 7) * 0.01
+        rows.append((alice, frame, "same-hash" if i < 1100 else "other-hash", float(i), float(i) + 1, str(vector)))
+    with db.connection.cursor() as cursor:
+        cursor.executemany("""
+            INSERT INTO image_face_presence (user_id, image_embedding_id, video_hash, start_time, end_time,
+                                             face_embedding)
+            VALUES (%s, %s, %s, %s, %s, %s::vector)
+        """, rows)
+    db.connection.execute("ANALYZE image_face_presence")
+
+    starts = [row[0] for row in db.connection.execute(
+        "SELECT start_time FROM match_faces_by_embedding(%s, 'same-hash', %s::vector, 0.5, 2147483647)",
+        (alice, str(_vector(512, 0))),
+    ).fetchall()]
+
+    assert len(starts) == 1100
+    assert max(starts) == 1099.0
+
+
 @pytest.fixture
 def coverage(captions):
     db = captions
