@@ -1,10 +1,9 @@
 -- Rank a given set of the owner's frames by the question, in the database (ADR 0009).
 --
 -- Person-scoped chat (visual_retrieval.py) ranks every frame of a tagged person's
--- scenes, about 1,500 on a long video, by CLIP and by caption similarity. Until now
--- it downloaded each frame's CLIP and caption vector as JSON and scored them in
--- Python: ~10 s on Cloud Run. These functions compute the same scores here and
--- return only the top rows per query, with the frame's metadata and no vectors:
+-- scenes, about 1,500 on a long video, by CLIP and by caption similarity. These
+-- functions return only the top rows per query, with the frame's metadata and no
+-- vectors:
 --
 --   * rank_image_ids_by_clip: the CLIP similarity (1 - cosine distance on
 --     image_embeddings.embedding) of each given frame to each query vector.
@@ -26,9 +25,6 @@
 -- Exact by construction: no ORDER BY distance + LIMIT for the HNSW indexes to
 -- answer (the ef_search truncation of 028 and ADR 0007). The table is read once,
 -- into a materialized CTE, and its rows are ranked with row_number().
---
--- Additive and backward compatible: no table changes, and the code on main never
--- calls these functions.
 
 BEGIN;
 
@@ -70,7 +66,7 @@ AS $$
       AND ie.id = ANY ((COALESCE(image_ids, '{}'::UUID[]))[1:5000])
       AND ie.embedding IS NOT NULL
   ),
-  -- <=> is NaN for a zero vector on either side; NULLIF turns it into NULL, which is dropped.
+  -- <=> is NaN for a zero vector on either side.
   scored AS (
     SELECT q.query_index, c.id,
            NULLIF(1 - (c.embedding <=> q.embedding), 'NaN'::FLOAT8) AS similarity
@@ -125,7 +121,7 @@ AS $$
       AND ie.caption_embedding_model = target_embedding_model
       AND ie.caption_embedding IS NOT NULL
   ),
-  -- <=> is NaN for a zero vector on either side; NULLIF turns it into NULL, which is dropped.
+  -- <=> is NaN for a zero vector on either side.
   scored AS (
     SELECT c.id, NULLIF(1 - (c.caption_embedding <=> query_embedding), 'NaN'::FLOAT8) AS similarity
     FROM candidates AS c

@@ -1,11 +1,6 @@
-"""Migration 032 against Postgres: ranking given frames by CLIP and caption similarity.
-
-Skipped unless TEST_DATABASE_URL points at a scratch database with pgvector (and psycopg is
-installed). Everything runs in one schema inside a transaction that is rolled back.
-
-pgvector accumulates the cosine in float4 and Python here in float64, so scores are compared
+"""pgvector accumulates the cosine in float4 and Python here in float64, so scores are compared
 within TOLERANCE, and frames whose reference score is within TOLERANCE of the cut-off may
-swap places at it. Exact ties (identical vectors) break by id on both sides.
+swap places at it.
 """
 import json
 import math
@@ -15,6 +10,7 @@ import re
 import struct
 import uuid
 from pathlib import Path
+from typing import NamedTuple, Optional
 
 import pytest
 from test_person_scene_ranking_sql import CAPTION, CLIP, SIGNATURES
@@ -102,8 +98,16 @@ def db():
         connection.close()
 
 
-def _frames(conn, rows):
-    """Inserts (owner, video, start, clip, caption, model) rows; returns their ids in order."""
+class Row(NamedTuple):
+    owner: uuid.UUID
+    video: str
+    start: float
+    clip: Optional[list]
+    caption: Optional[list] = None
+    model: str = MODEL
+
+
+def _frames(conn, rows: list[Row]) -> list[uuid.UUID]:
     ids = [uuid.uuid4() for _ in rows]
     with conn.cursor() as cursor:
         cursor.executemany(
@@ -122,7 +126,7 @@ def _frames(conn, rows):
 
 
 def _frame(conn, owner, start, clip=None, caption=None, model=MODEL, video=VIDEO):
-    return _frames(conn, [(owner, video, start, clip, caption, model)])[0]
+    return _frames(conn, [Row(owner, video, start, clip, caption, model)])[0]
 
 
 def _clip(conn, owner, ids, queries, match_count=60, video=VIDEO):
@@ -146,8 +150,7 @@ def _per_query(rows):
     return grouped
 
 
-def _assert_top(got, reference, n):
-    """got: [(id, similarity)] in returned order. reference: {id: float64 cosine}."""
+def _assert_top(got: list[tuple[uuid.UUID, float]], reference: dict[uuid.UUID, float], n: int) -> None:
     ranked = sorted(reference.items(), key=lambda item: (-item[1], item[0]))
     assert len(got) == min(n, len(ranked))
     if not got:
@@ -226,8 +229,8 @@ def test_caps_on_queries_rows_and_ids(db):
     conn = db[0]
     alice = uuid.uuid4()
     rng = random.Random(7)
-    ids = _frames(conn, [(alice, VIDEO, float(i), _noisy(rng, 512, _axis(512), 0.0),
-                          _noisy(rng, 384, _axis(384), 0.0), MODEL) for i in range(250)])
+    ids = _frames(conn, [Row(alice, VIDEO, float(i), _noisy(rng, 512, _axis(512), 0.0), _noisy(rng, 384, _axis(384), 0.0))
+                         for i in range(250)])
     queries = [_axis(512, i) for i in range(9)]
 
     rows = _per_query(_clip(conn, alice, ids, queries, match_count=500))
@@ -267,25 +270,25 @@ def large(db):
     rows = []
     for i in range(1600):
         toward = clip_queries[i % 3]
-        rows.append((alice, VIDEO, float(i), _noisy(rng, 512, toward, 0.35),
-                     _noisy(rng, 384, caption_query, 0.35) if i % 4 else None, MODEL))
+        rows.append(Row(alice, VIDEO, float(i), _noisy(rng, 512, toward, 0.35),
+                        _noisy(rng, 384, caption_query, 0.35) if i % 4 else None))
     for i in range(0, 60, 2):
-        rows[i + 1] = (alice, VIDEO, float(i + 1), rows[i][3], rows[i][4], MODEL)
+        rows[i + 1] = rows[i]._replace(start=float(i + 1))
     for i in range(60, 120, 2):
-        nudged = list(rows[i][3])
+        nudged = list(rows[i].clip)
         nudged[5] = _f4(nudged[5] + 1e-7)
-        rows[i + 1] = (alice, VIDEO, float(i + 1), nudged, rows[i][4], MODEL)
+        rows[i + 1] = rows[i]._replace(start=float(i + 1), clip=nudged)
     for i in range(1500):
-        rows.append((alice, OTHER_VIDEO, float(i), _noisy(rng, 512, clip_queries[i % 3], 3.0),
-                     _noisy(rng, 384, caption_query, 3.0), MODEL))
+        rows.append(Row(alice, OTHER_VIDEO, float(i), _noisy(rng, 512, clip_queries[i % 3], 3.0),
+                        _noisy(rng, 384, caption_query, 3.0)))
     ids = _frames(conn, rows)
     conn.execute("ANALYZE image_embeddings")
     person_ids = ids[:1600]
     clip_reference = [
-        {image_id: _cosine(row[3], query) for image_id, row in zip(person_ids, rows)} for query in clip_queries
+        {image_id: _cosine(row.clip, query) for image_id, row in zip(person_ids, rows)} for query in clip_queries
     ]
     caption_reference = {
-        image_id: _cosine(row[4], caption_query) for image_id, row in zip(person_ids, rows) if row[4]
+        image_id: _cosine(row.caption, caption_query) for image_id, row in zip(person_ids, rows) if row.caption
     }
     return conn, alice, person_ids, clip_queries, caption_query, clip_reference, caption_reference
 
