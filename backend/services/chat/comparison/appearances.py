@@ -23,22 +23,16 @@ def _chunks(values: list[Any], size: int) -> list[list[Any]]:
 
 
 # Each face row carries a large embedding, and Supabase/Cloudflare can reject or
-# terminate larger PostgREST responses, so face rows load 8 ids per request. Image
-# rows (one CLIP vector each) load 100 per request, like `search_images_within_many`.
+# terminate larger PostgREST responses.
 _FACE_ROW_BATCH = 8
 _IMAGE_ROW_BATCH = 100
-# Face rows (face vector and bbox) load for at most this many images: the strongest
-# _FACE_ROWS_TOP_BY_SIMILARITY, which covers every top-N cut in state_pairs.py, then
-# picks spread over the person's time range. Every other image still becomes an
-# appearance, with its scene vector and the face similarity from the match. ADR 0008.
+STRONGEST_APPEARANCES_PAIRED = 200
 _FACE_ROWS_MAX_IMAGES = 400
-_FACE_ROWS_TOP_BY_SIMILARITY = 200
 _FACE_ROWS_TIME_BUCKETS = 40
 FAINT_FRAME_CAP = 15
 
 
 def _best_match_per_image(matches: list[dict]) -> dict[str, dict]:
-    """One row per image: its strongest face match."""
     best: dict[str, dict] = {}
     for row in matches:
         image_id = str(row.get("image_embedding_id") or "")
@@ -56,12 +50,15 @@ def _best_match_per_image(matches: list[dict]) -> dict[str, dict]:
     return best
 
 
-def _strongest_first(best: dict[str, dict]) -> list[str]:
-    return sorted(best, key=lambda image_id: (-best[image_id]["similarity"], image_id))
+def _strength_then_id(best: dict[str, dict]):
+    return lambda image_id: (-best[image_id]["similarity"], image_id)
+
+
+def _strongest_first(best: dict[str, dict], image_ids=None) -> list[str]:
+    return sorted(best if image_ids is None else image_ids, key=_strength_then_id(best))
 
 
 def _confident_and_top_faint(best: dict[str, dict], confident_threshold: float) -> list[str]:
-    """All confident images plus the strongest FAINT_FRAME_CAP faint ones, strongest first."""
     ordered = _strongest_first(best)
     confident = [i for i in ordered if best[i]["similarity"] >= confident_threshold]
     faint = [i for i in ordered if best[i]["similarity"] < confident_threshold]
@@ -69,13 +66,10 @@ def _confident_and_top_faint(best: dict[str, dict], confident_threshold: float) 
 
 
 def _face_row_ids(best: dict[str, dict], image_ids: list[str]) -> list[str]:
-    """The images whose face rows load: the strongest, then the strongest of each time bucket
-    in turn, so late scenes, whose faces match more weakly, keep their face vectors and bboxes.
-    Deterministic, because the swap endpoint reloads the appearances and must find the same frames."""
     if len(image_ids) <= _FACE_ROWS_MAX_IMAGES:
         return list(image_ids)
-    ordered = sorted(image_ids, key=lambda i: (-best[i]["similarity"], i))
-    chosen = ordered[:_FACE_ROWS_TOP_BY_SIMILARITY]
+    ordered = _strongest_first(best, image_ids)
+    chosen = ordered[:STRONGEST_APPEARANCES_PAIRED]
     taken = set(chosen)
     starts = [best[i]["start_time"] for i in ordered]
     first, span = min(starts), max(max(starts) - min(starts), 1e-6)
@@ -91,7 +85,7 @@ def _face_row_ids(best: dict[str, dict], image_ids: list[str]) -> list[str]:
                 chosen.append(bucket.pop(0))
     print(
         f"[Chat] Face comparison loads face rows for {len(chosen)} of {len(image_ids)} images "
-        f"(top {_FACE_ROWS_TOP_BY_SIMILARITY} plus picks across the time range)"
+        f"(top {STRONGEST_APPEARANCES_PAIRED} plus picks across the time range)"
     )
     return chosen
 
@@ -122,7 +116,6 @@ async def _load_comparison_presence_rows(
     image_ids: list[str],
     face_row_ids: list[str],
 ) -> tuple[list[dict], list[dict]]:
-    """Image rows for every image; face rows (large embeddings) only for `face_row_ids`."""
     image_rows = await _load_rows(
         client, "image_embeddings", "id,start_time,end_time,speaker,screenshot_url,embedding", "id",
         user_id, video_hash, image_ids, _IMAGE_ROW_BATCH,
@@ -160,14 +153,10 @@ async def _load_person_appearances(
     if not reference_embedding:
         return []
 
-    # Every match, not the strongest 500: a long film's later scenes match more weakly (ADR 0007).
     matches = await _run_in_executor(
         image_embedding_service.face_matches, video_hash, user_id, reference_embedding, threshold,
     )
     best_match = _best_match_per_image(matches)
-    # Guardrail: keep all confident frames (>= global threshold) plus at most the
-    # top N faint frames, so relaxing the gate widens the pool without flooding
-    # the timeline strip with low-similarity noise. Applied before loading any rows.
     image_ids = _confident_and_top_faint(best_match, settings.FACE_PRESENCE_SIMILARITY_THRESHOLD)
     if not image_ids:
         return []

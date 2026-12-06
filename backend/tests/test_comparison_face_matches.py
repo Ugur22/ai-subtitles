@@ -1,4 +1,3 @@
-"""The chat comparison path reads every face match of a long film (ADR 0007, ADR 0008)."""
 import asyncio
 import math
 from types import SimpleNamespace
@@ -16,14 +15,11 @@ LAST_START = 4375.0
 REFERENCE = [1.0, 0.0]
 
 
-def _face_vector(similarity: float) -> list[float]:
-    # Cosine with REFERENCE equals `similarity`, so the local recompute agrees with the RPC.
+def _face_vector_with_cosine_to_reference(similarity: float) -> list[float]:
     return [similarity, math.sqrt(1.0 - similarity * similarity)]
 
 
 def _alice_faces():
-    """1,200 faces whose match weakens over the film, as in ADR 0007's measurement: the
-    late scene ranks about 1,126th, past both the old 500 cut and the 400 face-row cap."""
     faces = [
         {"user_id": USER, "image_embedding_id": f"img-{i:04d}", "start_time": 600.0 + i * 3.0,
          "similarity": round(0.95 - i * 0.0004, 6)}
@@ -35,7 +31,6 @@ def _alice_faces():
 
 
 def _mallory_faces():
-    # Another owner's video with the same hash and stronger matches: must never surface.
     return [
         {"user_id": OTHER, "image_embedding_id": f"mal-{i:03d}", "start_time": 10.0 + i,
          "similarity": 0.99}
@@ -43,9 +38,7 @@ def _mallory_faces():
     ]
 
 
-class _FakeSupabase:
-    """Applies only the filters the code asks for, so a missing owner filter returns mallory's rows."""
-
+class _FilterHonouringSupabase:
     def __init__(self, faces):
         self.faces = faces
         self.rpc_calls, self.table_calls = [], []
@@ -116,7 +109,7 @@ class _TableQuery:
                        "embedding": [0.5, 0.5]}
             else:
                 row = {"image_embedding_id": face["image_embedding_id"], "user_id": face["user_id"],
-                       "video_hash": HASH, "face_embedding": _face_vector(face["similarity"]),
+                       "video_hash": HASH, "face_embedding": _face_vector_with_cosine_to_reference(face["similarity"]),
                        "bbox": {"x": 0.1}, "start_time": face["start_time"],
                        "end_time": face["start_time"] + 1.0}
             if all(row.get(column) in allowed for column, allowed in self.filters.items()):
@@ -126,7 +119,7 @@ class _TableQuery:
 
 @pytest.fixture
 def client(monkeypatch):
-    fake = _FakeSupabase(_alice_faces() + _mallory_faces())
+    fake = _FilterHonouringSupabase(_alice_faces() + _mallory_faces())
     monkeypatch.setattr(image_embedding_module, "supabase", lambda: fake)
     monkeypatch.setattr(supabase_module, "supabase", lambda: fake)
     monkeypatch.setattr(settings, "FACE_PRESENCE_SIMILARITY_THRESHOLD", 0.5)
@@ -149,6 +142,10 @@ def _ids(rows):
 
 
 def test_a_long_films_late_scene_is_an_appearance(client):
+    ranked = sorted(_alice_faces(), key=lambda f: -f["similarity"])
+    late_rank = next(i for i, f in enumerate(ranked) if f["image_embedding_id"] == "img-last")
+    assert late_rank > 500 > appearances_module._FACE_ROWS_MAX_IMAGES
+
     rows = _appearances()
 
     by_id = {row["image_embedding_id"]: row for row in rows}
@@ -156,7 +153,6 @@ def test_a_long_films_late_scene_is_an_appearance(client):
     assert by_id["img-last"]["start_time"] == LAST_START
     assert by_id["img-last"]["scene_embedding"] == [0.5, 0.5]
     assert "img-0000" in by_id
-    # Every confident image, plus the strongest 15 faint ones.
     confident = [f for f in _alice_faces() if f["similarity"] >= 0.5]
     assert len(rows) == len(confident) + appearances_module.FAINT_FRAME_CAP
 
