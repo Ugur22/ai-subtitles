@@ -794,3 +794,121 @@ REVOKE ALL ON FUNCTION public.claim_chat_vision_calls(UUID, TEXT, TEXT, UUID[], 
 GRANT EXECUTE ON FUNCTION public.claim_chat_vision_calls(UUID, TEXT, TEXT, UUID[], UUID[], INTEGER, INTEGER, INTEGER, INTEGER, INTEGER) TO service_role;
 REVOKE ALL ON FUNCTION public.release_chat_caption_frames(UUID, TEXT, UUID[], TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.release_chat_caption_frames(UUID, TEXT, UUID[], TIMESTAMPTZ) TO service_role;
+
+-- Ranks given frames of the owner's video by CLIP or caption similarity, in the
+-- database (migration 032, ADR 0009).
+CREATE OR REPLACE FUNCTION public.rank_image_ids_by_clip(
+  p_user_id UUID,
+  target_video_hash TEXT,
+  image_ids UUID[],
+  query_embeddings JSONB,
+  match_count INTEGER DEFAULT 60
+)
+RETURNS TABLE (
+  query_index INTEGER,
+  id UUID,
+  video_hash TEXT,
+  segment_id TEXT,
+  start_time DOUBLE PRECISION,
+  end_time DOUBLE PRECISION,
+  speaker TEXT,
+  screenshot_url TEXT,
+  similarity DOUBLE PRECISION
+)
+LANGUAGE sql STABLE
+SET search_path = public
+AS $$
+  WITH queries AS MATERIALIZED (
+    SELECT (q.position - 1)::INTEGER AS query_index, (q.value::TEXT)::vector(512) AS embedding
+    FROM jsonb_array_elements(
+      CASE WHEN jsonb_typeof(query_embeddings) = 'array' THEN query_embeddings ELSE '[]'::JSONB END
+    ) WITH ORDINALITY AS q(value, position)
+    WHERE q.position <= 8
+  ),
+  candidates AS MATERIALIZED (
+    SELECT ie.id, ie.embedding
+    FROM image_embeddings AS ie
+    WHERE p_user_id IS NOT NULL
+      AND ie.user_id = p_user_id
+      AND ie.video_hash = target_video_hash
+      AND ie.id = ANY ((COALESCE(image_ids, '{}'::UUID[]))[1:5000])
+      AND ie.embedding IS NOT NULL
+  ),
+  -- <=> is NaN for a zero vector on either side; NULLIF turns it into NULL, which is dropped.
+  scored AS MATERIALIZED (
+    SELECT q.query_index, c.id,
+           NULLIF(1 - (c.embedding <=> q.embedding), 'NaN'::FLOAT8) AS similarity
+    FROM candidates AS c
+    CROSS JOIN queries AS q
+  ),
+  ranked AS (
+    SELECT s.query_index, s.id, s.similarity,
+           row_number() OVER (PARTITION BY s.query_index ORDER BY s.similarity DESC, s.id) AS place
+    FROM scored AS s
+    WHERE s.similarity IS NOT NULL
+  )
+  SELECT r.query_index, ie.id, ie.video_hash, ie.segment_id, ie.start_time, ie.end_time,
+         ie.speaker, ie.screenshot_url, r.similarity
+  FROM ranked AS r
+  JOIN image_embeddings AS ie
+    ON ie.id = r.id AND ie.user_id = p_user_id AND ie.video_hash = target_video_hash
+  WHERE r.place <= LEAST(GREATEST(COALESCE(match_count, 60), 0), 120)
+  ORDER BY r.query_index, r.similarity DESC, r.id;
+$$;
+
+CREATE OR REPLACE FUNCTION public.rank_image_ids_by_caption(
+  p_user_id UUID,
+  target_video_hash TEXT,
+  image_ids UUID[],
+  query_embedding vector(384),
+  target_embedding_model TEXT,
+  match_count INTEGER DEFAULT 24
+)
+RETURNS TABLE (
+  id UUID,
+  video_hash TEXT,
+  segment_id TEXT,
+  start_time DOUBLE PRECISION,
+  end_time DOUBLE PRECISION,
+  speaker TEXT,
+  screenshot_url TEXT,
+  caption TEXT,
+  similarity DOUBLE PRECISION
+)
+LANGUAGE sql STABLE
+SET search_path = public
+AS $$
+  WITH candidates AS MATERIALIZED (
+    SELECT ie.id, ie.caption_embedding
+    FROM image_embeddings AS ie
+    WHERE p_user_id IS NOT NULL
+      AND ie.user_id = p_user_id
+      AND ie.video_hash = target_video_hash
+      AND ie.id = ANY ((COALESCE(image_ids, '{}'::UUID[]))[1:5000])
+      AND ie.caption_embedding_model = target_embedding_model
+      AND ie.caption_embedding IS NOT NULL
+  ),
+  -- <=> is NaN for a zero vector on either side; NULLIF turns it into NULL, which is dropped.
+  scored AS MATERIALIZED (
+    SELECT c.id, NULLIF(1 - (c.caption_embedding <=> query_embedding), 'NaN'::FLOAT8) AS similarity
+    FROM candidates AS c
+  ),
+  ranked AS (
+    SELECT s.id, s.similarity,
+           row_number() OVER (ORDER BY s.similarity DESC, s.id) AS place
+    FROM scored AS s
+    WHERE s.similarity IS NOT NULL
+  )
+  SELECT ie.id, ie.video_hash, ie.segment_id, ie.start_time, ie.end_time,
+         ie.speaker, ie.screenshot_url, ie.caption, r.similarity
+  FROM ranked AS r
+  JOIN image_embeddings AS ie
+    ON ie.id = r.id AND ie.user_id = p_user_id AND ie.video_hash = target_video_hash
+  WHERE r.place <= LEAST(GREATEST(COALESCE(match_count, 24), 0), 200)
+  ORDER BY r.similarity DESC, r.id;
+$$;
+
+REVOKE ALL ON FUNCTION public.rank_image_ids_by_clip(UUID, TEXT, UUID[], JSONB, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.rank_image_ids_by_clip(UUID, TEXT, UUID[], JSONB, INTEGER) TO service_role;
+REVOKE ALL ON FUNCTION public.rank_image_ids_by_caption(UUID, TEXT, UUID[], vector, TEXT, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.rank_image_ids_by_caption(UUID, TEXT, UUID[], vector, TEXT, INTEGER) TO service_role;
