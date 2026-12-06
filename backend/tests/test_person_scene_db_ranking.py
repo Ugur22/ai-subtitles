@@ -246,6 +246,7 @@ def test_a_failed_call_logs_its_class_but_never_its_message(service, capsys):
 
 
 @pytest.mark.parametrize("queries, n, ids", [
+    (("first",), -1, ALL_IDS),
     (("first",) * 9, 5, ALL_IDS),
     (("first",) * 3, 334, ALL_IDS),
     (("first",), 1001, ALL_IDS),
@@ -256,6 +257,13 @@ def test_requests_beyond_the_sql_caps_use_the_download_path(service, queries, n,
     _, steps = _clip(service(client), queries=queries, n=n, ids=ids)
     assert steps[:2] == ["encode", "rank_skipped.caps"]
     assert client.rpc_calls == []
+
+
+def test_zero_results_ask_the_database_for_nothing(service):
+    client = FakeSupabase(_frames())
+    hits, steps = _clip(service(client), queries=("first", "second"), n=0)
+    assert steps == ["encode", "rank"] and hits == [[], []]
+    assert client.rpc_calls[0][1]["match_count"] == 0
 
 
 def test_one_query_may_ask_for_the_whole_row_cap(service):
