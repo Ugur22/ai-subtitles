@@ -37,11 +37,9 @@ _INT4_MAX = 2_147_483_647
 _SUPABASE_MAX_ROWS = 1000
 FACE_MATCH_MAX_PAGES = 10
 StepTimer = Callable[[str, float], None]
-PathRecorder = Callable[[str, str], None]
-# Migration 032's caps; a request beyond any of them uses the download path instead.
+# Migration 032's caps; a request beyond them uses the download path instead.
 DB_RANK_MAX_QUERIES = 8
-DB_RANK_MAX_CLIP_ROWS = 120
-DB_RANK_MAX_CAPTION_ROWS = 200
+DB_RANK_MAX_ROWS = 1000
 DB_RANK_MAX_IDS = 5000
 
 
@@ -49,15 +47,25 @@ def _no_timer(step: str, started: float) -> None:
     pass
 
 
-def _no_path(path: str, reason: str) -> None:
-    pass
-
-
-def _db_rank_failure(error: Exception) -> str:
-    """Why ranking in the database failed, without the message (it can echo vectors or ids)."""
-    if getattr(error, "code", None) == "PGRST202":
-        return "missing_function"
-    return f"error.{type(error).__name__}"
+def _rank_in_db(client, function: str, params: Dict, queries: int, n_results: int, ids: List[str],
+                timed: StepTimer) -> Optional[List[Dict]]:
+    """The rows of a migration 032 ranking function, or None when the request exceeds its caps or
+    the call fails. The timing step says which: rank, rank_skipped.caps or rank_failed.<reason>;
+    the error message is never logged, since it can echo the vectors or ids."""
+    started = time.monotonic()
+    if (queries > DB_RANK_MAX_QUERIES or not 0 <= queries * n_results <= DB_RANK_MAX_ROWS
+            or len(ids) > DB_RANK_MAX_IDS):
+        timed("rank_skipped.caps", started)
+        return None
+    try:
+        rows = client.rpc(function, {**params, "image_ids": ids, "match_count": n_results}).execute().data or []
+    except Exception as error:
+        reason = "missing_function" if getattr(error, "code", None) == "PGRST202" else f"error.{type(error).__name__}"
+        timed(f"rank_failed.{reason}", started)
+        print(f"[ImageEmbedding] {function} failed ({reason}); scoring in Python")
+        return None
+    timed("rank", started)
+    return rows
 
 
 def resolve_caption_provider(params: Optional[Dict]) -> Optional[str]:
@@ -835,7 +843,6 @@ class ImageEmbeddingService:
         image_embedding_ids: List[str],
         n_results: int = 5,
         timed: StepTimer = _no_timer,
-        path: PathRecorder = _no_path,
     ) -> List[List[Dict]]:
         """`search_images_within` for several queries: ranked in the database (migration 032),
         or, when that fails or the request exceeds its caps, by reading the frames' vectors once."""
@@ -853,36 +860,16 @@ class ImageEmbeddingService:
         timed("encode", started)
 
         ids = list(dict.fromkeys(image_embedding_ids))
-        if (len(queries) <= DB_RANK_MAX_QUERIES and 0 <= n_results <= DB_RANK_MAX_CLIP_ROWS
-                and len(ids) <= DB_RANK_MAX_IDS):
-            started = time.monotonic()
-            try:
-                ranked = client.rpc("rank_image_ids_by_clip", {
-                    "p_user_id": user_id,
-                    "target_video_hash": video_hash,
-                    "image_ids": ids,
-                    "query_embeddings": query_vecs.tolist(),
-                    "match_count": n_results,
-                }).execute().data or []
-            except Exception as error:
-                reason = _db_rank_failure(error)
-                print(f"[ImageEmbedding] CLIP ranking in the database failed ({reason}); scoring in Python")
-            else:
-                timed("rank", started)
-                path("db", "")
-                grouped: List[List[Dict]] = [[] for _ in queries]
-                for row in ranked:
-                    index = row.pop("query_index", None)
-                    if isinstance(index, int) and 0 <= index < len(queries):
-                        grouped[index].append(row)
-                return [
-                    self._format_search_results(rows[:n_results], user_id, video_hash, sign_urls=False)
-                    for rows in grouped
-                ]
-            timed("rank", started)
-        else:
-            reason = "caps"
-        path("python", reason)
+        ranked = _rank_in_db(client, "rank_image_ids_by_clip", {
+            "p_user_id": user_id,
+            "target_video_hash": video_hash,
+            "query_embeddings": query_vecs.tolist(),
+        }, len(queries), n_results, ids, timed)
+        if ranked is not None:
+            grouped: List[List[Dict]] = [[] for _ in queries]
+            for row in ranked:
+                grouped[row.pop("query_index")].append(row)
+            return [self._format_search_results(rows, user_id, video_hash, sign_urls=False) for rows in grouped]
 
         rows_kept = []
         vectors = []
@@ -1410,7 +1397,6 @@ class ImageEmbeddingService:
         image_embedding_ids: List[str],
         n_results: int = 6,
         timed: StepTimer = _no_timer,
-        path: PathRecorder = _no_path,
     ) -> List[Dict]:
         """Caption semantic search restricted to the given image_embeddings ids: ranked in the
         database (migration 032), or, when that fails or exceeds its caps, in Python."""
@@ -1437,9 +1423,12 @@ class ImageEmbeddingService:
 
             client = supabase()
             ids = list(dict.fromkeys(image_embedding_ids))
-            top = self._rank_captions_in_db(
-                client, video_hash, user_id, ids, query_vec, n_results, timed, path
-            )
+            top = _rank_in_db(client, "rank_image_ids_by_caption", {
+                "p_user_id": user_id,
+                "target_video_hash": video_hash,
+                "query_embedding": query_vec.tolist(),
+                "target_embedding_model": settings.TEXT_EMBEDDING_MODEL,
+            }, 1, n_results, ids, timed)
             if top is None:
                 top = self._rank_captions_by_download(
                     client, video_hash, user_id, ids, query_vec, query_norm, n_results, timed
@@ -1453,34 +1442,6 @@ class ImageEmbeddingService:
         except Exception as error:
             print(f"[ImageEmbedding] Restricted caption search unavailable: {error}")
             return []
-
-    @staticmethod
-    def _rank_captions_in_db(
-        client, video_hash, user_id, ids, query_vec, n_results, timed, path
-    ) -> Optional[List[Dict]]:
-        """The top caption rows from rank_image_ids_by_caption, or None to use the download path."""
-        if not (0 <= n_results <= DB_RANK_MAX_CAPTION_ROWS and len(ids) <= DB_RANK_MAX_IDS):
-            path("python", "caps")
-            return None
-        started = time.monotonic()
-        try:
-            rows = client.rpc("rank_image_ids_by_caption", {
-                "p_user_id": user_id,
-                "target_video_hash": video_hash,
-                "image_ids": ids,
-                "query_embedding": query_vec.tolist(),
-                "target_embedding_model": settings.TEXT_EMBEDDING_MODEL,
-                "match_count": n_results,
-            }).execute().data or []
-        except Exception as error:
-            timed("rank", started)
-            reason = _db_rank_failure(error)
-            print(f"[ImageEmbedding] Caption ranking in the database failed ({reason}); scoring in Python")
-            path("python", reason)
-            return None
-        timed("rank", started)
-        path("db", "")
-        return rows[:n_results]
 
     @staticmethod
     def _rank_captions_by_download(

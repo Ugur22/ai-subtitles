@@ -1183,8 +1183,8 @@
     {
       "id": "person-clip-db-ranking-sends-the-owner",
       "file": "backend/services/image_embedding_service.py",
-      "find": "\"rank_image_ids_by_clip\", {\n                    \"p_user_id\": user_id,",
-      "replace": "\"rank_image_ids_by_clip\", {\n                    \"p_user_id\": None,",
+      "find": "\"rank_image_ids_by_clip\", {\n            \"p_user_id\": user_id,",
+      "replace": "\"rank_image_ids_by_clip\", {\n            \"p_user_id\": None,",
       "test": [
         "{python}",
         "-m",

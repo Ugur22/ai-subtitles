@@ -99,17 +99,13 @@ def _run_retrieval(
     def within(frames, ids):
         return [dict(f) for f in frames if f["metadata"]["image_embedding_id"] in set(ids)]
 
-    def fake_restricted_clip(vh, queries, uid, ids, n_results=5, timed=None, path=None):
-        if path:
-            path("db", "")
+    def fake_restricted_clip(vh, queries, uid, ids, n_results=5, timed=None):
         return [
             [dict(f) for f in restricted_clip_frames] or within(clip_frames, ids)
             for _ in queries
         ]
 
-    def fake_restricted_caption(vh, query, uid, ids, n_results=6, timed=None, path=None):
-        if path:
-            path("db", "")
+    def fake_restricted_caption(vh, query, uid, ids, n_results=6, timed=None):
         if captured_caption_queries is not None:
             captured_caption_queries.append(("restricted", query, list(ids)))
         return [dict(f) for f in restricted_caption_frames] or within(caption_frames, ids)
@@ -269,8 +265,6 @@ def test_person_restricted_caption_search_surfaces_named_person_captions(monkeyp
 
     assert any(call[0] == "restricted" and "cap-950" in call[2] for call in captured)
     assert any(s["start"] == 950.0 and s["source_kind"] == "caption" for s in vis["visual_sources"])
-    counts = vis["visual_diagnostics"].counts
-    assert counts["person.clip.path.db"] == 1 and counts["person.caption.path.db"] == 1
 
 
 def test_named_person_act_beats_her_close_ups_and_other_peoples_acts(monkeypatch):
@@ -376,7 +370,7 @@ def test_search_images_within_many_reads_the_frames_once_for_all_queries(monkeyp
 
     assert len(fetches) == 1
     # The fake client has no rpc(), as before migration 032: the database attempt fails first.
-    assert steps == ["encode", "rank", "download", "parse", "score"]
+    assert steps == ["encode", "rank_failed.error.AttributeError", "download", "parse", "score"]
     assert [h["metadata"]["image_embedding_id"] for h in first] == ["x", "y"]
     assert [h["metadata"]["image_embedding_id"] for h in second] == ["y", "x"]
 

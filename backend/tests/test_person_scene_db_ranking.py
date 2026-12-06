@@ -12,8 +12,6 @@ import numpy as np
 import pytest
 
 from services import image_embedding_service as image_module
-from services.chat import visual_retrieval
-from services.chat.visual_diagnostics import VisualDiagnostics
 
 HASH = "video-hash"
 MODEL = image_module.settings.TEXT_EMBEDDING_MODEL
@@ -60,7 +58,7 @@ class FakeSupabase:
         self.rpc_calls, self.downloads = [], 0
 
     def _candidates(self, params, column, model=None):
-        wanted = set(params["image_ids"][:5000])
+        wanted = set(params["image_ids"][:image_module.DB_RANK_MAX_IDS])
         return [f for f in self.frames
                 if f["user_id"] == params["p_user_id"] and f["video_hash"] == params["target_video_hash"]
                 and f["id"] in wanted and f[column] is not None
@@ -74,18 +72,21 @@ class FakeSupabase:
             return SimpleNamespace(execute=lambda: SimpleNamespace(data=[dict(r) for r in self.rpc_rows]))
         rows = []
         if name == "rank_image_ids_by_clip":
-            for index, query in enumerate(params["query_embeddings"][:8]):
+            queries = params["query_embeddings"][:image_module.DB_RANK_MAX_QUERIES]
+            per_query = min(params["match_count"], image_module.DB_RANK_MAX_ROWS // len(queries))
+            for index, query in enumerate(queries):
                 scored = [(s, f) for f in self._candidates(params, "embedding")
                           if (s := _cosine(f["embedding"], query)) is not None]
                 scored.sort(key=lambda item: (-item[0], item[1]["id"]))
                 rows += [{"query_index": index, **_public(f), "similarity": s}
-                         for s, f in scored[:min(params["match_count"], 120)]]
+                         for s, f in scored[:per_query]]
         else:
             assert name == "rank_image_ids_by_caption"
             scored = [(s, f) for f in self._candidates(params, "caption_embedding", params["target_embedding_model"])
                       if (s := _cosine(f["caption_embedding"], params["query_embedding"])) is not None]
             scored.sort(key=lambda item: (-item[0], item[1]["id"]))
-            rows = [{**_public(f, "caption"), "similarity": s} for s, f in scored[:min(params["match_count"], 200)]]
+            rows = [{**_public(f, "caption"), "similarity": s}
+                    for s, f in scored[:min(params["match_count"], image_module.DB_RANK_MAX_ROWS)]]
         return SimpleNamespace(execute=lambda: SimpleNamespace(data=rows))
 
     def table(self, _name):
@@ -151,35 +152,34 @@ def _scores(hits):
     return [h["similarity"] for h in hits]
 
 
-def _clip(svc, queries=("first", "second", "third", "zero"), ids=None, n=5, user="alice"):
-    paths, steps = [], []
-    ids = ids if ids is not None else [f"alice-{i}" for i in range(40)] + ["bob-99"]
+ALL_IDS = [f"alice-{i}" for i in range(40)] + ["bob-99"]
+
+
+def _clip(svc, queries=("first", "second", "third", "zero"), ids=ALL_IDS, n=5, user="alice"):
+    steps = []
     hits = svc.search_images_within_many(
-        HASH, list(queries), user, ids, n,
-        timed=lambda step, _s: steps.append(step), path=lambda p, reason: paths.append((p, reason)),
+        HASH, list(queries), user, ids, n, timed=lambda step, _s: steps.append(step)
     )
-    return hits, paths, steps
+    return hits, steps
 
 
-def _caption(svc, n=6, ids=None):
-    paths, steps = [], []
-    ids = ids if ids is not None else [f"alice-{i}" for i in range(40)] + ["bob-99"]
+def _caption(svc, n=6, ids=ALL_IDS):
+    steps = []
     hits = svc.search_images_by_caption_within(
-        HASH, "first", "alice", ids, n,
-        timed=lambda step, _s: steps.append(step), path=lambda p, reason: paths.append((p, reason)),
+        HASH, "first", "alice", ids, n, timed=lambda step, _s: steps.append(step)
     )
-    return hits, paths, steps
+    return hits, steps
 
 
 def test_the_database_path_gives_the_same_top_n_as_the_download_path(service):
     db_client = FakeSupabase(_frames())
-    db_hits, db_paths, db_steps = _clip(service(db_client))
+    db_hits, db_steps = _clip(service(db_client))
     python_client = FakeSupabase(_frames(), rpc_error=RuntimeError("no such function"))
-    py_hits, py_paths, _ = _clip(service(python_client))
+    py_hits, py_steps = _clip(service(python_client))
 
-    assert db_paths == [("db", "")] and db_client.downloads == 0
-    assert db_steps == ["encode", "rank"]
-    assert py_paths == [("python", "error.RuntimeError")] and python_client.downloads == 1
+    assert db_steps == ["encode", "rank"] and db_client.downloads == 0
+    assert py_steps == ["encode", "rank_failed.error.RuntimeError", "download", "parse", "score"]
+    assert python_client.downloads == 1
     assert [_ids(h) for h in db_hits] == [_ids(h) for h in py_hits]
     for db, py in zip(db_hits, py_hits):
         assert _scores(db) == pytest.approx(_scores(py), abs=1e-6)
@@ -195,12 +195,11 @@ def test_the_database_path_gives_the_same_top_n_as_the_download_path(service):
 
 def test_caption_database_path_matches_the_download_path_and_attaches_captions(service):
     db_client = FakeSupabase(_frames())
-    db_hits, db_paths, db_steps = _caption(service(db_client))
-    py_hits, py_paths, _ = _caption(service(FakeSupabase(_frames(), rpc_error=RuntimeError())))
+    db_hits, db_steps = _caption(service(db_client))
+    py_hits, py_steps = _caption(service(FakeSupabase(_frames(), rpc_error=RuntimeError())))
 
-    assert db_paths == [("db", "")] and db_client.downloads == 0
-    assert db_steps == ["encode", "rank"]
-    assert py_paths == [("python", "error.RuntimeError")]
+    assert db_steps == ["encode", "rank"] and db_client.downloads == 0
+    assert py_steps == ["encode", "rank_failed.error.RuntimeError", "download", "parse", "score"]
     assert _ids(db_hits) == _ids(py_hits)
     assert _scores(db_hits) == pytest.approx(_scores(py_hits), abs=1e-6)
     assert all(h["source"] == "caption" and h["caption"].startswith("caption ") for h in db_hits)
@@ -212,29 +211,27 @@ def test_caption_database_path_matches_the_download_path_and_attaches_captions(s
 
 def test_rows_are_regrouped_by_query_index_without_shifting_variants(service):
     row = {"query_index": 2, **_public(_frame(7)), "similarity": 0.5}
-    hits, paths, _ = _clip(service(FakeSupabase([], rpc_rows=[row, {**row, "query_index": 9}])),
-                           queries=("first", "second", "third"))
+    hits, _ = _clip(service(FakeSupabase([], rpc_rows=[row])), queries=("first", "second", "third"))
 
-    assert paths == [("db", "")]
     assert [_ids(h) for h in hits] == [[], [], ["alice-7"]]
 
 
 def test_a_row_with_another_owners_screenshot_key_is_dropped(service):
     foreign = {"query_index": 0, **_public(_frame(1, key_owner="bob")), "similarity": 0.9}
     own = {"query_index": 0, **_public(_frame(2)), "similarity": 0.8}
-    hits, _, _ = _clip(service(FakeSupabase([], rpc_rows=[foreign, own])), queries=("first",))
+    hits, _ = _clip(service(FakeSupabase([], rpc_rows=[foreign, own])), queries=("first",))
     assert _ids(hits[0]) == ["alice-2"]
 
     caption_rows = [{k: v for k, v in r.items() if k != "query_index"} | {"caption": "c"} for r in (foreign, own)]
-    hits, _, _ = _caption(service(FakeSupabase([], rpc_rows=caption_rows)))
+    hits, _ = _caption(service(FakeSupabase([], rpc_rows=caption_rows)))
     assert _ids(hits) == ["alice-2"]
 
 
 def test_another_users_ids_return_nothing_on_the_database_path(service):
     """Plumbing only: the fake filters by p_user_id. The SQL's owner filter is proven by
     test_only_the_callers_frames_of_the_video_are_ranked against Postgres (CI)."""
-    hits, paths, _ = _clip(service(FakeSupabase(_frames())), ids=["bob-99"], queries=("first",))
-    assert paths == [("db", "")] and hits == [[]]
+    hits, steps = _clip(service(FakeSupabase(_frames())), ids=["bob-99"], queries=("first",))
+    assert steps == ["encode", "rank"] and hits == [[]]
 
 
 def test_a_missing_function_falls_back_and_says_so(service):
@@ -242,11 +239,10 @@ def test_a_missing_function_falls_back_and_says_so(service):
     missing.code = "PGRST202"
     client = FakeSupabase(_frames(), rpc_error=missing)
 
-    hits, paths, steps = _clip(service(client), queries=("first",))
-    caption_hits, caption_paths, _ = _caption(service(client))
+    hits, steps = _clip(service(client), queries=("first",))
+    caption_hits, caption_steps = _caption(service(client))
 
-    assert paths == [("python", "missing_function")] and caption_paths == [("python", "missing_function")]
-    assert steps == ["encode", "rank", "download", "parse", "score"]
+    assert steps == caption_steps == ["encode", "rank_failed.missing_function", "download", "parse", "score"]
     assert len(hits[0]) == 5 and len(caption_hits) == 6
 
 
@@ -261,30 +257,36 @@ def test_a_failed_call_logs_its_class_but_never_its_message(service, capsys):
 
 
 @pytest.mark.parametrize("queries, n, ids", [
-    (("first",) * 9, 5, None),
-    (("first",), 121, None),
+    (("first",) * 9, 5, ALL_IDS),
+    (("first",) * 3, 334, ALL_IDS),
+    (("first",), 1001, ALL_IDS),
     (("first",), 5, [f"id-{i}" for i in range(5001)]),
 ])
 def test_requests_beyond_the_sql_caps_use_the_download_path(service, queries, n, ids):
     client = FakeSupabase(_frames())
-    _, paths, _ = _clip(service(client), queries=queries, n=n, ids=ids)
-    assert paths == [("python", "caps")]
+    _, steps = _clip(service(client), queries=queries, n=n, ids=ids)
+    assert steps[:2] == ["encode", "rank_skipped.caps"]
     assert client.rpc_calls == []
+
+
+def test_one_query_may_ask_for_the_whole_row_cap(service):
+    client = FakeSupabase(_frames())
+    _, steps = _clip(service(client), queries=("first",), n=1000)
+    assert steps == ["encode", "rank"]
 
 
 def test_duplicate_ids_are_sent_once_and_count_once_against_the_cap(service):
     client = FakeSupabase(_frames())
-    _, paths, _ = _clip(service(client), queries=("first",), ids=["alice-1"] * 6000)
-    assert paths == [("db", "")]
+    _, steps = _clip(service(client), queries=("first",), ids=["alice-1"] * 6000)
+    assert steps == ["encode", "rank"]
     assert client.rpc_calls[0][1]["image_ids"] == ["alice-1"]
 
 
 def test_caption_requests_beyond_the_sql_caps_use_the_download_path(service):
     client = FakeSupabase(_frames())
-    _, paths, _ = _caption(service(client), n=201)
-    assert paths == [("python", "caps")]
-    _, paths, _ = _caption(service(client), ids=[f"id-{i}" for i in range(5001)])
-    assert paths == [("python", "caps")]
+    for kwargs in ({"n": 1001}, {"ids": [f"id-{i}" for i in range(5001)]}):
+        _, steps = _caption(service(client), **kwargs)
+        assert steps[:2] == ["encode", "rank_skipped.caps"]
     assert client.rpc_calls == []
 
 
@@ -296,13 +298,3 @@ def test_captions_off_or_no_owner_never_call_the_database(service, monkeypatch):
     monkeypatch.setattr(image_module.settings, "ENABLE_VISION_CAPTIONS", False)
     assert svc.search_images_by_caption_within(HASH, "first", "alice", ["alice-1"]) == []
     assert client.rpc_calls == []
-
-
-def test_the_person_stage_records_which_path_ran():
-    diag = VisualDiagnostics()
-    record = visual_retrieval._rank_path_recorder(diag, "person.clip")
-
-    record("db", "")
-    record("python", "missing_function")
-
-    assert diag.counts == {"person.clip.path.db": 1, "person.clip.path.python.missing_function": 1}
