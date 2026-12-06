@@ -9,12 +9,14 @@
 --   * rank_image_ids_by_clip: the CLIP similarity (1 - cosine distance on
 --     image_embeddings.embedding) of each given frame to each query vector.
 --     query_embeddings is a JSON array of 512-float arrays, at most 8 (more are
---     ignored); each query gets its own top match_count rows (at most 120), tagged
---     with its 0-based query_index. 8 x 120 = 960 rows stays under the PostgREST
---     1,000-row cap.
+--     ignored); each query gets its own top match_count rows, tagged with its
+--     0-based query_index.
 --   * rank_image_ids_by_caption: the same for one caption query vector against
 --     caption_embedding, counting only frames whose caption_embedding_model is
---     target_embedding_model; at most 200 rows, each with its caption.
+--     target_embedding_model, each row with its caption.
+--
+-- A response holds at most 1,000 rows, the PostgREST cap, so match_count is
+-- clamped to 1,000 divided by the number of queries.
 --
 -- Both take at most 5,000 image_ids (more are ignored) and consider only the ones
 -- that are the caller's frames of that video. A frame without a vector, or with an
@@ -22,8 +24,8 @@
 -- Ties are broken by id.
 --
 -- Exact by construction: no ORDER BY distance + LIMIT for the HNSW indexes to
--- answer (the ef_search truncation of 028 and ADR 0007); the scores come from
--- materialized CTEs and are ranked with row_number().
+-- answer (the ef_search truncation of 028 and ADR 0007). The table is read once,
+-- into a materialized CTE, and its rows are ranked with row_number().
 --
 -- Additive and backward compatible: no table changes, and the code on main never
 -- calls these functions.
@@ -59,7 +61,8 @@ AS $$
     WHERE q.position <= 8
   ),
   candidates AS MATERIALIZED (
-    SELECT ie.id, ie.embedding
+    SELECT ie.id, ie.video_hash, ie.segment_id, ie.start_time, ie.end_time, ie.speaker,
+           ie.screenshot_url, ie.embedding
     FROM image_embeddings AS ie
     WHERE p_user_id IS NOT NULL
       AND ie.user_id = p_user_id
@@ -68,7 +71,7 @@ AS $$
       AND ie.embedding IS NOT NULL
   ),
   -- <=> is NaN for a zero vector on either side; NULLIF turns it into NULL, which is dropped.
-  scored AS MATERIALIZED (
+  scored AS (
     SELECT q.query_index, c.id,
            NULLIF(1 - (c.embedding <=> q.embedding), 'NaN'::FLOAT8) AS similarity
     FROM candidates AS c
@@ -80,12 +83,12 @@ AS $$
     FROM scored AS s
     WHERE s.similarity IS NOT NULL
   )
-  SELECT r.query_index, ie.id, ie.video_hash, ie.segment_id, ie.start_time, ie.end_time,
-         ie.speaker, ie.screenshot_url, r.similarity
+  SELECT r.query_index, c.id, c.video_hash, c.segment_id, c.start_time, c.end_time,
+         c.speaker, c.screenshot_url, r.similarity
   FROM ranked AS r
-  JOIN image_embeddings AS ie
-    ON ie.id = r.id AND ie.user_id = p_user_id AND ie.video_hash = target_video_hash
-  WHERE r.place <= LEAST(GREATEST(COALESCE(match_count, 60), 0), 120)
+  JOIN candidates AS c ON c.id = r.id
+  WHERE r.place <= LEAST(GREATEST(COALESCE(match_count, 60), 0),
+                         1000 / GREATEST((SELECT count(*) FROM queries), 1))
   ORDER BY r.query_index, r.similarity DESC, r.id;
 $$;
 
@@ -112,7 +115,8 @@ LANGUAGE sql STABLE
 SET search_path = public
 AS $$
   WITH candidates AS MATERIALIZED (
-    SELECT ie.id, ie.caption_embedding
+    SELECT ie.id, ie.video_hash, ie.segment_id, ie.start_time, ie.end_time, ie.speaker,
+           ie.screenshot_url, ie.caption, ie.caption_embedding
     FROM image_embeddings AS ie
     WHERE p_user_id IS NOT NULL
       AND ie.user_id = p_user_id
@@ -122,7 +126,7 @@ AS $$
       AND ie.caption_embedding IS NOT NULL
   ),
   -- <=> is NaN for a zero vector on either side; NULLIF turns it into NULL, which is dropped.
-  scored AS MATERIALIZED (
+  scored AS (
     SELECT c.id, NULLIF(1 - (c.caption_embedding <=> query_embedding), 'NaN'::FLOAT8) AS similarity
     FROM candidates AS c
   ),
@@ -132,12 +136,11 @@ AS $$
     FROM scored AS s
     WHERE s.similarity IS NOT NULL
   )
-  SELECT ie.id, ie.video_hash, ie.segment_id, ie.start_time, ie.end_time,
-         ie.speaker, ie.screenshot_url, ie.caption, r.similarity
+  SELECT c.id, c.video_hash, c.segment_id, c.start_time, c.end_time,
+         c.speaker, c.screenshot_url, c.caption, r.similarity
   FROM ranked AS r
-  JOIN image_embeddings AS ie
-    ON ie.id = r.id AND ie.user_id = p_user_id AND ie.video_hash = target_video_hash
-  WHERE r.place <= LEAST(GREATEST(COALESCE(match_count, 24), 0), 200)
+  JOIN candidates AS c ON c.id = r.id
+  WHERE r.place <= LEAST(GREATEST(COALESCE(match_count, 24), 0), 1000)
   ORDER BY r.similarity DESC, r.id;
 $$;
 

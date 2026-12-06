@@ -17,14 +17,13 @@ import uuid
 from pathlib import Path
 
 import pytest
+from test_person_scene_ranking_sql import CAPTION, CLIP, SIGNATURES
 
 BACKEND = Path(__file__).resolve().parents[1]
 VIDEO = "person-video"
 OTHER_VIDEO = "other-video"
 MODEL = "caption-model"
 TOLERANCE = 1e-5
-CLIP_SIGNATURE = "uuid, text, uuid[], jsonb, integer"
-CAPTION_SIGNATURE = "uuid, text, uuid[], vector, text, integer"
 
 
 def _f4(value):
@@ -103,33 +102,27 @@ def db():
         connection.close()
 
 
-def _frame(conn, owner, start, clip=None, caption=None, model=MODEL, video=VIDEO):
-    return conn.execute(
-        "INSERT INTO image_embeddings (user_id, video_hash, segment_id, start_time, end_time, speaker, "
-        "screenshot_url, caption, embedding, caption_embedding, caption_embedding_model) "
-        "VALUES (%s, %s, %s, %s, %s, 'S', %s, %s, %s::vector, %s::vector, %s) RETURNING id",
-        (owner, video, f"seg-{start}", start, start + 1.0, f"{owner}/{video}/{start}.jpg",
-         f"caption {start}" if caption is not None else None,
-         str(clip) if clip is not None else None, str(caption) if caption is not None else None,
-         model if caption is not None else None),
-    ).fetchone()[0]
-
-
 def _frames(conn, rows):
-    """Bulk insert of (owner, video, start, clip, caption); returns the ids in order."""
+    """Inserts (owner, video, start, clip, caption, model) rows; returns their ids in order."""
+    ids = [uuid.uuid4() for _ in rows]
     with conn.cursor() as cursor:
-        ids = []
-        for owner, video, start, clip, caption in rows:
-            cursor.execute(
-                "INSERT INTO image_embeddings (user_id, video_hash, segment_id, start_time, end_time, "
-                "screenshot_url, caption, embedding, caption_embedding, caption_embedding_model) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s::vector, %s::vector, %s) RETURNING id",
-                (owner, video, f"seg-{start}", start, start + 1.0, f"{owner}/{video}/{start}.jpg",
-                 "c" if caption else None, str(clip), str(caption) if caption else None,
-                 MODEL if caption else None),
-            )
-            ids.append(cursor.fetchone()[0])
+        cursor.executemany(
+            "INSERT INTO image_embeddings (id, user_id, video_hash, segment_id, start_time, end_time, speaker, "
+            "screenshot_url, caption, embedding, caption_embedding, caption_embedding_model) "
+            "VALUES (%s, %s, %s, %s, %s, %s, 'S', %s, %s, %s::vector, %s::vector, %s)",
+            [
+                (image_id, owner, video, f"seg-{start}", start, start + 1.0, f"{owner}/{video}/{start}.jpg",
+                 f"caption {start}" if caption is not None else None,
+                 str(clip) if clip is not None else None, str(caption) if caption is not None else None,
+                 model if caption is not None else None)
+                for image_id, (owner, video, start, clip, caption, model) in zip(ids, rows)
+            ],
+        )
     return ids
+
+
+def _frame(conn, owner, start, clip=None, caption=None, model=MODEL, video=VIDEO):
+    return _frames(conn, [(owner, video, start, clip, caption, model)])[0]
 
 
 def _clip(conn, owner, ids, queries, match_count=60, video=VIDEO):
@@ -233,14 +226,13 @@ def test_caps_on_queries_rows_and_ids(db):
     conn = db[0]
     alice = uuid.uuid4()
     rng = random.Random(7)
-    ids = _frames(conn, [(alice, VIDEO, float(i), _noisy(rng, 512, _axis(512), 0.0), _noisy(rng, 384, _axis(384), 0.0))
-                         for i in range(250)])
+    ids = _frames(conn, [(alice, VIDEO, float(i), _noisy(rng, 512, _axis(512), 0.0),
+                          _noisy(rng, 384, _axis(384), 0.0), MODEL) for i in range(250)])
     queries = [_axis(512, i) for i in range(9)]
 
     rows = _per_query(_clip(conn, alice, ids, queries, match_count=500))
     assert sorted(rows) == list(range(8))
-    assert all(len(hits) == 120 for hits in rows.values())
-    assert len(_caption(conn, alice, ids, _axis(384), match_count=500)) == 200
+    assert all(len(hits) == 1000 // 8 for hits in rows.values())
     assert len(_clip(conn, alice, ids, queries[:1], match_count=None)) == 60
     assert len(_caption(conn, alice, ids, _axis(384), match_count=None)) == 24
     assert _clip(conn, alice, ids, queries[:1], match_count=-1) == []
@@ -276,16 +268,16 @@ def large(db):
     for i in range(1600):
         toward = clip_queries[i % 3]
         rows.append((alice, VIDEO, float(i), _noisy(rng, 512, toward, 0.35),
-                     _noisy(rng, 384, caption_query, 0.35) if i % 4 else None))
+                     _noisy(rng, 384, caption_query, 0.35) if i % 4 else None, MODEL))
     for i in range(0, 60, 2):
-        rows[i + 1] = (alice, VIDEO, float(i + 1), rows[i][3], rows[i][4])
+        rows[i + 1] = (alice, VIDEO, float(i + 1), rows[i][3], rows[i][4], MODEL)
     for i in range(60, 120, 2):
         nudged = list(rows[i][3])
         nudged[5] = _f4(nudged[5] + 1e-7)
-        rows[i + 1] = (alice, VIDEO, float(i + 1), nudged, rows[i][4])
+        rows[i + 1] = (alice, VIDEO, float(i + 1), nudged, rows[i][4], MODEL)
     for i in range(1500):
         rows.append((alice, OTHER_VIDEO, float(i), _noisy(rng, 512, clip_queries[i % 3], 3.0),
-                     _noisy(rng, 384, caption_query, 3.0)))
+                     _noisy(rng, 384, caption_query, 3.0), MODEL))
     ids = _frames(conn, rows)
     conn.execute("ANALYZE image_embeddings")
     person_ids = ids[:1600]
@@ -313,6 +305,15 @@ def test_rankings_equal_a_brute_force_reference_despite_the_hnsw_indexes(large, 
                 caption_reference, 200)
 
 
+def test_one_query_may_fill_the_whole_row_cap(large):
+    conn, alice, person_ids, clip_queries, caption_query, clip_reference, caption_reference = large
+
+    _assert_top([(row[1], row[2]) for row in _clip(conn, alice, person_ids, clip_queries[:1], match_count=5000)],
+                clip_reference[0], 1000)
+    _assert_top([(row[0], row[1]) for row in _caption(conn, alice, person_ids, caption_query, match_count=5000)],
+                caption_reference, 1000)
+
+
 def test_exact_ties_break_by_id(large):
     conn, alice, person_ids, clip_queries, *_ = large
     twins = person_ids[0:2]
@@ -322,8 +323,13 @@ def test_exact_ties_break_by_id(large):
     assert rows[0][2] == rows[1][2]
 
 
-def test_an_hnsw_plan_would_lose_frames_on_this_data(large):
-    conn, alice, person_ids, clip_queries, *_ = large
+@pytest.mark.parametrize("column, model_filter, limit", [
+    ("embedding", "", 120),
+    ("caption_embedding", f"AND caption_embedding_model = '{MODEL}'", 200),
+])
+def test_an_hnsw_plan_would_lose_frames_on_this_data(large, column, model_filter, limit):
+    conn, alice, person_ids, clip_queries, caption_query, _, caption_reference = large
+    query = clip_queries[0] if column == "embedding" else caption_query
     conn.execute("""
         SET LOCAL hnsw.ef_search = 40;
         SET LOCAL enable_seqscan = off;
@@ -331,22 +337,22 @@ def test_an_hnsw_plan_would_lose_frames_on_this_data(large):
         SET LOCAL enable_sort = off
     """)
 
-    through_hnsw = conn.execute("""
+    through_hnsw = conn.execute(f"""
         SELECT count(*) FROM (
           SELECT 1 FROM image_embeddings
-          WHERE user_id = %s AND video_hash = %s AND id = ANY(%s::uuid[])
-          ORDER BY embedding <=> %s::vector
-          LIMIT 120
+          WHERE user_id = %s AND video_hash = %s AND id = ANY(%s::uuid[]) {model_filter}
+          ORDER BY {column} <=> %s::vector
+          LIMIT {limit}
         ) AS hits
-    """, (alice, VIDEO, person_ids, str(clip_queries[0]))).fetchone()[0]
+    """, (alice, VIDEO, person_ids, str(query))).fetchone()[0]
 
-    assert through_hnsw < 120
+    assert len(caption_reference) >= limit
+    assert through_hnsw < limit
 
 
 def test_only_service_role_can_execute_and_rollback_drops_both(db):
     conn, migrate, schema, roles = db
-    targets = [f"{schema}.rank_image_ids_by_clip({CLIP_SIGNATURE})",
-               f"{schema}.rank_image_ids_by_caption({CAPTION_SIGNATURE})"]
+    targets = [f"{schema}.{name}({SIGNATURES[name].lower()})" for name in (CLIP, CAPTION)]
     for target in targets:
         for role in ("anon", "authenticated"):
             assert not conn.execute(
@@ -361,25 +367,3 @@ def test_only_service_role_can_execute_and_rollback_drops_both(db):
     for target in targets:
         assert conn.execute("SELECT to_regprocedure(%s)", (target,)).fetchone()[0] is None
     assert conn.execute("SELECT count(*) FROM schema_migrations WHERE version = '032'").fetchone()[0] == 0
-
-
-def test_an_hnsw_plan_would_lose_caption_frames_on_this_data(large):
-    conn, alice, person_ids, _, caption_query, _, caption_reference = large
-    conn.execute("""
-        SET LOCAL hnsw.ef_search = 40;
-        SET LOCAL enable_seqscan = off;
-        SET LOCAL enable_bitmapscan = off;
-        SET LOCAL enable_sort = off
-    """)
-
-    through_hnsw = conn.execute("""
-        SELECT count(*) FROM (
-          SELECT 1 FROM image_embeddings
-          WHERE user_id = %s AND video_hash = %s AND id = ANY(%s::uuid[]) AND caption_embedding_model = %s
-          ORDER BY caption_embedding <=> %s::vector
-          LIMIT 200
-        ) AS hits
-    """, (alice, VIDEO, person_ids, MODEL, str(caption_query))).fetchone()[0]
-
-    assert len(caption_reference) >= 200
-    assert through_hnsw < 200

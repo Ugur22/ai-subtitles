@@ -57,17 +57,18 @@ def test_candidates_are_the_owners_frames_of_the_video_among_the_given_ids(name)
 
 
 @BOTH
-def test_the_result_rows_are_joined_back_under_the_same_owner_and_video(name):
+def test_the_table_is_read_only_through_the_owner_scoped_candidates(name):
     body = sql_code(live_function(name))
-    final = body[body.index("FROM ranked AS r"):]
-    assert "ie.id = r.id AND ie.user_id = p_user_id AND ie.video_hash = target_video_hash" in final
+    assert body.count("image_embeddings") == 1
+    assert "FROM image_embeddings AS ie" in _candidates(name)
+    assert "JOIN candidates AS c ON c.id = r.id" in body[body.index("FROM ranked AS r"):]
 
 
 @BOTH
 def test_the_scan_has_no_order_by_limit_for_an_hnsw_index_to_answer(name):
     body = sql_code(live_function(name))
     assert "LIMIT" not in body.upper()
-    scored = _section(body, "scored AS MATERIALIZED", "ranked AS")
+    scored = _section(body, "scored AS", "ranked AS")
     assert "ORDER BY" not in scored
     assert "row_number() OVER (" in body
 
@@ -80,11 +81,10 @@ def test_zero_vectors_are_dropped_and_ties_break_by_id(name):
     assert "s.similarity DESC, s.id)" in body
 
 
-def test_clip_caps_queries_and_rows_under_the_postgrest_row_cap():
+def test_clip_caps_queries_and_shares_the_postgrest_row_cap_among_them():
     body = sql_code(live_function(CLIP))
     assert "WHERE q.position <= 8" in body
-    assert "LEAST(GREATEST(COALESCE(match_count, 60), 0), 120)" in body
-    assert 8 * 120 <= 1000
+    assert "LEAST(GREATEST(COALESCE(match_count, 60), 0),\n                         1000 / GREATEST((SELECT count(*) FROM queries), 1))" in body
     assert "PARTITION BY s.query_index ORDER BY s.similarity DESC, s.id" in body
     assert "ORDER BY r.query_index, r.similarity DESC, r.id;" in body
     assert "::vector(512)" in body
@@ -93,7 +93,7 @@ def test_clip_caps_queries_and_rows_under_the_postgrest_row_cap():
 def test_caption_counts_only_the_given_embedding_model_and_caps_rows():
     body = sql_code(live_function(CAPTION))
     assert "ie.caption_embedding_model = target_embedding_model" in _candidates(CAPTION)
-    assert "LEAST(GREATEST(COALESCE(match_count, 24), 0), 200)" in body
+    assert "LEAST(GREATEST(COALESCE(match_count, 24), 0), 1000)" in body
     assert "query_embedding vector(384)" in live_function(CAPTION)
 
 
