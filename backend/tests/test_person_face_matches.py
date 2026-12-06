@@ -5,6 +5,7 @@ import services.image_embedding_service as image_embedding_module
 from config import settings
 from services.chat import visual_retrieval
 from services.chat.context import _chat_user_id
+from services.chat.visual_diagnostics import VisualDiagnostics
 
 USER, HASH = "alice", "video-hash"
 LAST_START = 4375.0
@@ -75,7 +76,7 @@ def test_person_scenes_cover_every_match_beyond_the_row_cap(monkeypatch):
     token = _chat_user_id.set(USER)
     try:
         (_, (by_image, timelines)), scene_ids = asyncio.run(
-            visual_retrieval._person_scene_frames(HASH, USER, ["Bianca"])
+            visual_retrieval._person_scene_frames(HASH, USER, ["Bianca"], VisualDiagnostics())
         )
     finally:
         _chat_user_id.reset(token)

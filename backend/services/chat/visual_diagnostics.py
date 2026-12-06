@@ -66,6 +66,7 @@ class VisualDiagnostics:
     path: str = "search"
     strategies: dict = field(default_factory=dict)
     excluded: dict = field(default_factory=dict)
+    counts: dict = field(default_factory=dict)
     timings_ms: dict = field(default_factory=dict)
     pool: dict = field(default_factory=dict)
     selected: list = field(default_factory=list)
@@ -94,15 +95,13 @@ class VisualDiagnostics:
             self.excluded[reason] = self.excluded.get(reason, 0) + count
 
     @_never_raises
+    def count(self, name: str, value: int) -> None:
+        self.counts[name] = self.counts.get(name, 0) + value
+
+    @_never_raises
     def timed(self, stage: str, started: float) -> None:
         elapsed = (time.monotonic() - started) * 1000.0
         self.timings_ms[stage] = round(self.timings_ms.get(stage, 0.0) + elapsed, 1)
-
-    @_never_raises
-    def record_timings(self, prefix: str, timings_ms: dict) -> None:
-        for step, elapsed in timings_ms.items():
-            key = f"{prefix}.{step}"
-            self.timings_ms[key] = round(self.timings_ms.get(key, 0.0) + elapsed, 1)
 
     @_never_raises
     def record_pool(self, candidates: list[dict]) -> None:
