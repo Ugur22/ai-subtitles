@@ -1107,6 +1107,24 @@
         "test_a_share_token_open_re_signs_for_the_response_and_writes_nothing"
       ],
       "why": "share tokens are read-only; without the owner check a share-token holder's open of a job would write the owner's result_json"
+    },
+    {
+      "id": "comparison-face-rows-spread-over-the-film",
+      "file": "backend/services/chat/comparison/appearances.py",
+      "find": "_FACE_ROWS_TIME_BUCKETS = 40",
+      "replace": "_FACE_ROWS_TIME_BUCKETS = 1",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_comparison_face_matches.py",
+        "-k",
+        "test_face_rows_load_for_a_bounded_set_that_reaches_the_end_of_the_film"
+      ],
+      "why": "with one bucket the face-row cap keeps only the strongest matches, which on a long film are the early scenes; late scenes would lose their face vectors and bboxes, the bug ADR 0007 fixed"
     }
   ]
 }

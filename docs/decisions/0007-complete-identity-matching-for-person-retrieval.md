@@ -48,9 +48,9 @@ Step 3 already ranks every frame of the person's scenes and limits only afterwar
   - If a check fails, or the table grows several-fold, the next step is the exact-scan function (a materialized CTE as in 028) rejected above.
 - **Page bound:** 10 pages, i.e. 10,000 faces, ordered strongest first. Hitting the bound is logged, not silent.
 - **Cost moves to step 3.** More matches mean more scene frames, and `search_images_within_many` and `search_images_by_caption_within` download a CLIP and a caption vector for each, 100 ids per request. The `person` stage already took 9–10 s for 1,066 frames (visual-diag, 2026-12-05; *Not recorded in repo*). `measure_person_face_matches.py --vectors` measures the bytes and time before and after. **Revisit** with database-side ranking when that stage dominates turn latency.
-- **Comparison path:** `backend/services/chat/comparison/appearances.py` still passes `match_limit` 500 at the 0.38 threshold. It is a follow-up, because loading vectors for every match there needs its own selection rule.
+- **Comparison path:** done in ADR 0008. `backend/services/chat/comparison/appearances.py` now reads every match through `face_matches` at the 0.38 threshold, and loads face vectors for a bounded, time-spread set of images.
 - **Bbox-aware frame check:** `image_face_presence.bbox` could mark the matched person in the screenshot the frame check sends, so that "Bianca wearing a cap" isn't confirmed by someone else's cap. Not built. It needs its own `evaluate_frame_check.py` run, because a face box covers a cap but not a phone in the hand.
 - More coverage is not visual accuracy: CLIP scores in her scenes are flat (0.24–0.26), so whether late frames get selected and actually show the cap or the laugh must be checked by eye.
 
 ## Boundaries
-Governs how person-scoped chat retrieval reads face matches. It leaves open the ranking and selection (ADR 0004), the frame check (ADR 0006) and the comparison path.
+Governs how person-scoped chat retrieval reads face matches. It leaves open the ranking and selection (ADR 0004), the frame check (ADR 0006) and the comparison path (ADR 0008).
