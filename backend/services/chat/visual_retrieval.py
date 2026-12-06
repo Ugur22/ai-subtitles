@@ -323,6 +323,14 @@ def _scene_frame_ids(frames: list[dict], spans: list[tuple[float, float]]) -> li
     )
 
 
+def _rank_path_recorder(diag: VisualDiagnostics, prefix: str):
+    """Counts which path ranked the person's scene frames: `<prefix>.path.db` or
+    `<prefix>.path.python.<reason>` (caps, missing_function, error.<ExceptionClass>)."""
+    def record(path: str, reason: str) -> None:
+        diag.count(f"{prefix}.path.{path}" + (f".{reason}" if reason else ""), 1)
+    return record
+
+
 async def _person_scene_frames(
     video_hash: str, user_id: str, speaker_names: list[str], diag: VisualDiagnostics,
 ) -> tuple[Optional[tuple], list[str]]:
@@ -933,11 +941,13 @@ async def _retrieve_visual_context_impl(
                             image_embedding_service.search_images_within_many,
                             video_hash, query_variants, user_id, scene_ids, pool_size,
                             timed=lambda step, started: diag.timed(f"person.clip.{step}", started),
+                            path=_rank_path_recorder(diag, "person.clip"),
                         ),
                         _run_in_executor(
                             image_embedding_service.search_images_by_caption_within,
                             video_hash, caption_query, user_id, scene_ids, caption_limit,
                             timed=lambda step, started: diag.timed(f"person.caption.{step}", started),
+                            path=_rank_path_recorder(diag, "person.caption"),
                         ),
                     )
                     diag.timed("person.searches", searches_started)

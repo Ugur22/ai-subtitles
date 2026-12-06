@@ -37,10 +37,27 @@ _INT4_MAX = 2_147_483_647
 _SUPABASE_MAX_ROWS = 1000
 FACE_MATCH_MAX_PAGES = 10
 StepTimer = Callable[[str, float], None]
+PathRecorder = Callable[[str, str], None]
+# Migration 032's caps; a request beyond any of them uses the download path instead.
+DB_RANK_MAX_QUERIES = 8
+DB_RANK_MAX_CLIP_ROWS = 120
+DB_RANK_MAX_CAPTION_ROWS = 200
+DB_RANK_MAX_IDS = 5000
 
 
 def _no_timer(step: str, started: float) -> None:
     pass
+
+
+def _no_path(path: str, reason: str) -> None:
+    pass
+
+
+def _db_rank_failure(error: Exception) -> str:
+    """Why ranking in the database failed, without the message (it can echo vectors or ids)."""
+    if getattr(error, "code", None) == "PGRST202":
+        return "missing_function"
+    return f"error.{type(error).__name__}"
 
 
 def resolve_caption_provider(params: Optional[Dict]) -> Optional[str]:
@@ -818,8 +835,10 @@ class ImageEmbeddingService:
         image_embedding_ids: List[str],
         n_results: int = 5,
         timed: StepTimer = _no_timer,
+        path: PathRecorder = _no_path,
     ) -> List[List[Dict]]:
-        """`search_images_within` for several queries, reading the frames' vectors once."""
+        """`search_images_within` for several queries: ranked in the database (migration 032),
+        or, when that fails or the request exceeds its caps, by reading the frames' vectors once."""
         import json
         import numpy as np
 
@@ -833,9 +852,40 @@ class ImageEmbeddingService:
         query_norms = np.linalg.norm(query_vecs, axis=1)
         timed("encode", started)
 
+        ids = list(dict.fromkeys(image_embedding_ids))
+        if (len(queries) <= DB_RANK_MAX_QUERIES and 0 <= n_results <= DB_RANK_MAX_CLIP_ROWS
+                and len(ids) <= DB_RANK_MAX_IDS):
+            started = time.monotonic()
+            try:
+                ranked = client.rpc("rank_image_ids_by_clip", {
+                    "p_user_id": user_id,
+                    "target_video_hash": video_hash,
+                    "image_ids": ids,
+                    "query_embeddings": query_vecs.tolist(),
+                    "match_count": n_results,
+                }).execute().data or []
+            except Exception as error:
+                reason = _db_rank_failure(error)
+                print(f"[ImageEmbedding] CLIP ranking in the database failed ({reason}); scoring in Python")
+            else:
+                timed("rank", started)
+                path("db", "")
+                grouped: List[List[Dict]] = [[] for _ in queries]
+                for row in ranked:
+                    index = row.pop("query_index", None)
+                    if isinstance(index, int) and 0 <= index < len(queries):
+                        grouped[index].append(row)
+                return [
+                    self._format_search_results(rows[:n_results], user_id, video_hash, sign_urls=False)
+                    for rows in grouped
+                ]
+            timed("rank", started)
+        else:
+            reason = "caps"
+        path("python", reason)
+
         rows_kept = []
         vectors = []
-        ids = list(dict.fromkeys(image_embedding_ids))
         for i in range(0, len(ids), 100):
             started = time.monotonic()
             rows = client.table('image_embeddings').select(
@@ -1360,9 +1410,10 @@ class ImageEmbeddingService:
         image_embedding_ids: List[str],
         n_results: int = 6,
         timed: StepTimer = _no_timer,
+        path: PathRecorder = _no_path,
     ) -> List[Dict]:
-        """Caption semantic search restricted to the given image_embeddings ids."""
-        import json
+        """Caption semantic search restricted to the given image_embeddings ids: ranked in the
+        database (migration 032), or, when that fails or exceeds its caps, in Python."""
         import numpy as np
         from services.transcript_embedding_service import prepare_embedding_query
 
@@ -1385,45 +1436,14 @@ class ImageEmbeddingService:
                 return []
 
             client = supabase()
-            scored = []
             ids = list(dict.fromkeys(image_embedding_ids))
-            for i in range(0, len(ids), 100):
-                started = time.monotonic()
-                rows = (
-                    client.table("image_embeddings")
-                    .select(
-                        "id, video_hash, segment_id, start_time, end_time, speaker, "
-                        "screenshot_url, caption, caption_embedding"
-                    )
-                    .eq("user_id", user_id)
-                    .eq("video_hash", video_hash)
-                    .eq("caption_embedding_model", settings.TEXT_EMBEDDING_MODEL)
-                    .in_("id", ids[i:i + 100])
-                    .execute()
+            top = self._rank_captions_in_db(
+                client, video_hash, user_id, ids, query_vec, n_results, timed, path
+            )
+            if top is None:
+                top = self._rank_captions_by_download(
+                    client, video_hash, user_id, ids, query_vec, query_norm, n_results, timed
                 )
-                timed("download", started)
-                started = time.monotonic()
-                for row in rows.data or []:
-                    embedding = row.pop("caption_embedding", None)
-                    if isinstance(embedding, str):
-                        embedding = json.loads(embedding)
-                    if not embedding:
-                        continue
-                    vec = np.asarray(embedding, dtype=np.float32)
-                    norm = np.linalg.norm(vec)
-                    if norm == 0:
-                        continue
-                    scored.append((row, vec, norm))
-                timed("parse", started)
-
-            started = time.monotonic()
-            for row, vec, norm in scored:
-                row["similarity"] = float(vec @ query_vec / (norm * query_norm))
-            scored = [row for row, _, _ in scored]
-            timed("score", started)
-
-            scored.sort(key=lambda r: r["similarity"], reverse=True)
-            top = scored[:n_results]
             formatted = self._format_search_results(top, user_id, video_hash, sign_urls=False)
             captions = {row["id"]: row.get("caption") for row in top}
             for item in formatted:
@@ -1433,6 +1453,80 @@ class ImageEmbeddingService:
         except Exception as error:
             print(f"[ImageEmbedding] Restricted caption search unavailable: {error}")
             return []
+
+    @staticmethod
+    def _rank_captions_in_db(
+        client, video_hash, user_id, ids, query_vec, n_results, timed, path
+    ) -> Optional[List[Dict]]:
+        """The top caption rows from rank_image_ids_by_caption, or None to use the download path."""
+        if not (0 <= n_results <= DB_RANK_MAX_CAPTION_ROWS and len(ids) <= DB_RANK_MAX_IDS):
+            path("python", "caps")
+            return None
+        started = time.monotonic()
+        try:
+            rows = client.rpc("rank_image_ids_by_caption", {
+                "p_user_id": user_id,
+                "target_video_hash": video_hash,
+                "image_ids": ids,
+                "query_embedding": query_vec.tolist(),
+                "target_embedding_model": settings.TEXT_EMBEDDING_MODEL,
+                "match_count": n_results,
+            }).execute().data or []
+        except Exception as error:
+            timed("rank", started)
+            reason = _db_rank_failure(error)
+            print(f"[ImageEmbedding] Caption ranking in the database failed ({reason}); scoring in Python")
+            path("python", reason)
+            return None
+        timed("rank", started)
+        path("db", "")
+        return rows[:n_results]
+
+    @staticmethod
+    def _rank_captions_by_download(
+        client, video_hash, user_id, ids, query_vec, query_norm, n_results, timed
+    ) -> List[Dict]:
+        import json
+        import numpy as np
+
+        scored = []
+        for i in range(0, len(ids), 100):
+            started = time.monotonic()
+            rows = (
+                client.table("image_embeddings")
+                .select(
+                    "id, video_hash, segment_id, start_time, end_time, speaker, "
+                    "screenshot_url, caption, caption_embedding"
+                )
+                .eq("user_id", user_id)
+                .eq("video_hash", video_hash)
+                .eq("caption_embedding_model", settings.TEXT_EMBEDDING_MODEL)
+                .in_("id", ids[i:i + 100])
+                .execute()
+            )
+            timed("download", started)
+            started = time.monotonic()
+            for row in rows.data or []:
+                embedding = row.pop("caption_embedding", None)
+                if isinstance(embedding, str):
+                    embedding = json.loads(embedding)
+                if not embedding:
+                    continue
+                vec = np.asarray(embedding, dtype=np.float32)
+                norm = np.linalg.norm(vec)
+                if norm == 0:
+                    continue
+                scored.append((row, vec, norm))
+            timed("parse", started)
+
+        started = time.monotonic()
+        for row, vec, norm in scored:
+            row["similarity"] = float(vec @ query_vec / (norm * query_norm))
+        scored = [row for row, _, _ in scored]
+        timed("score", started)
+
+        scored.sort(key=lambda r: r["similarity"], reverse=True)
+        return scored[:n_results]
 
     @staticmethod
     def _evenly_sample(rows: List[Dict], limit: int) -> List[Dict]:
