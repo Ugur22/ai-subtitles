@@ -1,7 +1,8 @@
 """Loads and merges the frames where a person appears."""
+import time
 from typing import Any, Optional
 from services.chat.context import _chat_user_id, _run_in_executor, get_transcription_from_any_source
-from services.chat.visual_refs import _cosine_similarity, _load_speaker_reference_embedding, _owner_scoped_screenshot_url, _parse_vector, _timestamp_from_screenshot_url
+from services.chat.visual_refs import _cosine_similarity, _load_speaker_reference_embedding, _owned_screenshot_key, _parse_vector, _timestamp_from_screenshot_url
 
 
 def _video_duration_seconds(video_hash: str, appearances: list[dict]) -> float:
@@ -109,24 +110,6 @@ async def _load_rows(client, table: str, columns: str, id_column: str, user_id: 
     return rows
 
 
-async def _load_comparison_presence_rows(
-    client,
-    user_id: str,
-    video_hash: str,
-    image_ids: list[str],
-    face_row_ids: list[str],
-) -> tuple[list[dict], list[dict]]:
-    image_rows = await _load_rows(
-        client, "image_embeddings", "id,start_time,end_time,speaker,screenshot_url,embedding", "id",
-        user_id, video_hash, image_ids, _IMAGE_ROW_BATCH,
-    )
-    face_rows = await _load_rows(
-        client, "image_face_presence", "image_embedding_id,face_embedding,bbox,start_time,end_time",
-        "image_embedding_id", user_id, video_hash, face_row_ids, _FACE_ROW_BATCH,
-    )
-    return face_rows, image_rows
-
-
 async def _load_person_appearances(
     video_hash: str,
     person_name: str,
@@ -153,6 +136,7 @@ async def _load_person_appearances(
     if not reference_embedding:
         return []
 
+    started = time.monotonic()
     matches = await _run_in_executor(
         image_embedding_service.face_matches, video_hash, user_id, reference_embedding, threshold,
     )
@@ -161,15 +145,20 @@ async def _load_person_appearances(
     if not image_ids:
         return []
 
+    face_row_ids = _face_row_ids(best_match, image_ids)
     client = get_supabase()
     try:
-        face_rows, image_rows = await _load_comparison_presence_rows(
-            client,
-            user_id,
-            video_hash,
-            image_ids,
-            _face_row_ids(best_match, image_ids),
+        matched = time.monotonic()
+        image_rows = await _load_rows(
+            client, "image_embeddings", "id,start_time,end_time,speaker,screenshot_url,embedding", "id",
+            user_id, video_hash, image_ids, _IMAGE_ROW_BATCH,
         )
+        images_loaded = time.monotonic()
+        face_rows = await _load_rows(
+            client, "image_face_presence", "image_embedding_id,face_embedding,bbox,start_time,end_time",
+            "image_embedding_id", user_id, video_hash, face_row_ids, _FACE_ROW_BATCH,
+        )
+        faces_loaded = time.monotonic()
     except Exception as e:
         print(
             f"[Chat] Face comparison presence row lookup failed for "
@@ -212,11 +201,8 @@ async def _load_person_appearances(
         match = best_match[image_id]
         face = best_faces.get(image_id, {})
         scene_embedding = _parse_vector(image.get("embedding"))
-        screenshot_url = image.get("screenshot_url")
-        if not screenshot_url:
-            continue
-        owned_url = _owner_scoped_screenshot_url(screenshot_url, video_hash)
-        if not owned_url:
+        screenshot_key = _owned_screenshot_key(image.get("screenshot_url"), video_hash)
+        if not screenshot_key:
             continue
         start = float(image.get("start_time") or match["start_time"])
         end = float(image.get("end_time") or match["end_time"] or start)
@@ -226,7 +212,7 @@ async def _load_person_appearances(
             "start_time": start,
             "end_time": end,
             "speaker": image.get("speaker") or person_name,
-            "screenshot_url": owned_url,
+            "screenshot_key": screenshot_key,
             "bbox": face.get("bbox"),
             "face_embedding": face.get("face_embedding"),
             "scene_embedding": scene_embedding,
@@ -237,6 +223,13 @@ async def _load_person_appearances(
         })
 
     appearances.sort(key=lambda row: (-row.get("similarity", 0.0), row["image_embedding_id"]))
+    print(
+        f"[Chat] Face comparison timing for '{person_name}': "
+        f"matches {matched - started:.1f}s ({len(matches)} faces), "
+        f"image rows {images_loaded - matched:.1f}s ({len(image_ids)} images), "
+        f"face rows {faces_loaded - images_loaded:.1f}s ({len(face_row_ids)} images), "
+        f"build {time.monotonic() - faces_loaded:.1f}s ({len(appearances)} appearances)"
+    )
 
     if len(appearances) < 2:
         print(
@@ -263,12 +256,7 @@ async def _load_person_appearances_with_fallback(video_hash: str, person_name: s
 
 
 def _comparison_appearance_key(appearance: dict) -> str:
-    url = appearance.get("screenshot_url") or ""
-    try:
-        from services.gcs_service import gcs_service
-        return gcs_service.extract_gcs_path_from_signed_url(url) or url.split("?", 1)[0]
-    except Exception:
-        return url.split("?", 1)[0]
+    return appearance.get("screenshot_key") or ""
 
 
 def _merge_comparison_appearances(primary: list[dict], fallback: list[dict]) -> list[dict]:
@@ -310,8 +298,8 @@ def _load_face_tag_appearances(
             screenshot_url = row.get("screenshot_url")
             if not screenshot_url:
                 continue
-            owned_url = _owner_scoped_screenshot_url(screenshot_url, video_hash)
-            if not owned_url:
+            screenshot_key = _owned_screenshot_key(screenshot_url, video_hash)
+            if not screenshot_key:
                 continue
             face_embedding = _parse_vector(row.get("embedding"))
             start = _timestamp_from_screenshot_url(screenshot_url)
@@ -328,7 +316,7 @@ def _load_face_tag_appearances(
                 "start_time": start,
                 "end_time": start + 1.0,
                 "speaker": person_name,
-                "screenshot_url": owned_url,
+                "screenshot_key": screenshot_key,
                 "bbox": bbox,
                 "face_embedding": face_embedding,
                 "scene_embedding": None,

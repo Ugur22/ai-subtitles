@@ -34,7 +34,7 @@ from services.chat.comparison.appearances import (
     _load_person_appearances_with_fallback,
     _video_duration_seconds,
 )
-from services.chat.comparison.handler import _run_person_comparison_llm, _select_timeline_candidates
+from services.chat.comparison.handler import ComparisonScreenshotsUnavailable, _run_person_comparison_llm, _select_timeline_candidates
 from services.chat.comparison.state_pairs import _same_comparison_frame, _with_comparison_people
 from services.chat.context import _chat_user_id, _hash_resources_allowed, _run_in_executor
 from services.chat.pipeline import (
@@ -538,6 +538,8 @@ async def swap_comparison_frame(
             )
         except HTTPException:
             raise
+        except ComparisonScreenshotsUnavailable as e:
+            raise HTTPException(status_code=503, detail=str(e))
         except Exception as e:
             print(f"[chat] comparison swap provider generation failed: {type(e).__name__}: {e}")
             raise HTTPException(

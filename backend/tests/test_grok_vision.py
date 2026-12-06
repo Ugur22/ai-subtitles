@@ -74,7 +74,7 @@ class RecordingProvider:
 
 def _appearance(index):
     return {
-        "screenshot_url": f"https://img/{index}.jpg",
+        "screenshot_key": f"screenshots/u/v1/{index}.jpg",
         "start_time": float(index * 60),
         "similarity": 0.9,
         "face_id": f"f{index}",
@@ -89,6 +89,7 @@ def test_comparison_prompt_matches_images_sent(monkeypatch):
 
     monkeypatch.setattr(handler, "_get_chat_provider", fake_provider)
     monkeypatch.setattr(handler, "_transcript_window_context", lambda *a, **k: "none")
+    monkeypatch.setattr(handler, "_signed_screenshot_url", lambda key, vh: f"https://img/{key.rsplit('/', 1)[1]}")
 
     frame_a, frame_b = _appearance(0), _appearance(9)
     intermediates = [_appearance(i) for i in range(1, 9)]

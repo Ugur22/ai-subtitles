@@ -1,5 +1,8 @@
 """Runs a person-comparison answer end to end."""
+import asyncio
+import contextvars
 import json
+import time
 from typing import Dict, Optional
 from fastapi import Request
 from models import ChatRequest
@@ -7,10 +10,24 @@ from services.model_catalog import ReasoningEffort
 from services.chat.comparison.appearances import _comparison_appearance_key, _load_face_tag_appearances, _load_person_appearances_with_fallback, _merge_comparison_appearances, _video_duration_seconds
 from services.chat.comparison.intent import ComparisonIntent
 from services.chat.comparison.state_pairs import _select_multi_person_state_pair, _select_state_pair
-from services.chat.context import get_transcription_from_any_source
+from services.chat.context import _run_in_executor, get_transcription_from_any_source
 from services.chat.providers import _get_chat_provider, llm_manager
 from services.chat.segments import _format_segment_time, _segment_bounds, _segment_text
-from services.chat.visual_refs import _load_speaker_reference_embedding
+from services.chat.visual_refs import _load_speaker_reference_embedding, _signed_screenshot_url
+
+
+class ComparisonScreenshotsUnavailable(RuntimeError):
+    def __init__(self):
+        super().__init__("The comparison screenshots could not be loaded.")
+
+
+async def _signed_urls(video_hash: str, appearances: list[dict]) -> dict[str, Optional[str]]:
+    keys = list(dict.fromkeys(a["screenshot_key"] for a in appearances if a.get("screenshot_key")))
+    urls = await asyncio.gather(*(
+        _run_in_executor(contextvars.copy_context().run, _signed_screenshot_url, key, video_hash)
+        for key in keys
+    ))
+    return dict(zip(keys, urls))
 
 def _thin_evenly(rows: list[dict], limit: int) -> list[dict]:
     if limit <= 0:
@@ -96,7 +113,7 @@ def _select_timeline_candidates(
     """
     with_url = [
         appearance for appearance in (appearances or [])
-        if appearance.get("screenshot_url")
+        if appearance.get("screenshot_key")
     ]
     if not with_url:
         if pair:
@@ -228,6 +245,22 @@ async def _run_person_comparison_llm(
     Build the comparison prompt for the resolved pair, run the vision LLM, and return
     the standard chat response shape. Shared by the auto-detect path and the swap endpoint.
     """
+    signing_started = time.monotonic()
+    timeline_appearances = timeline_appearances or []
+    urls = await _signed_urls(video_hash, [frame_a_appearance, frame_b_appearance, *timeline_appearances])
+    frame_a_appearance = {**frame_a_appearance, "screenshot_url": urls.get(frame_a_appearance.get("screenshot_key"))}
+    frame_b_appearance = {**frame_b_appearance, "screenshot_url": urls.get(frame_b_appearance.get("screenshot_key"))}
+    if not frame_a_appearance["screenshot_url"] or not frame_b_appearance["screenshot_url"]:
+        raise ComparisonScreenshotsUnavailable()
+    timeline_appearances = [
+        {**appearance, "screenshot_url": urls[appearance["screenshot_key"]]}
+        for appearance in timeline_appearances
+        if urls.get(appearance.get("screenshot_key"))
+    ]
+    print(
+        f"[Chat] Face comparison signed {len(urls)} screenshots in "
+        f"{time.monotonic() - signing_started:.1f}s"
+    )
     frame_a = _comparison_frame_metadata(frame_a_appearance)
     frame_b = _comparison_frame_metadata(frame_b_appearance)
     transcript_context = _transcript_window_context(
@@ -399,6 +432,7 @@ async def _handle_person_comparison(
         )
 
     person_names = [n for n in (intent.person_name, intent.secondary_person_name) if n]
+    pair_started = time.monotonic()
     if not pair:
         pair = _select_state_pair(appearances, video_duration, chat_request.question, person_names)
     if not pair:
@@ -429,18 +463,27 @@ async def _handle_person_comparison(
         }
 
     timeline_appearances = _select_timeline_candidates(appearances, pair, video_duration)
+    print(f"[Chat] Face comparison pair selection {time.monotonic() - pair_started:.1f}s")
 
-    return await _run_person_comparison_llm(
-        request,
-        person_name=intent.person_name,
-        secondary_person_name=intent.secondary_person_name,
-        frame_a_appearance=pair[0],
-        frame_b_appearance=pair[1],
-        question=chat_request.question,
-        custom_instructions=chat_request.custom_instructions,
-        provider_name=chat_request.provider,
-        video_hash=video_hash,
-        timeline_appearances=timeline_appearances,
-        model=chat_request.model,
-        reasoning_effort=chat_request.reasoning_effort,
-    )
+    try:
+        return await _run_person_comparison_llm(
+            request,
+            person_name=intent.person_name,
+            secondary_person_name=intent.secondary_person_name,
+            frame_a_appearance=pair[0],
+            frame_b_appearance=pair[1],
+            question=chat_request.question,
+            custom_instructions=chat_request.custom_instructions,
+            provider_name=chat_request.provider,
+            video_hash=video_hash,
+            timeline_appearances=timeline_appearances,
+            model=chat_request.model,
+            reasoning_effort=chat_request.reasoning_effort,
+        )
+    except ComparisonScreenshotsUnavailable as e:
+        return {
+            "answer": f"{e} Try again in a moment.",
+            "sources": [],
+            "provider_used": chat_request.provider or "none",
+            "video_hash": video_hash,
+        }
