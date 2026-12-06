@@ -99,13 +99,13 @@ def _run_retrieval(
     def within(frames, ids):
         return [dict(f) for f in frames if f["metadata"]["image_embedding_id"] in set(ids)]
 
-    def fake_restricted_clip(vh, queries, uid, ids, n_results=5):
+    def fake_restricted_clip(vh, queries, uid, ids, n_results=5, timings=None):
         return [
             [dict(f) for f in restricted_clip_frames] or within(clip_frames, ids)
             for _ in queries
         ]
 
-    def fake_restricted_caption(vh, query, uid, ids, n_results=6):
+    def fake_restricted_caption(vh, query, uid, ids, n_results=6, timings=None):
         if captured_caption_queries is not None:
             captured_caption_queries.append(("restricted", query, list(ids)))
         return [dict(f) for f in restricted_caption_frames] or within(caption_frames, ids)

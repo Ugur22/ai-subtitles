@@ -99,6 +99,12 @@ class VisualDiagnostics:
         self.timings_ms[stage] = round(self.timings_ms.get(stage, 0.0) + elapsed, 1)
 
     @_never_raises
+    def record_timings(self, prefix: str, timings_ms: dict) -> None:
+        for step, elapsed in timings_ms.items():
+            key = f"{prefix}.{step}"
+            self.timings_ms[key] = round(self.timings_ms.get(key, 0.0) + elapsed, 1)
+
+    @_never_raises
     def record_pool(self, candidates: list[dict]) -> None:
         by_source: dict[str, int] = {}
         for result in candidates:

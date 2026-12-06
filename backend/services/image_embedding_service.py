@@ -38,6 +38,11 @@ _SUPABASE_MAX_ROWS = 1000
 FACE_MATCH_MAX_PAGES = 10
 
 
+def _add_ms(timings: Optional[Dict[str, float]], step: str, started: float) -> None:
+    if timings is not None:
+        timings[step] = timings.get(step, 0.0) + (time.monotonic() - started) * 1000.0
+
+
 def resolve_caption_provider(params: Optional[Dict]) -> Optional[str]:
     raw = (params or {}).get("caption_provider")
     if raw is None:
@@ -812,29 +817,36 @@ class ImageEmbeddingService:
         user_id: str,
         image_embedding_ids: List[str],
         n_results: int = 5,
+        timings: Optional[Dict[str, float]] = None,
     ) -> List[List[Dict]]:
-        """`search_images_within` for several queries, reading the frames' vectors once."""
+        """`search_images_within` for several queries, reading the frames' vectors once.
+        `timings` collects milliseconds per step: encode, download, parse, score."""
         import json
         import numpy as np
 
         if not image_embedding_ids or not queries:
             return [[] for _ in queries]
         client = supabase()
+        started = time.monotonic()
         query_vecs = np.asarray(
             self.clip_model.encode(list(queries), convert_to_numpy=True), dtype=np.float32
         ).reshape(len(queries), -1)
         query_norms = np.linalg.norm(query_vecs, axis=1)
+        _add_ms(timings, "encode", started)
 
         rows_kept = []
         vectors = []
         ids = list(dict.fromkeys(image_embedding_ids))
         for i in range(0, len(ids), 100):
+            started = time.monotonic()
             rows = client.table('image_embeddings').select(
                 'id, video_hash, segment_id, start_time, end_time, speaker, '
                 'screenshot_url, embedding'
             ).eq('user_id', user_id).eq('video_hash', video_hash).in_(
                 'id', ids[i:i + 100]
             ).execute()
+            _add_ms(timings, "download", started)
+            started = time.monotonic()
             for row in rows.data or []:
                 embedding = row.pop('embedding', None)
                 if isinstance(embedding, str):
@@ -847,7 +859,9 @@ class ImageEmbeddingService:
                     continue
                 rows_kept.append(row)
                 vectors.append(vec / norm)
+            _add_ms(timings, "parse", started)
 
+        started = time.monotonic()
         results: List[List[Dict]] = []
         for query, query_vec, query_norm in zip(queries, query_vecs, query_norms):
             if query_norm == 0 or not vectors:
@@ -866,6 +880,7 @@ class ImageEmbeddingService:
                 f"[ImageEmbedding] Found {len(results[-1])} results among {len(ids)} "
                 f"restricted frames for query: {query}"
             )
+        _add_ms(timings, "score", started)
         return results
 
     def store_visual_embeddings(
@@ -1345,8 +1360,10 @@ class ImageEmbeddingService:
         user_id: str,
         image_embedding_ids: List[str],
         n_results: int = 6,
+        timings: Optional[Dict[str, float]] = None,
     ) -> List[Dict]:
-        """Caption semantic search restricted to the given image_embeddings ids."""
+        """Caption semantic search restricted to the given image_embeddings ids.
+        `timings` collects milliseconds per step: encode, download, parse_and_score."""
         import json
         import numpy as np
         from services.transcript_embedding_service import prepare_embedding_query
@@ -1357,6 +1374,7 @@ class ImageEmbeddingService:
             return []
 
         try:
+            started = time.monotonic()
             query_vec = np.asarray(
                 self.caption_embedding_model.encode(
                     [prepare_embedding_query(query)], convert_to_numpy=True
@@ -1364,6 +1382,7 @@ class ImageEmbeddingService:
                 dtype=np.float32,
             )
             query_norm = np.linalg.norm(query_vec)
+            _add_ms(timings, "encode", started)
             if query_norm == 0:
                 return []
 
@@ -1371,6 +1390,7 @@ class ImageEmbeddingService:
             scored = []
             ids = list(dict.fromkeys(image_embedding_ids))
             for i in range(0, len(ids), 100):
+                started = time.monotonic()
                 rows = (
                     client.table("image_embeddings")
                     .select(
@@ -1383,6 +1403,8 @@ class ImageEmbeddingService:
                     .in_("id", ids[i:i + 100])
                     .execute()
                 )
+                _add_ms(timings, "download", started)
+                started = time.monotonic()
                 for row in rows.data or []:
                     embedding = row.pop("caption_embedding", None)
                     if isinstance(embedding, str):
@@ -1395,6 +1417,7 @@ class ImageEmbeddingService:
                         continue
                     row["similarity"] = float(vec @ query_vec / (norm * query_norm))
                     scored.append(row)
+                _add_ms(timings, "parse_and_score", started)
 
             scored.sort(key=lambda r: r["similarity"], reverse=True)
             top = scored[:n_results]
