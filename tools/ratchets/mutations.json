@@ -1125,6 +1125,24 @@
         "test_face_rows_load_for_a_bounded_set_that_reaches_the_end_of_the_film"
       ],
       "why": "with one bucket the face-row cap keeps only the strongest matches, which on a long film are the early scenes; late scenes would lose their face vectors and bboxes, the bug ADR 0007 fixed"
+    },
+    {
+      "id": "comparison-screenshot-key-is-owner-checked",
+      "file": "backend/services/chat/visual_refs.py",
+      "find": "if not object_key or not storage.is_owned_screenshot_key(",
+      "replace": "if not object_key or False and storage.is_owned_screenshot_key(",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_comparison_screenshot_signing.py",
+        "-k",
+        "test_another_owners_screenshot_is_never_kept_or_signed"
+      ],
+      "why": "comparison appearances carry object keys that are signed later; without the owner check another user's screenshot key from a row or a face tag would be kept and signed"
     }
   ]
 }

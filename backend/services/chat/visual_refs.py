@@ -16,8 +16,9 @@ def _timestamp_from_screenshot_url(url: str) -> float:
         return 0.0
 
 
-def _owner_scoped_screenshot_url(reference: str, video_hash: str) -> Optional[str]:
-    """Resolve an owned screenshot through the configured media storage."""
+def _owned_screenshot_key(reference: str, video_hash: str) -> Optional[str]:
+    """The screenshot's object key if the chat user owns it in this video, else None.
+    Another owner's screenshot gives None, like a missing one. No network call."""
     user_id = _chat_user_id.get()
     if not user_id or not reference:
         return None
@@ -30,10 +31,29 @@ def _owner_scoped_screenshot_url(reference: str, video_hash: str) -> Optional[st
             object_key, user_id, video_hash
         ):
             return None
-        return storage.generate_download_url(object_key)
+        return object_key
     except Exception as e:
-        print(f"[Chat] Owner-scoped screenshot resolution failed: {e}")
+        print(f"[Chat] Owner-scoped screenshot resolution failed: {type(e).__name__}")
         return None
+
+
+def _signed_screenshot_url(reference: str, video_hash: str) -> Optional[str]:
+    """A download URL for an owned screenshot, else None. Signing is a network call."""
+    object_key = _owned_screenshot_key(reference, video_hash)
+    if not object_key:
+        return None
+    try:
+        from services.media_storage import get_media_storage
+
+        return get_media_storage().generate_download_url(object_key)
+    except Exception as e:
+        print(f"[Chat] Screenshot signing failed: {type(e).__name__}")
+        return None
+
+
+def _owner_scoped_screenshot_url(reference: str, video_hash: str) -> Optional[str]:
+    """Resolve an owned screenshot through the configured media storage."""
+    return _signed_screenshot_url(reference, video_hash)
 
 
 def _robust_mean_embedding(embeddings: list, min_sim: float) -> tuple[Any, int]:

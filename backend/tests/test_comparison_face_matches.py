@@ -125,7 +125,7 @@ def client(monkeypatch):
     monkeypatch.setattr(settings, "FACE_PRESENCE_SIMILARITY_THRESHOLD", 0.5)
     monkeypatch.setattr(settings, "FACE_PRESENCE_COMPARISON_THRESHOLD", 0.38)
     monkeypatch.setattr(appearances_module, "_load_speaker_reference_embedding", lambda vh, name: REFERENCE)
-    monkeypatch.setattr(appearances_module, "_owner_scoped_screenshot_url", lambda url, vh: url)
+    monkeypatch.setattr(appearances_module, "_owned_screenshot_key", lambda url, vh: url)
     return fake
 
 
