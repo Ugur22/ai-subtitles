@@ -1179,6 +1179,42 @@
         "test_candidates_are_the_owners_frames_of_the_video_among_the_given_ids and caption"
       ],
       "why": "person-scoped chat passes frame ids to the caption ranking; without the owner filter another user's frames and captions with the same video_hash among those ids would be returned"
+    },
+    {
+      "id": "person-clip-db-ranking-sends-the-owner",
+      "file": "backend/services/image_embedding_service.py",
+      "find": "\"rank_image_ids_by_clip\", {\n            \"p_user_id\": user_id,",
+      "replace": "\"rank_image_ids_by_clip\", {\n            \"p_user_id\": None,",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_person_scene_db_ranking.py",
+        "-k",
+        "test_the_database_path_gives_the_same_top_n_as_the_download_path"
+      ],
+      "why": "the CLIP ranking call must carry the caller as p_user_id; the SQL treats any other owner's frames among the ids as absent, so a wrong owner would rank someone else's frames or none"
+    },
+    {
+      "id": "person-caption-db-ranking-sends-the-owner",
+      "file": "backend/services/image_embedding_service.py",
+      "find": "\"rank_image_ids_by_caption\", {\n                \"p_user_id\": user_id,",
+      "replace": "\"rank_image_ids_by_caption\", {\n                \"p_user_id\": None,",
+      "test": [
+        "{python}",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "backend/tests/test_person_scene_db_ranking.py",
+        "-k",
+        "test_caption_database_path_matches_the_download_path_and_attaches_captions"
+      ],
+      "why": "the caption ranking call must carry the caller as p_user_id; the SQL treats any other owner's frames among the ids as absent, so a wrong owner would rank someone else's captions or none"
     }
   ]
 }

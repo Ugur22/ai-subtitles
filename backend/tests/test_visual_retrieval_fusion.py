@@ -369,7 +369,7 @@ def test_search_images_within_many_reads_the_frames_once_for_all_queries(monkeyp
     )
 
     assert len(fetches) == 1
-    assert steps == ["encode", "download", "parse", "score"]
+    assert steps == ["encode", "rank_failed.error.AttributeError", "download", "parse", "score"]
     assert [h["metadata"]["image_embedding_id"] for h in first] == ["x", "y"]
     assert [h["metadata"]["image_embedding_id"] for h in second] == ["y", "x"]
 

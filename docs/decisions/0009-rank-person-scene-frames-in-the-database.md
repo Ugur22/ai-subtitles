@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-06
-- Applies to: `backend/sql/migrations/032_person_scene_ranking.sql`, the person stage in `backend/services/chat/visual_retrieval.py`, `search_images_within_many` and `search_images_by_caption_within` in `backend/services/image_embedding_service.py`
+- Applies to: `backend/sql/migrations/032_person_scene_ranking.sql`, the person stage and the scene follow-ups (`_ranked_images_in_ranges`) in `backend/services/chat/visual_retrieval.py`, `search_images_within_many` and `search_images_by_caption_within` in `backend/services/image_embedding_service.py`
 - Supersedes: the deferred "Rank by the question in the database" item of 0007 (0007 itself stays as it is)
 
 ## Context
@@ -32,7 +32,8 @@ Migration 032 adds `rank_image_ids_by_clip` and `rank_image_ids_by_caption`. Eac
 
 ## Consequences and limitations
 - **Exactness depends on the planner never using HNSW.** The functions have no `ORDER BY ... LIMIT`: they read the table once into a materialized CTE and rank its rows with `row_number()`. A Postgres test runs on 3,100 rows with the production HNSW indexes present. It checks the result against a brute-force reference under a custom and a generic plan, and a control shows that an HNSW plan loses frames on the same data.
-- **Fallback.** Until 032 is applied, or whenever a call fails, the person stage uses the download path. That costs one failed call, and `[visual-diag]` records which path ran and why.
+- **Fallback.** Until 032 is applied, or whenever a call fails, the person stage uses the download path. That costs one failed call, and the `[visual-diag]` timings name the outcome: `rank`, `rank_skipped.caps` or `rank_failed.<reason>`.
+- **Scene follow-ups** use the same path, because `search_images_within` delegates to `search_images_within_many`. Their ids come from `get_images_in_range`, which is already scoped to the owner, and their single query of at most 200 frames fits the cap. They pass no step timer, so `[visual-diag]` doesn't show which path ran for them.
 - **Revisit** when a person's scenes exceed 5,000 frames, or when `person.scene_frames` dominates. The next step is then the span-based variant rejected above.
 
 ## Boundaries
