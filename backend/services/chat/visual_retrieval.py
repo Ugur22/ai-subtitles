@@ -234,25 +234,16 @@ async def _load_face_presence(
 
     try:
         from config import settings
-        from services.supabase_service import supabase as get_supabase
 
-        face_client = get_supabase()
         user_id = _chat_user_id.get()
         if not user_id:
             return face_presence_by_image, presence_timelines
         for speaker, embedding in speaker_face_embeddings.items():
-            response = await _run_in_executor(
-                lambda emb=embedding: face_client.rpc(
-                    "match_faces_by_embedding",
-                    {
-                        "p_user_id": user_id,
-                        "target_video_hash": video_hash,
-                        "query_embedding": emb,
-                        "similarity_threshold": settings.FACE_PRESENCE_SIMILARITY_THRESHOLD,
-                    },
-                ).execute()
+            matches = await _run_in_executor(
+                image_embedding_service.face_matches, video_hash, user_id, embedding,
+                settings.FACE_PRESENCE_SIMILARITY_THRESHOLD,
             )
-            for row in response.data or []:
+            for row in matches:
                 image_id = str(row.get("image_embedding_id") or "")
                 if not image_id:
                     continue
@@ -324,6 +315,14 @@ def _within_spans(start: float, end: float, spans: list[tuple[float, float]]) ->
     return any(start <= span_end and end >= span_start for span_start, span_end in spans)
 
 
+def _scene_frame_ids(frames: list[dict], spans: list[tuple[float, float]]) -> list[str]:
+    return sorted(
+        str(frame["id"])
+        for frame in frames
+        if _within_spans(float(frame.get("start_time") or 0.0), float(frame.get("end_time") or 0.0), spans)
+    )
+
+
 async def _person_scene_frames(
     video_hash: str, user_id: str, speaker_names: list[str]
 ) -> tuple[Optional[tuple], list[str]]:
@@ -340,11 +339,7 @@ async def _person_scene_frames(
     except Exception as e:
         print(f"  Person scene frame lookup failed (using face-matched frames): {e}")
         return (face_embeddings, presence), face_matched_ids
-    return (face_embeddings, presence), sorted(
-        str(frame["id"])
-        for frame in frames
-        if _within_spans(float(frame.get("start_time") or 0.0), float(frame.get("end_time") or 0.0), spans)
-    )
+    return (face_embeddings, presence), _scene_frame_ids(frames, spans)
 
 
 def _frame_start(result: dict) -> float:
