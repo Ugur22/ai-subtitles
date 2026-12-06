@@ -38,7 +38,7 @@ A read-only run by the maintainer (2026-12-06; *Not recorded in repo*) measured 
 - **Rank by the question in the database** (face matches, then scene frames, then CLIP and caption scores in SQL). Deferred: see Consequences.
 
 ## Rationale and trade-offs
-Step 3 already ranks every frame of the person's scenes and limits only afterwards, so a complete step 1 is all that ranking by the question needs. Paging adds one round trip per 1,000 faces, plus a final empty page that guards against a server cap below the page size. Each page re-runs the function, which is cheap at 17 ms.
+Step 3 already ranks every frame of the person's scenes and limits only afterwards, so a complete step 1 is all that ranking by the question needs. Paging adds one round trip per 1,000 faces, plus a final empty page that guards against a server cap below the page size. Each page re-runs the function, which is cheap at 17 ms. Because pages are separate queries, two faces of one image with equal similarity can swap pages (same image, same score), and faces written between pages by a backfill can repeat or skip a row; a repeat only duplicates a time span. `match_limit` is the largest int4 because the function's `LIMIT GREATEST(match_limit, 0)` turns NULL into `LIMIT 0`.
 
 ## Consequences and limitations
 - **Exactness depends on the planner.** An HNSW plan stops at `ef_search` (200) rows without any error. Migration 028 records this happening in production for the CLIP search, which has the same shape. The risk grows with `image_face_presence`, and under a generic plan the limit is unknown.
