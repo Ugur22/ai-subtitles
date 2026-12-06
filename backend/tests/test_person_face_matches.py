@@ -106,3 +106,16 @@ def test_the_page_bound_keeps_the_strongest_matches_and_says_so(monkeypatch, cap
 
     assert [r["image_embedding_id"] for r in rows] == [f"img-{i:04d}" for i in range(600)]
     assert "WARNING: face matching stopped at 2 pages (600 faces)" in capsys.readouterr().out
+
+
+def test_the_pages_use_the_real_postgrest_order_and_range(monkeypatch):
+    from supabase import create_client
+
+    client = create_client("http://localhost:1", "x" * 40)
+    requests = []
+    monkeypatch.setattr(type(client.rpc("f", {})), "execute", lambda self: requests.append(self.params) or
+                        type("R", (), {"data": []})())
+
+    visual_retrieval._all_face_matches(client, USER, HASH, [1.0], 0.5)
+
+    assert str(requests[0]) == "order=similarity.desc%2Cimage_embedding_id.asc&offset=0&limit=1000"

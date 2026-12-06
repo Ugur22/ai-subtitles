@@ -218,7 +218,8 @@ async def _face_tag_image_results(
 # LIMIT 0, so "no limit" is the largest INTEGER. PostgREST returns at most 1,000 rows per
 # response, so the rows are read in pages. Each page re-runs the function, so the order is
 # total enough to be the same on every page: two faces of one image with equal similarity
-# can still swap, which changes nothing (same image, same score).
+# can still swap, which changes nothing (same image, same score). Faces written between
+# pages (a backfill) can repeat or skip one row; repeats only duplicate a time span.
 _FACE_MATCH_NO_LIMIT = 2_147_483_647
 _FACE_MATCH_PAGE_ROWS = 1000
 _FACE_MATCH_MAX_PAGES = 10

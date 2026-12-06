@@ -334,7 +334,9 @@ def test_face_matching_returns_only_the_callers_own_frames(faces):
 
 def test_face_matching_with_the_largest_limit_returns_every_match_despite_the_hnsw_index(faces):
     """Person retrieval passes match_limit 2147483647 and pages the rows. With the production
-    indexes in place, the function must not answer through HNSW, which stops at ef_search (200)."""
+    indexes in place, the function must not answer through HNSW, which stops at ef_search (200),
+    under a custom or a generic plan. This shows the function can return every match on this
+    table; what the planner picks with production statistics is checked in production (ADR 0007)."""
     db = faces
     alice, _ = db.owners
     db.connection.execute("""
@@ -355,13 +357,37 @@ def test_face_matching_with_the_largest_limit_returns_every_match_despite_the_hn
         """, rows)
     db.connection.execute("ANALYZE image_face_presence")
 
-    starts = [row[0] for row in db.connection.execute(
-        "SELECT start_time FROM match_faces_by_embedding(%s, 'same-hash', %s::vector, 0.5, 2147483647)",
-        (alice, str(_vector(512, 0))),
-    ).fetchall()]
+    reference = str(_vector(512, 0))
 
+    def matches():
+        return [row[0] for row in db.connection.execute(
+            "SELECT start_time FROM match_faces_by_embedding(%s, 'same-hash', %s::vector, 0.5, 2147483647)",
+            (alice, reference),
+        ).fetchall()]
+
+    starts = matches()
     assert len(starts) == 1100
     assert max(starts) == 1099.0
+    db.connection.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+    assert len(matches()) == 1100
+
+    # Control: this data does expose the loss when the query is answered through HNSW.
+    db.connection.execute("""
+        SET LOCAL hnsw.ef_search = 200;
+        SET LOCAL enable_seqscan = off;
+        SET LOCAL enable_bitmapscan = off;
+        SET LOCAL enable_sort = off
+    """)
+    through_hnsw = db.connection.execute("""
+        SELECT count(*) FROM (
+          SELECT 1 FROM image_face_presence
+          WHERE user_id = %s AND video_hash = 'same-hash'
+            AND 1 - (face_embedding <=> %s::vector) >= 0.5
+          ORDER BY face_embedding <=> %s::vector
+          LIMIT 2147483647
+        ) AS hits
+    """, (alice, reference, reference)).fetchone()[0]
+    assert through_hnsw < 1100
 
 
 @pytest.fixture
