@@ -238,3 +238,58 @@ def test_signing_rechecks_ownership(monkeypatch, owner):
     finally:
         _chat_user_id.reset(token)
     assert storage.signed == []
+
+
+def test_unsignable_timeline_frames_are_dropped_and_the_answer_still_comes(monkeypatch):
+    _setup(monkeypatch, _CountingStorage())
+    first = _answer_json(_compare()["answer"])
+    pair_keys = {first[f]["url"][len(SIGNED):].split("?", 1)[0] for f in ("frame_a", "frame_b")}
+
+    class _PairOnlyStorage(_CountingStorage):
+        def generate_download_url(self, object_key, expiry_seconds=None):
+            if object_key not in pair_keys:
+                self.signed.append(object_key)
+                raise FileNotFoundError(object_key)
+            return super().generate_download_url(object_key, expiry_seconds)
+
+    provider = _setup(monkeypatch, _PairOnlyStorage())
+    metadata = _answer_json(_compare()["answer"])
+
+    assert len(first["timeline"]) > 2
+    timeline = {f["url"] for f in metadata["timeline"]}
+    assert timeline == {metadata["frame_a"]["url"], metadata["frame_b"]["url"]}
+    assert provider.image_paths == [metadata["frame_a"]["url"], metadata["frame_b"]["url"]]
+
+
+def test_the_swap_endpoint_answers_503_without_the_key(monkeypatch):
+    import middleware.quota as quota
+    import model_preloader
+    from fastapi import HTTPException
+    from models import ComparisonSwapRequest
+    from routers import chat
+
+    async def appearances(video_hash, person):
+        return [
+            {"screenshot_key": _key(USER, 10.0), "start_time": 10.0, "similarity": 0.9},
+            {"screenshot_key": _key(USER, 90.0), "start_time": 90.0, "similarity": 0.9},
+        ]
+
+    async def unsignable(*args, **kwargs):
+        raise handler.ComparisonScreenshotsUnavailable()
+
+    monkeypatch.setattr(chat, "LLM_AVAILABLE", True)
+    monkeypatch.setattr(quota, "check_can_chat", lambda profile: None)
+    monkeypatch.setattr(model_preloader, "models_ready", lambda: True)
+    monkeypatch.setattr(chat, "_authorize_video", lambda request, video_hash: (USER, {}))
+    monkeypatch.setattr(chat, "_load_person_appearances_with_fallback", appearances)
+    monkeypatch.setattr(chat, "_video_duration_seconds", lambda vh, rows: 100.0)
+    monkeypatch.setattr(chat, "_run_person_comparison_llm", unsignable)
+    request = SimpleNamespace(state=SimpleNamespace(profile={"id": USER}))
+    body = ComparisonSwapRequest(video_hash=HASH, person="Bianca", frame_a_seconds=10.0, frame_b_seconds=90.0,
+                                 question="How does Bianca change?")
+
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(chat.swap_comparison_frame.__wrapped__(request, body))
+
+    assert raised.value.status_code == 503
+    assert raised.value.detail == "The comparison screenshots could not be loaded."
