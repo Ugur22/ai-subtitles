@@ -361,3 +361,25 @@ def test_only_service_role_can_execute_and_rollback_drops_both(db):
     for target in targets:
         assert conn.execute("SELECT to_regprocedure(%s)", (target,)).fetchone()[0] is None
     assert conn.execute("SELECT count(*) FROM schema_migrations WHERE version = '032'").fetchone()[0] == 0
+
+
+def test_an_hnsw_plan_would_lose_caption_frames_on_this_data(large):
+    conn, alice, person_ids, _, caption_query, _, caption_reference = large
+    conn.execute("""
+        SET LOCAL hnsw.ef_search = 40;
+        SET LOCAL enable_seqscan = off;
+        SET LOCAL enable_bitmapscan = off;
+        SET LOCAL enable_sort = off
+    """)
+
+    through_hnsw = conn.execute("""
+        SELECT count(*) FROM (
+          SELECT 1 FROM image_embeddings
+          WHERE user_id = %s AND video_hash = %s AND id = ANY(%s::uuid[]) AND caption_embedding_model = %s
+          ORDER BY caption_embedding <=> %s::vector
+          LIMIT 200
+        ) AS hits
+    """, (alice, VIDEO, person_ids, MODEL, str(caption_query))).fetchone()[0]
+
+    assert len(caption_reference) >= 200
+    assert through_hnsw < 200
