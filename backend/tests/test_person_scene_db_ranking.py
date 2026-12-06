@@ -1,15 +1,8 @@
-"""The person stage ranks its scene frames in the database (migration 032) and falls back to
-downloading the vectors when it can't.
-
-The fake RPC below mimics the SQL in Python, so these tests prove the plumbing: the request,
-regrouping rows by query_index, formatting and owner checks, caption attachment, and when the
-fallback runs. That the SQL computes the same scores is proven against Postgres in
-test_person_scene_ranking_postgres.py.
-"""
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from sql_migrations import live_function
 
 from services import image_embedding_service as image_module
 
@@ -51,8 +44,6 @@ def _public(row, *extra):
 
 
 class FakeSupabase:
-    """table() serves the download path; rpc() mimics migration 032 or raises `rpc_error`."""
-
     def __init__(self, frames, rpc_error=None, rpc_rows=None):
         self.frames, self.rpc_error, self.rpc_rows = frames, rpc_error, rpc_rows
         self.rpc_calls, self.downloads = [], 0
@@ -228,8 +219,6 @@ def test_a_row_with_another_owners_screenshot_key_is_dropped(service):
 
 
 def test_another_users_ids_return_nothing_on_the_database_path(service):
-    """Plumbing only: the fake filters by p_user_id. The SQL's owner filter is proven by
-    test_only_the_callers_frames_of_the_video_are_ranked against Postgres (CI)."""
     hits, steps = _clip(service(FakeSupabase(_frames())), ids=["bob-99"], queries=("first",))
     assert steps == ["encode", "rank"] and hits == [[]]
 
@@ -298,3 +287,12 @@ def test_captions_off_or_no_owner_never_call_the_database(service, monkeypatch):
     monkeypatch.setattr(image_module.settings, "ENABLE_VISION_CAPTIONS", False)
     assert svc.search_images_by_caption_within(HASH, "first", "alice", ["alice-1"]) == []
     assert client.rpc_calls == []
+
+
+def test_the_python_caps_are_the_migrations_caps():
+    clip, caption = live_function("rank_image_ids_by_clip"), live_function("rank_image_ids_by_caption")
+    assert f"WHERE q.position <= {image_module.DB_RANK_MAX_QUERIES}" in clip
+    assert f"{image_module.DB_RANK_MAX_ROWS} / GREATEST((SELECT count(*) FROM queries), 1)" in clip
+    assert f"COALESCE(match_count, 24), 0), {image_module.DB_RANK_MAX_ROWS})" in caption
+    for function in (clip, caption):
+        assert f"[1:{image_module.DB_RANK_MAX_IDS}]" in function

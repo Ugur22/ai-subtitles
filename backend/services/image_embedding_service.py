@@ -37,7 +37,6 @@ _INT4_MAX = 2_147_483_647
 _SUPABASE_MAX_ROWS = 1000
 FACE_MATCH_MAX_PAGES = 10
 StepTimer = Callable[[str, float], None]
-# Migration 032's caps; a request beyond them uses the download path instead.
 DB_RANK_MAX_QUERIES = 8
 DB_RANK_MAX_ROWS = 1000
 DB_RANK_MAX_IDS = 5000
@@ -49,9 +48,6 @@ def _no_timer(step: str, started: float) -> None:
 
 def _rank_in_db(client, function: str, params: Dict, queries: int, n_results: int, ids: List[str],
                 timed: StepTimer) -> Optional[List[Dict]]:
-    """The rows of a migration 032 ranking function, or None when the request exceeds its caps or
-    the call fails. The timing step says which: rank, rank_skipped.caps or rank_failed.<reason>;
-    the error message is never logged, since it can echo the vectors or ids."""
     started = time.monotonic()
     if (queries > DB_RANK_MAX_QUERIES or not 0 <= queries * n_results <= DB_RANK_MAX_ROWS
             or len(ids) > DB_RANK_MAX_IDS):
@@ -844,8 +840,7 @@ class ImageEmbeddingService:
         n_results: int = 5,
         timed: StepTimer = _no_timer,
     ) -> List[List[Dict]]:
-        """`search_images_within` for several queries: ranked in the database (migration 032),
-        or, when that fails or the request exceeds its caps, by reading the frames' vectors once."""
+        """`search_images_within` for several queries, reading the frames' vectors once."""
         import json
         import numpy as np
 
@@ -1398,8 +1393,7 @@ class ImageEmbeddingService:
         n_results: int = 6,
         timed: StepTimer = _no_timer,
     ) -> List[Dict]:
-        """Caption semantic search restricted to the given image_embeddings ids: ranked in the
-        database (migration 032), or, when that fails or exceeds its caps, in Python."""
+        """Caption semantic search restricted to the given image_embeddings ids."""
         import numpy as np
         from services.transcript_embedding_service import prepare_embedding_query
 
